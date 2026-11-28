@@ -97,6 +97,11 @@ export class SandboxManager {
     return entry?.info.owner === owner ? { ...entry.info } : undefined;
   }
 
+  /** Whether a sandbox exists at all (used to gate TLS certificates for preview hosts). */
+  has(id: string) {
+    return this.#entries.has(id);
+  }
+
   touch(id: string) {
     const entry = this.#entries.get(id);
 

@@ -2,7 +2,7 @@
 FROM node:22-bookworm
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends python3-pip python3-venv inotify-tools \
+  && apt-get install -y --no-install-recommends python3-pip python3-venv inotify-tools socat \
   && rm -rf /var/lib/apt/lists/*
 
 # Sandboxes are throwaway; let pip install system-wide like it would in a plain container.

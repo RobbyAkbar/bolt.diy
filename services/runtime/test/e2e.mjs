@@ -1,9 +1,9 @@
 // End-to-end check against a running runtime service: real sandbox, pip install, a Flask server, port event.
-// Usage: node services/runtime/test/e2e.mjs [http://127.0.0.1:7070]
+// Usage: RUNTIME_PROXY_SECRET=… node services/runtime/test/e2e.mjs [http://127.0.0.1:7070]
 import WebSocket from 'ws';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:7070';
-const headers = { 'x-auth-user': 'e2e-smoke' };
+const headers = { 'x-auth-user': 'e2e-smoke', 'x-runtime-proxy-secret': process.env.RUNTIME_PROXY_SECRET ?? '' };
 const step = (name) => console.log(`• ${name}`);
 const fail = (msg) => {
   console.error(`FAIL ${msg}`);

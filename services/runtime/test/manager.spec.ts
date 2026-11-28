@@ -30,6 +30,7 @@ function fakeProvider(initial: SandboxInfo[] = []) {
       sandboxes.delete(id);
     }),
     exec: vi.fn(),
+    connect: vi.fn(),
     list: vi.fn(async () => [...sandboxes.values()].map((s) => ({ ...s }))),
   } satisfies SandboxProvider & { sandboxes: Map<string, SandboxInfo> };
 }
