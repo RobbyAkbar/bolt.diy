@@ -1,0 +1,69 @@
+/**
+ * Vendor-neutral runtime the workbench talks to. Implementations: WebContainer
+ * (in the browser) today; a remote sandbox later. Keep this file free of
+ * `@webcontainer/api` imports.
+ */
+export type RuntimeKind = 'webcontainer' | 'remote';
+
+export interface RuntimeDirent {
+  name: string;
+  isFile(): boolean;
+  isDirectory(): boolean;
+}
+
+export interface RuntimeFs {
+  readFile(path: string): Promise<Uint8Array>;
+  readFile(path: string, encoding: 'utf8' | 'utf-8'): Promise<string>;
+  writeFile(path: string, data: string | Uint8Array, options?: string | { encoding?: string | null }): Promise<void>;
+  mkdir(path: string, options?: { recursive?: boolean }): Promise<unknown>;
+  readdir(path: string): Promise<string[]>;
+  readdir(path: string, options: { withFileTypes: true }): Promise<RuntimeDirent[]>;
+  rm(path: string, options?: { recursive?: boolean; force?: boolean }): Promise<void>;
+}
+
+export interface TerminalSize {
+  cols: number;
+  rows: number;
+}
+
+export interface RuntimeProcess {
+  output: ReadableStream<string>;
+  input: WritableStream<string>;
+  exit: Promise<number>;
+  kill(): void;
+  resize(dimensions: TerminalSize): void;
+}
+
+export interface RuntimeWatchEvent {
+  type: 'change' | 'add_file' | 'remove_file' | 'add_dir' | 'remove_dir' | 'update_directory';
+  path: string;
+  buffer?: Uint8Array;
+}
+
+export interface RuntimeWatchOptions {
+  include?: string[];
+  exclude?: string[];
+  includeContent?: boolean;
+}
+
+export type Unsubscribe = () => void;
+
+export interface Runtime {
+  readonly kind: RuntimeKind;
+  readonly workdir: string;
+  readonly fs: RuntimeFs;
+  spawn(
+    command: string,
+    args?: string[],
+    options?: { cwd?: string; env?: Record<string, string>; terminal?: TerminalSize },
+  ): Promise<RuntimeProcess>;
+
+  /** Interactive shell that emits bolt's OSC 654 markers (interactive / exit / prompt). */
+  spawnShell(options?: { terminal?: TerminalSize }): Promise<RuntimeProcess>;
+
+  /** Non-interactive `<shell> -c <command>` in the project workdir. */
+  exec(command: string): Promise<RuntimeProcess>;
+  watchPaths(options: RuntimeWatchOptions, callback: (events: RuntimeWatchEvent[]) => void): Unsubscribe;
+  on(event: 'port', listener: (port: number, type: 'open' | 'close', url: string) => void): Unsubscribe;
+  on(event: 'server-ready', listener: (port: number, url: string) => void): Unsubscribe;
+}
