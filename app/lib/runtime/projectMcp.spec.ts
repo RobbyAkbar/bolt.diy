@@ -1,8 +1,8 @@
 import { atom } from 'nanostores';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const { spawn, writeToBoltTerminal, toggleTerminal, readFile, saveFileContent, createFile } = vi.hoisted(() => ({
-  spawn: vi.fn(),
+const { exec, writeToBoltTerminal, toggleTerminal, readFile, saveFileContent, createFile } = vi.hoisted(() => ({
+  exec: vi.fn(),
   writeToBoltTerminal: vi.fn(),
   toggleTerminal: vi.fn(),
   readFile: vi.fn(),
@@ -10,8 +10,8 @@ const { spawn, writeToBoltTerminal, toggleTerminal, readFile, saveFileContent, c
   createFile: vi.fn(),
 }));
 
-vi.mock('~/lib/webcontainer', () => ({
-  webcontainer: Promise.resolve({ spawn, workdir: '/home/project', fs: { readFile } }),
+vi.mock('~/lib/runtime-adapter', () => ({
+  runtime: Promise.resolve({ exec, workdir: '/home/project', fs: { readFile } }),
 }));
 vi.mock('~/lib/persistence/useChatHistory', () => ({ chatId: atom('command-test') }));
 vi.mock('~/lib/stores/workbench', () => ({
@@ -62,12 +62,12 @@ describe('project command tools', () => {
   it.each([0, 1])('starts a restored project only after its install exits successfully (%i)', async (exitCode) => {
     const installExit = Promise.withResolvers<number>();
     const startedInstall = Promise.withResolvers<void>();
-    spawn.mockReset();
-    spawn.mockImplementationOnce(() => {
+    exec.mockReset();
+    exec.mockImplementationOnce(() => {
       startedInstall.resolve();
       return Promise.resolve(processWithOutput('installing dependencies\n', installExit.promise));
     });
-    spawn.mockResolvedValueOnce(processWithOutput('dev server\n', 0));
+    exec.mockResolvedValueOnce(processWithOutput('dev server\n', 0));
 
     const startup = startRestoredProject(
       { type: 'Node.js', setupCommand: 'npm install', startCommand: 'npm run dev', followupMessage: '' },
@@ -77,15 +77,15 @@ describe('project command tools', () => {
     const outcome = startup.catch((error: unknown) => error);
 
     await startedInstall.promise;
-    expect(spawn).toHaveBeenCalledExactlyOnceWith('/bin/jsh', ['-c', 'npm install']);
+    expect(exec).toHaveBeenCalledExactlyOnceWith('npm install');
     installExit.resolve(exitCode);
 
     if (exitCode === 0) {
       await expect(outcome).resolves.toBeUndefined();
-      expect(spawn).toHaveBeenNthCalledWith(2, '/bin/jsh', ['-c', 'npm run dev']);
+      expect(exec).toHaveBeenNthCalledWith(2, 'npm run dev');
     } else {
       await expect(outcome).resolves.toEqual(new Error('Command exited with code 1.'));
-      expect(spawn).toHaveBeenCalledOnce();
+      expect(exec).toHaveBeenCalledOnce();
     }
   });
 
@@ -93,12 +93,12 @@ describe('project command tools', () => {
     const installExit = Promise.withResolvers<number>();
     const install = processWithOutput('installing\n', installExit.promise);
     install.kill.mockImplementation(() => installExit.resolve(143));
-    spawn.mockReset();
-    spawn.mockResolvedValueOnce(install);
+    exec.mockReset();
+    exec.mockResolvedValueOnce(install);
 
     if (exitCode === 0) {
-      spawn.mockResolvedValueOnce(processWithOutput('dev dependencies available\n', 0));
-      spawn.mockResolvedValueOnce(processWithOutput('lint dependencies available\n', 0));
+      exec.mockResolvedValueOnce(processWithOutput('dev dependencies available\n', 0));
+      exec.mockResolvedValueOnce(processWithOutput('lint dependencies available\n', 0));
     }
 
     bridge = await createProjectMcpBridge();
@@ -111,7 +111,7 @@ describe('project command tools', () => {
       bridge.callTool('project_run_command', { command: 'npm run lint', purpose: 'test' }),
     ]);
     await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(exec).toHaveBeenCalledTimes(1);
     installExit.resolve(exitCode);
 
     for (const result of await dependents) {
@@ -122,11 +122,11 @@ describe('project command tools', () => {
         expect(result.structuredContent).toMatchObject({ error: expect.stringContaining('installation failed') });
       }
     }
-    expect(spawn).toHaveBeenCalledTimes(exitCode === 0 ? 3 : 1);
+    expect(exec).toHaveBeenCalledTimes(exitCode === 0 ? 3 : 1);
   });
 
   it('names a missing dependency executable when a command exits with 127', async () => {
-    spawn.mockResolvedValueOnce(processWithOutput('jsh: command not found: vite\n', 127));
+    exec.mockResolvedValueOnce(processWithOutput('jsh: command not found: vite\n', 127));
     bridge = await createProjectMcpBridge();
 
     const result = await bridge.callTool('project_run_command', { command: 'npm run dev', purpose: 'run' });
@@ -146,8 +146,8 @@ describe('project command tools', () => {
       }),
     );
     process.kill.mockImplementation(() => finish(143));
-    spawn.mockClear();
-    spawn.mockResolvedValueOnce(process);
+    exec.mockClear();
+    exec.mockResolvedValueOnce(process);
     bridge = await createProjectMcpBridge();
 
     const first = await bridge.callTool('project_run_command', { command: 'npm run dev', purpose: 'run' });
@@ -156,7 +156,7 @@ describe('project command tools', () => {
       command: 'cd /home/project && npm run dev',
       purpose: 'run',
     });
-    expect(spawn).toHaveBeenCalledOnce();
+    expect(exec).toHaveBeenCalledOnce();
     expect(second.structuredContent).toMatchObject({
       processId: (first.structuredContent as { processId: string }).processId,
       status: 'running',
@@ -164,12 +164,12 @@ describe('project command tools', () => {
     });
   });
   it('executes in the default project directory and forwards real output to Bolt Terminal', async () => {
-    spawn.mockResolvedValueOnce(processWithOutput('command-marker\n', 0));
+    exec.mockResolvedValueOnce(processWithOutput('command-marker\n', 0));
     bridge = await createProjectMcpBridge();
 
     const result = await bridge.callTool('project_run_command', { command: 'echo command-marker' });
 
-    expect(spawn).toHaveBeenCalledWith('/bin/jsh', ['-c', 'echo command-marker']);
+    expect(exec).toHaveBeenCalledWith('echo command-marker');
     expect(toggleTerminal).toHaveBeenCalledWith(true);
     expect(writeToBoltTerminal).toHaveBeenCalledWith('command-marker\n');
     expect(result.structuredContent).toMatchObject({
@@ -182,8 +182,8 @@ describe('project command tools', () => {
     expect(result.isError).not.toBe(true);
   });
 
-  it('preserves WebContainer plain-object spawn errors instead of reporting success', async () => {
-    spawn.mockRejectedValueOnce({ code: 'ENOENT', message: 'no such file or directory' });
+  it('preserves WebContainer plain-object exec errors instead of reporting success', async () => {
+    exec.mockRejectedValueOnce({ code: 'ENOENT', message: 'no such file or directory' });
     bridge = await createProjectMcpBridge();
 
     const result = await bridge.callTool('project_run_command', { command: 'npm install' });
@@ -196,7 +196,7 @@ describe('project command tools', () => {
   });
 
   it('returns failed exit status and output through both launch and output tools', async () => {
-    spawn.mockResolvedValueOnce(processWithOutput('npm error missing script\n', 1));
+    exec.mockResolvedValueOnce(processWithOutput('npm error missing script\n', 1));
     bridge = await createProjectMcpBridge();
 
     const result = await bridge.callTool('project_run_command', { command: 'npm run dev' });
@@ -226,7 +226,7 @@ describe('project command tools', () => {
       }),
     );
     process.kill.mockImplementation(() => finish(143));
-    spawn.mockResolvedValueOnce(process);
+    exec.mockResolvedValueOnce(process);
     bridge = await createProjectMcpBridge();
 
     const result = await bridge.callTool('project_run_command', { command: 'npm run dev' });
@@ -253,7 +253,7 @@ describe('project command tools', () => {
       }),
     );
     process.kill.mockImplementation(() => finish(143));
-    spawn.mockResolvedValueOnce(process);
+    exec.mockResolvedValueOnce(process);
     workbenchStore.previews.set([{ port: 5173, ready: true, baseUrl: 'https://preview.example' }]);
     bridge = await createProjectMcpBridge();
 
@@ -264,7 +264,7 @@ describe('project command tools', () => {
   });
 
   it('preserves verification purpose and the exact command through output polling', async () => {
-    spawn.mockResolvedValueOnce(processWithOutput('checks passed\n', 0));
+    exec.mockResolvedValueOnce(processWithOutput('checks passed\n', 0));
     bridge = await createProjectMcpBridge();
 
     const launched = await bridge.callTool('project_run_command', { command: 'npm run typecheck', purpose: 'test' });

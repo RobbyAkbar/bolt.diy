@@ -18,10 +18,10 @@ import {
 } from './db';
 import { createMessage, getMessageAnnotations, getMessageText, hasMessageFlag, type AnyPart } from './messageMigration';
 import type { Snapshot } from './types';
+import { runtime } from '~/lib/runtime-adapter';
 import type { FileMap } from '~/lib/stores/files';
 import { logStore } from '~/lib/stores/logs'; // Import logStore
 import { workbenchStore } from '~/lib/stores/workbench';
-import { webcontainer } from '~/lib/webcontainer';
 import type { ContextAnnotation } from '~/types/context';
 import { WORK_DIR } from '~/utils/constants';
 import { detectProjectCommands, type ProjectCommands } from '~/utils/projectCommands';
@@ -463,7 +463,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
   const restoreSnapshot = useCallback(async (snapshot?: Snapshot, isCurrentLoad: () => boolean = () => true) => {
     await serializeFilesystemTransition(async () => {
       // const snapshotStr = localStorage.getItem(`snapshot:${id}`); // Remove localStorage usage
-      const container = await webcontainer;
+      const container = await runtime;
 
       if (!isCurrentLoad()) {
         return;
