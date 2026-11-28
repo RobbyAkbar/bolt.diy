@@ -96,3 +96,30 @@ services:
     command: pnpm run dockerstart
     profiles:
       - prebuilt
+
+  # Sandbox orchestrator for the Remote runtime. It only ever talks to the rootless `bolt-sandbox`
+  # Docker daemon (set up by services/runtime/host/setup-sandbox-host.sh), never to this daemon.
+  # Socket path and GID come from /etc/bolt-sandbox.env; override them here if they differ.
+  runtime:
+    image: bolt-runtime:production
+    build:
+      context: services/runtime
+    environment:
+      - RUNTIME_DOCKER_SOCKET=/sandbox/docker.sock
+      - PORT=7070
+    volumes:
+      # Never let Docker create the path: at boot it may not exist yet, and a directory there breaks the
+      # rootless daemon. The container just restarts until the socket appears.
+      - type: bind
+        source: '${RUNTIME_DOCKER_SOCKET_HOST:-/run/user/997/docker.sock}'
+        target: /sandbox/docker.sock
+        bind:
+          create_host_path: false
+    group_add:
+      - '${RUNTIME_DOCKER_GID:-300987}'
+    ports:
+      # Loopback only until Caddy fronts it (phase 2b): identity is trusted from X-Auth-User.
+      - '127.0.0.1:7070:7070'
+    restart: unless-stopped
+    profiles:
+      - production
