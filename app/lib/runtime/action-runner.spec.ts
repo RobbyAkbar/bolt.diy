@@ -1,6 +1,6 @@
-import type { WebContainer } from '@webcontainer/api';
 import { describe, expect, it, vi } from 'vitest';
 import { ActionRunner } from './action-runner';
+import type { Runtime } from '~/lib/runtime-adapter';
 import type { BoltShell } from '~/utils/shell';
 
 describe('ActionRunner file actions', () => {
@@ -11,7 +11,7 @@ describe('ActionRunner file actions', () => {
         mkdir: vi.fn().mockRejectedValue(new Error('filesystem unavailable')),
         writeFile: vi.fn(),
       },
-    } as unknown as WebContainer;
+    } as unknown as Runtime;
 
     const runner = new ActionRunner(Promise.resolve(webcontainer), () => ({}) as BoltShell);
 
@@ -36,7 +36,7 @@ describe('ActionRunner file actions', () => {
         mkdir: vi.fn().mockResolvedValue(undefined),
         writeFile: vi.fn().mockRejectedValue(new Error('disk full')),
       },
-    } as unknown as WebContainer;
+    } as unknown as Runtime;
 
     const runner = new ActionRunner(Promise.resolve(webcontainer), () => ({}) as BoltShell);
 
@@ -69,7 +69,7 @@ describe('ActionRunner cancellation', () => {
       const executeCommand = vi.fn();
 
       const runner = new ActionRunner(
-        Promise.resolve({} as WebContainer),
+        Promise.resolve({} as Runtime),
         () => ({ ready: () => shellReady, executeCommand, terminal: {}, process: {} }) as unknown as BoltShell,
       );
       const action = {

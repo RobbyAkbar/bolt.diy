@@ -1,6 +1,6 @@
-import type { PathWatcherEvent, WebContainer } from '@webcontainer/api';
 import { afterEach, expect, it, vi } from 'vitest';
 import { FilesStore } from './files';
+import type { Runtime, RuntimeWatchEvent } from '~/lib/runtime-adapter';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -11,13 +11,13 @@ it('publishes a watcher burst once and ignores unchanged file events', async () 
   vi.useFakeTimers();
   vi.stubGlobal('self', globalThis);
 
-  let emit!: (events: PathWatcherEvent[]) => void;
+  let emit!: (events: RuntimeWatchEvent[]) => void;
 
   const watchPaths = vi.fn((_options, listener: typeof emit) => {
     emit = listener;
   });
 
-  const container = { internal: { watchPaths } } as unknown as WebContainer;
+  const container = { workdir: '/home/project', watchPaths } as unknown as Runtime;
   const store = new FilesStore(Promise.resolve(container));
   await Promise.resolve();
 
@@ -28,12 +28,10 @@ it('publishes a watcher burst once and ignores unchanged file events', async () 
   const sibling = '/home/project/src-utils.ts';
   const buffer = new TextEncoder().encode('export {};');
 
-  const event = (type: PathWatcherEvent['type'], path: string, content?: Uint8Array): PathWatcherEvent => ({
+  const event = (type: RuntimeWatchEvent['type'], path: string, content?: Uint8Array): RuntimeWatchEvent => ({
     type,
     path,
     buffer: content,
-    mtime: 0,
-    ino: 0,
   });
 
   emit([event('add_dir', folder + '/'), event('add_file', nestedFile, buffer)]);
@@ -58,4 +56,22 @@ it('publishes a watcher burst once and ignores unchanged file events', async () 
   expect(store.filesCount).toBe(1);
 
   unsubscribe();
+});
+
+it('watches the workdir with the same include/exclude rules', async () => {
+  vi.stubGlobal('self', globalThis);
+
+  const watchPaths = vi.fn(() => () => undefined);
+  new FilesStore(Promise.resolve({ workdir: '/home/project', watchPaths } as unknown as Runtime));
+
+  await vi.waitFor(() =>
+    expect(watchPaths).toHaveBeenCalledWith(
+      {
+        include: ['/home/project/**'],
+        exclude: ['**/node_modules', '.git', '**/package-lock.json'],
+        includeContent: true,
+      },
+      expect.any(Function),
+    ),
+  );
 });

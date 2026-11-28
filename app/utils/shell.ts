@@ -1,15 +1,13 @@
-import type { WebContainer, WebContainerProcess } from '@webcontainer/api';
 import { atom } from 'nanostores';
 import { withResolvers } from './promises';
+import type { Runtime, RuntimeProcess } from '~/lib/runtime-adapter';
 import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
 import { recordTerminalCommand } from '~/lib/stores/terminalContext';
 import type { ITerminal } from '~/types/terminal';
 
-export async function newShellProcess(webcontainer: WebContainer, terminal: ITerminal, terminalName = 'Terminal') {
-  const args: string[] = [];
-
-  // we spawn a JSH process with a fallback cols and rows in case the process is not attached yet to a visible terminal
-  const process = await webcontainer.spawn('/bin/jsh', ['--osc', ...args], {
+export async function newShellProcess(webcontainer: Runtime, terminal: ITerminal, terminalName = 'Terminal') {
+  // we spawn a shell with a fallback cols and rows in case the process is not attached yet to a visible terminal
+  const process = await webcontainer.spawnShell({
     terminal: {
       cols: terminal.cols ?? 80,
       rows: terminal.rows ?? 15,
@@ -139,9 +137,9 @@ export type ExecutionResult = { output: string; exitCode: number } | undefined;
 export class BoltShell {
   #initialized: (() => void) | undefined;
   #readyPromise: Promise<void>;
-  #webcontainer: WebContainer | undefined;
+  #webcontainer: Runtime | undefined;
   #terminal: ITerminal | undefined;
-  #process: WebContainerProcess | undefined;
+  #process: RuntimeProcess | undefined;
   executionState = atom<
     { sessionId: string; active: boolean; executionPrms?: Promise<any>; abort?: () => void } | undefined
   >();
@@ -160,7 +158,7 @@ export class BoltShell {
     return this.#readyPromise;
   }
 
-  async init(webcontainer: WebContainer, terminal: ITerminal) {
+  async init(webcontainer: Runtime, terminal: ITerminal) {
     this.#webcontainer = webcontainer;
     this.#terminal = terminal;
 
@@ -176,10 +174,8 @@ export class BoltShell {
     this.#initialized?.();
   }
 
-  async newBoltShellProcess(webcontainer: WebContainer, terminal: ITerminal) {
-    const args: string[] = [];
-
-    const process = await webcontainer.spawn('/bin/jsh', ['--osc', ...args], {
+  async newBoltShellProcess(webcontainer: Runtime, terminal: ITerminal) {
+    const process = await webcontainer.spawnShell({
       terminal: {
         cols: terminal.cols ?? 80,
         rows: terminal.rows ?? 15,

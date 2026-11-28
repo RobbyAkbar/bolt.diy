@@ -1,6 +1,6 @@
-import type { WebContainer, WebContainerProcess } from '@webcontainer/api';
 import { describe, expect, it, vi } from 'vitest';
-import { BoltShell } from './shell';
+import { BoltShell, newShellProcess } from './shell';
+import type { Runtime, RuntimeProcess } from '~/lib/runtime-adapter';
 import type { ITerminal } from '~/types/terminal';
 
 describe('BoltShell.stop', () => {
@@ -69,12 +69,12 @@ async function initializedShell(onInput: (data: string, output: ReadableStreamDe
   const input = vi.fn((data: string) => onInput(data, output));
   const terminal = { input } as unknown as ITerminal;
   vi.spyOn(shell, 'newBoltShellProcess').mockResolvedValue({
-    process: {} as WebContainerProcess,
+    process: {} as RuntimeProcess,
     terminalStream: commandStream,
     commandStream,
     expoUrlStream: new ReadableStream<string>({ start: (controller) => controller.close() }),
   });
-  await shell.init({} as WebContainer, terminal);
+  await shell.init({} as Runtime, terminal);
 
   return { shell, input, output };
 }
@@ -152,5 +152,31 @@ describe('BoltShell command handoff', () => {
     ).resolves.toBeUndefined();
     await server;
     expect(input).not.toHaveBeenCalledWith('npm install\n');
+  });
+});
+
+describe('shell spawning goes through the runtime', () => {
+  const fakeProcess = () => ({
+    input: new WritableStream<string>(),
+    output: new ReadableStream<string>(),
+    exit: new Promise<number>(() => undefined),
+    kill: vi.fn(),
+    resize: vi.fn(),
+  });
+
+  it('newShellProcess asks the runtime for an interactive shell sized to the terminal', async () => {
+    const spawnShell = vi.fn(async () => fakeProcess());
+    const terminal = { cols: 120, rows: 30, write: vi.fn(), onData: vi.fn() } as unknown as ITerminal;
+
+    void newShellProcess({ spawnShell } as unknown as Runtime, terminal);
+    await vi.waitFor(() => expect(spawnShell).toHaveBeenCalledWith({ terminal: { cols: 120, rows: 30 } }));
+  });
+
+  it('newBoltShellProcess falls back to 80x15 when the terminal is not attached yet', async () => {
+    const spawnShell = vi.fn(async () => fakeProcess());
+    const terminal = { write: vi.fn(), onData: vi.fn() } as unknown as ITerminal;
+
+    void new BoltShell().newBoltShellProcess({ spawnShell } as unknown as Runtime, terminal);
+    await vi.waitFor(() => expect(spawnShell).toHaveBeenCalledWith({ terminal: { cols: 80, rows: 15 } }));
   });
 });

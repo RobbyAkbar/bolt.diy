@@ -11,7 +11,7 @@ import type { EditorDocument, ScrollPosition } from '~/components/editor/codemir
 import { description } from '~/lib/persistence';
 import { ActionRunner } from '~/lib/runtime/action-runner';
 import type { ActionCallbackData, ArtifactCallbackData } from '~/lib/runtime/message-parser';
-import { webcontainer } from '~/lib/webcontainer';
+import { runtime } from '~/lib/runtime-adapter';
 import type { ActionAlert, BoltAction, DeployAlert, SupabaseAlert } from '~/types/actions';
 import type { ITerminal } from '~/types/terminal';
 import { extractRelativePath } from '~/utils/diff';
@@ -38,10 +38,10 @@ type Artifacts = MapStore<Record<string, ArtifactState>>;
 export type WorkbenchViewType = 'code' | 'diff' | 'preview';
 
 export class WorkbenchStore {
-  #previewsStore = new PreviewsStore(webcontainer);
-  #filesStore = new FilesStore(webcontainer);
+  #previewsStore = new PreviewsStore(runtime);
+  #filesStore = new FilesStore(runtime);
   #editorStore = new EditorStore(this.#filesStore);
-  #terminalStore = new TerminalStore(webcontainer);
+  #terminalStore = new TerminalStore(runtime);
 
   #reloadedMessages = new Set<string>();
 
@@ -697,7 +697,7 @@ export class WorkbenchStore {
       closed: false,
       type,
       runner: new ActionRunner(
-        webcontainer,
+        runtime,
         () => this.boltTerminal,
         (alert) => {
           if (this.#reloadedMessages.has(messageId)) {
@@ -828,7 +828,7 @@ export class WorkbenchStore {
         return;
       }
 
-      const wc = await webcontainer;
+      const wc = await runtime;
 
       if (generation !== this.#actionGeneration) {
         return;
