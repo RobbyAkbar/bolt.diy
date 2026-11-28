@@ -1,0 +1,51 @@
+/**
+ * A sandbox backend. Only lifecycle and `exec` are provider-specific; files, watching and ports are built
+ * on top of `exec` (see sandbox-ops.ts), so a new backend (gVisor, E2B, …) only implements this.
+ */
+export interface SandboxSpec {
+  id: string;
+  owner: string;
+  chatId: string;
+  image: string;
+  cpus: number;
+  memoryBytes: number;
+  pidsLimit: number;
+}
+
+export interface SandboxInfo {
+  id: string;
+  owner: string;
+  chatId: string;
+  running: boolean;
+}
+
+export interface ExecOptions {
+  tty?: boolean;
+  cols?: number;
+  rows?: number;
+  stdin?: boolean;
+  cwd?: string;
+  env?: Record<string, string>;
+}
+
+export interface ExecSession {
+  write(data: string | Uint8Array): void;
+
+  /** Close stdin. */
+  end(): void;
+
+  /** stdout and stderr, merged. Chunks emitted before the first listener are replayed to it. */
+  onData(cb: (chunk: Uint8Array) => void): void;
+  exit: Promise<number>;
+  resize(cols: number, rows: number): Promise<void>;
+  kill(): Promise<void>;
+}
+
+export interface SandboxProvider {
+  /** Create the sandbox if missing, start it if stopped. */
+  ensure(spec: SandboxSpec): Promise<void>;
+  stop(id: string): Promise<void>;
+  destroy(id: string, opts?: { removeVolume?: boolean }): Promise<void>;
+  exec(id: string, argv: string[], opts?: ExecOptions): Promise<ExecSession>;
+  list(): Promise<SandboxInfo[]>;
+}

@@ -1,0 +1,165 @@
+import { randomUUID } from 'node:crypto';
+import { PassThrough } from 'node:stream';
+import Docker from 'dockerode';
+import type { ExecOptions, ExecSession, SandboxInfo, SandboxProvider, SandboxSpec } from './provider.js';
+
+const WORKDIR = '/home/project';
+const PID_DIR = '/tmp/.bolt-exec';
+
+// Records the process id so kill() can end the whole tree later; exec's own Pid is in the daemon's namespace.
+const WRAPPER = `mkdir -p ${PID_DIR} && echo $$ > ${PID_DIR}/"$0" && exec "$@"`;
+const KILL_TREE = `t(){ for c in $(pgrep -P "$1"); do t "$c"; done; kill -9 "$1" 2>/dev/null; }; t "$(cat ${PID_DIR}/"$0")"; rm -f ${PID_DIR}/"$0"`;
+
+const containerName = (id: string) => `bolt-sb-${id}`;
+const volumeName = (id: string) => `bolt-sb-${id}-home`;
+const isNotFound = (error: any) => error?.statusCode === 404;
+
+export class DockerProvider implements SandboxProvider {
+  #docker: Docker;
+
+  constructor(socketPath: string) {
+    this.#docker = new Docker({ socketPath });
+  }
+
+  async ensure(spec: SandboxSpec) {
+    const container = this.#docker.getContainer(containerName(spec.id));
+    let running: boolean;
+
+    try {
+      running = (await container.inspect()).State.Running;
+    } catch (error) {
+      if (!isNotFound(error)) {
+        throw error;
+      }
+
+      await this.#docker.createContainer({
+        name: containerName(spec.id),
+        Image: spec.image,
+        WorkingDir: WORKDIR,
+        Labels: { 'bolt.id': spec.id, 'bolt.owner': spec.owner, 'bolt.chat': spec.chatId },
+        HostConfig: {
+          NanoCpus: Math.round(spec.cpus * 1e9),
+          Memory: spec.memoryBytes,
+          PidsLimit: spec.pidsLimit,
+          Privileged: false,
+          Mounts: [{ Type: 'volume', Source: volumeName(spec.id), Target: WORKDIR }],
+        },
+      });
+      running = false;
+    }
+
+    if (!running) {
+      await container.start();
+    }
+  }
+
+  async stop(id: string) {
+    try {
+      await this.#docker.getContainer(containerName(id)).stop({ t: 2 });
+    } catch (error: any) {
+      // 304: already stopped.
+      if (!isNotFound(error) && error?.statusCode !== 304) {
+        throw error;
+      }
+    }
+  }
+
+  async destroy(id: string, opts: { removeVolume?: boolean } = {}) {
+    try {
+      await this.#docker.getContainer(containerName(id)).remove({ force: true });
+    } catch (error) {
+      if (!isNotFound(error)) {
+        throw error;
+      }
+    }
+
+    if (opts.removeVolume) {
+      try {
+        await this.#docker.getVolume(volumeName(id)).remove();
+      } catch (error) {
+        if (!isNotFound(error)) {
+          throw error;
+        }
+      }
+    }
+  }
+
+  async list(): Promise<SandboxInfo[]> {
+    const containers = await this.#docker.listContainers({ all: true, filters: { label: ['bolt.id'] } });
+
+    return containers.map((c) => ({
+      id: c.Labels['bolt.id'],
+      owner: c.Labels['bolt.owner'],
+      chatId: c.Labels['bolt.chat'],
+      running: c.State === 'running',
+    }));
+  }
+
+  async exec(id: string, argv: string[], opts: ExecOptions = {}): Promise<ExecSession> {
+    const container = this.#docker.getContainer(containerName(id));
+    const token = randomUUID();
+    const tty = Boolean(opts.tty);
+
+    const exec = await container.exec({
+      Cmd: ['sh', '-c', WRAPPER, token, ...argv],
+      AttachStdin: Boolean(opts.stdin),
+      AttachStdout: true,
+      AttachStderr: true,
+      Tty: tty,
+      WorkingDir: opts.cwd ?? WORKDIR,
+      Env: Object.entries(opts.env ?? {}).map(([k, v]) => `${k}=${v}`),
+      ...(tty && opts.cols && opts.rows ? { ConsoleSize: [opts.rows, opts.cols] } : {}),
+    });
+    const stream = await exec.start({ hijack: true, stdin: Boolean(opts.stdin), Tty: tty });
+
+    const pending: Uint8Array[] = [];
+    let listener: ((chunk: Uint8Array) => void) | undefined;
+    const emit = (chunk: Uint8Array) => (listener ? listener(chunk) : pending.push(chunk));
+
+    if (tty) {
+      stream.on('data', emit);
+    } else {
+      const out = new PassThrough();
+      out.on('data', emit);
+      this.#docker.modem.demuxStream(stream, out, out);
+    }
+
+    const exitCode = new Promise<number>((resolve, reject) => {
+      stream.on('end', async () => {
+        try {
+          for (;;) {
+            const state = await exec.inspect();
+
+            if (!state.Running) {
+              return resolve(state.ExitCode ?? -1);
+            }
+
+            await new Promise((r) => setTimeout(r, 50));
+          }
+        } catch (error) {
+          reject(error);
+        }
+      });
+      stream.on('error', reject);
+    });
+
+    return {
+      write: (data) => stream.write(data),
+      end: () => stream.end(),
+      onData: (cb) => {
+        listener = cb;
+        pending.splice(0).forEach(cb);
+      },
+      exit: exitCode,
+      resize: async (cols, rows) => {
+        await exec.resize({ w: cols, h: rows });
+      },
+      kill: async () => {
+        const killer = await container.exec({ Cmd: ['sh', '-c', KILL_TREE, token], AttachStdout: true, AttachStderr: true });
+        const done = await killer.start({ hijack: true, stdin: false });
+        done.resume();
+        await new Promise((r) => done.on('end', r));
+      },
+    };
+  }
+}
