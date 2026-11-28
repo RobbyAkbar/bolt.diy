@@ -1,0 +1,39 @@
+import Docker from 'dockerode';
+import { it } from 'vitest';
+
+export const socketPath = process.env.RUNTIME_DOCKER_SOCKET;
+
+// Integration tests need the rootless sandbox daemon; they are skipped without it.
+export const itDocker = it.skipIf(!socketPath);
+
+export const docker = () => new Docker({ socketPath: socketPath! });
+
+export const IMAGE = 'bolt-sandbox:latest';
+
+export async function buildSandboxImage() {
+  const d = docker();
+  const stream = await d.buildImage(
+    { context: new URL('../image', import.meta.url).pathname, src: ['Dockerfile', 'bolt-osc.bashrc'] },
+    { t: IMAGE },
+  );
+  const result = await new Promise<any[]>((resolve, reject) =>
+    d.modem.followProgress(stream, (err, res) => (err ? reject(err) : resolve(res))),
+  );
+  const failure = result.find((r) => r.error);
+
+  if (failure) {
+    throw new Error(failure.error);
+  }
+}
+
+export const until = async (check: () => boolean, ms = 10_000) => {
+  const start = Date.now();
+
+  while (!check()) {
+    if (Date.now() - start > ms) {
+      throw new Error('timed out');
+    }
+
+    await new Promise((r) => setTimeout(r, 50));
+  }
+};

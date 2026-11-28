@@ -1,0 +1,158 @@
+import { afterAll, beforeAll, describe, expect } from 'vitest';
+import { DockerProvider } from '../src/docker-provider.js';
+import type { ExecSession, SandboxSpec } from '../src/provider.js';
+import { IMAGE, buildSandboxImage, docker, itDocker, socketPath, until } from './helpers.js';
+
+const id = `t${Date.now().toString(36)}`;
+const spec: SandboxSpec = {
+  id,
+  owner: 'tester',
+  chatId: 'chat-1',
+  image: IMAGE,
+  cpus: 1,
+  memoryBytes: 1536 * 1024 * 1024,
+  pidsLimit: 512,
+};
+
+async function collect(session: ExecSession) {
+  let out = '';
+  session.onData((chunk) => (out += Buffer.from(chunk).toString('utf8')));
+
+  const code = await session.exit;
+
+  return { out: () => out, code };
+}
+
+describe.skipIf(!socketPath)('DockerProvider', () => {
+  const provider = new DockerProvider(socketPath!);
+
+  beforeAll(async () => {
+    await buildSandboxImage();
+    await provider.ensure(spec);
+  });
+
+  afterAll(() => provider.destroy(id, { removeVolume: true }));
+
+  itDocker('creates a labelled, resource-limited container with only the project volume mounted', async () => {
+    expect(await provider.list()).toContainEqual({ id, owner: 'tester', chatId: 'chat-1', running: true });
+
+    const info = await docker().getContainer(`bolt-sb-${id}`).inspect();
+
+    expect(info.Config.Labels).toMatchObject({ 'bolt.owner': 'tester', 'bolt.chat': 'chat-1', 'bolt.id': id });
+    expect(info.HostConfig.NanoCpus).toBe(1e9);
+    expect(info.HostConfig.Memory).toBe(1536 * 1024 * 1024);
+    expect(info.HostConfig.PidsLimit).toBe(512);
+    expect(info.HostConfig.Privileged).toBe(false);
+    expect(info.Mounts.map((m) => [m.Type, m.Name, m.Destination])).toEqual([
+      ['volume', `bolt-sb-${id}-home`, '/home/project'],
+    ]);
+  });
+
+  itDocker('exec merges stdout and stderr and reports the exit code', async () => {
+    const { out, code } = await collect(await provider.exec(id, ['sh', '-c', 'echo hi >&2; echo out; exit 3']));
+
+    expect(code).toBe(3);
+    expect(out()).toContain('hi');
+    expect(out()).toContain('out');
+  });
+
+  itDocker('exec forwards stdin and closes it on end()', async () => {
+    const session = await provider.exec(id, ['cat'], { stdin: true });
+    const result = collect(session);
+    session.write('abc');
+    session.end();
+
+    const { out, code } = await result;
+
+    expect(code).toBe(0);
+    expect(out()).toBe('abc');
+  });
+
+  itDocker('tty exec can be resized', async () => {
+    const session = await provider.exec(id, ['bash', '-i'], { tty: true, stdin: true, cols: 80, rows: 24 });
+    let out = '';
+    session.onData((chunk) => (out += Buffer.from(chunk).toString('utf8')));
+    await until(() => out.includes('\x1b]654;interactive\x07'));
+    await session.resize(100, 40);
+    session.write('stty size\n');
+    await until(() => out.includes('40 100'));
+    session.write('exit\n');
+
+    expect(await session.exit).toBe(0);
+  });
+
+  itDocker('leaves no pid files behind for finished execs', async () => {
+    for (let i = 0; i < 3; i++) {
+      await collect(await provider.exec(id, ['true']));
+    }
+
+    const { out } = await collect(await provider.exec(id, ['sh', '-c', 'ls -A /tmp/.bolt-exec 2>/dev/null | wc -l']));
+
+    // Only the pid file of the `ls` exec itself may exist.
+    expect(Number(out().trim())).toBeLessThanOrEqual(1);
+  });
+
+  itDocker('gives every sandbox its own network', async () => {
+    const info = await docker().getContainer(`bolt-sb-${id}`).inspect();
+
+    expect(Object.keys(info.NetworkSettings.Networks)).toEqual([`bolt-sb-${id}`]);
+  });
+
+  itDocker('kill() ends a running process quickly', async () => {
+    const session = await provider.exec(id, ['sleep', '100']);
+    const started = Date.now();
+    await new Promise((r) => setTimeout(r, 300));
+    await session.kill();
+    await session.exit;
+
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  itDocker('stop keeps the project volume; ensure restarts the same sandbox', async () => {
+    await collect(await provider.exec(id, ['sh', '-c', 'echo kept > /home/project/x']));
+    await provider.stop(id);
+
+    const stopped = (await provider.list()).find((s) => s.id === id);
+    expect(stopped).toMatchObject({ owner: 'tester', chatId: 'chat-1', running: false });
+    // Stop time comes from Docker, so volume GC survives service restarts.
+    expect(Math.abs(Date.now() - stopped!.stoppedAt!)).toBeLessThan(60_000);
+
+    await provider.ensure(spec);
+
+    const { out } = await collect(await provider.exec(id, ['cat', '/home/project/x']));
+
+    expect(out()).toBe('kept\n');
+  });
+});
+
+describe.skipIf(!socketPath)('DockerProvider isolation between sandboxes', () => {
+  const provider = new DockerProvider(socketPath!);
+  const a = `ia${Date.now().toString(36)}`;
+  const b = `ib${Date.now().toString(36)}`;
+  const base = { owner: 'x', chatId: 'c', image: IMAGE, cpus: 1, memoryBytes: 256 * 1024 * 1024, pidsLimit: 128 };
+
+  beforeAll(async () => {
+    await buildSandboxImage();
+    await provider.ensure({ ...base, id: a });
+    await provider.ensure({ ...base, id: b });
+  });
+
+  afterAll(async () => {
+    await provider.destroy(a, { removeVolume: true });
+    await provider.destroy(b, { removeVolume: true });
+  });
+
+  itDocker("one sandbox cannot connect to another sandbox's server", async () => {
+    const server = await provider.exec(a, ['python3', '-m', 'http.server', '8124']);
+    const info = await docker().getContainer(`bolt-sb-${a}`).inspect();
+    const ip = Object.values(info.NetworkSettings.Networks)[0].IPAddress;
+    await new Promise((r) => setTimeout(r, 1000));
+
+    const { code } = await collect(
+      await provider.exec(b, ['python3', '-c', `import socket; socket.create_connection(("${ip}", 8124), timeout=3)`]),
+    );
+    await server.kill();
+
+    expect(code).not.toBe(0);
+  });
+});
