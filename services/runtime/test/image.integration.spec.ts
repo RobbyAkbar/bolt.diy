@@ -48,7 +48,11 @@ describe.skipIf(!socketPath)('sandbox image', () => {
   });
 
   itDocker('ships python + pip, node and inotify, and starts in /home/project', async () => {
-    for (const cmd of [['python3', '-m', 'pip', '--version'], ['node', '-v'], ['sh', '-c', 'command -v inotifywait']]) {
+    for (const cmd of [
+      ['python3', '-m', 'pip', '--version'],
+      ['node', '-v'],
+      ['sh', '-c', 'command -v inotifywait'],
+    ]) {
       expect((await run(cmd)).code, cmd.join(' ')).toBe(0);
     }
 

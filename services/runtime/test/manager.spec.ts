@@ -128,6 +128,25 @@ describe('SandboxManager', () => {
     expect(provider.destroy).toHaveBeenCalledWith(id, { removeVolume: true });
   });
 
+  it('does not exceed the global limit when opens race', async () => {
+    const provider = fakeProvider();
+    const m = new SandboxManager(provider, config, now);
+    const results = await Promise.allSettled(['a', 'b', 'c', 'd'].map((u) => m.open(u, '1')));
+
+    expect(provider.ensure).toHaveBeenCalledTimes(3);
+    expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
+  });
+
+  it('keeps the real stop time across restarts so volume GC still happens', async () => {
+    const stoppedAt = clock - 31 * 24 * 60 * MIN;
+    const provider = fakeProvider([{ id: 'old', owner: 'robby', chatId: '1', running: false, stoppedAt }]);
+    const m = new SandboxManager(provider, config, now);
+    await m.init();
+    await m.sweep();
+
+    expect(provider.destroy).toHaveBeenCalledWith('old', { removeVolume: true });
+  });
+
   it('adopts existing sandboxes on init', async () => {
     const provider = fakeProvider([{ id: 'x', owner: 'robby', chatId: '9', running: true }]);
     const m = new SandboxManager(provider, config, now);

@@ -66,3 +66,22 @@ describe.skipIf(!socketPath)('sandboxOps', () => {
     stop();
   });
 });
+
+describe.skipIf(!socketPath)('sandboxOps limits', () => {
+  const provider = new DockerProvider(socketPath!);
+  const lid = `l${Date.now().toString(36)}`;
+  const ops = createSandboxOps(provider, lid, { maxReadBytes: 1024 });
+
+  beforeAll(async () => {
+    await buildSandboxImage();
+    await provider.ensure({ id: lid, owner: 't', chatId: 'c', image: IMAGE, cpus: 1, memoryBytes: 256 * 1024 * 1024, pidsLimit: 128 });
+  });
+
+  afterAll(() => provider.destroy(lid, { removeVolume: true }));
+
+  itDocker('refuses to read past the limit, even through a symlink to /dev/zero', async () => {
+    await (await provider.exec(lid, ['ln', '-sf', '/dev/zero', '/home/project/z'])).exit;
+
+    await expect(ops.readFile('z')).rejects.toMatchObject({ code: 'EFBIG' });
+  });
+});

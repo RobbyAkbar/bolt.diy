@@ -23,17 +23,47 @@ const SANDBOX_ROUTE = /^\/runtime\/sandboxes\/([0-9a-z]+)(\/.*)?$/;
 const CONTROL = '\u0000';
 const KEEPALIVE_MS = 60_000;
 
-async function body(req: http.IncomingMessage): Promise<Buffer> {
+export interface ServerLimits {
+  maxBodyBytes: number;
+  maxSocketsPerSandbox: number;
+}
+
+const DEFAULT_LIMITS: ServerLimits = { maxBodyBytes: 50 * 1024 * 1024, maxSocketsPerSandbox: 8 };
+
+async function body(req: http.IncomingMessage, max: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
+  let size = 0;
 
   for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+
+    if (size > max) {
+      throw new HttpError(413, `Request body is larger than ${max} bytes`);
+    }
+
     chunks.push(chunk as Buffer);
   }
 
   return Buffer.concat(chunks);
 }
 
-const json = async (req: http.IncomingMessage) => JSON.parse((await body(req)).toString('utf8') || '{}');
+/** Parses a client control frame; anything malformed is ignored rather than allowed to throw. */
+function parseControl(text: string): { type: 'resize'; cols: number; rows: number } | { type: 'kill' } | undefined {
+  try {
+    const control = JSON.parse(text);
+    const positive = (n: unknown) => Number.isInteger(n) && (n as number) > 0 && (n as number) < 10_000;
+
+    if (control?.type === 'resize' && positive(control.cols) && positive(control.rows)) {
+      return { type: 'resize', cols: control.cols, rows: control.rows };
+    }
+
+    return control?.type === 'kill' ? { type: 'kill' } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const ignore = () => undefined;
 
 /** Validates the user-supplied path; ops resolve it again themselves. */
 function projectPath(value: unknown): string {
@@ -60,8 +90,24 @@ function send(res: http.ServerResponse, status: number, payload?: unknown) {
   }
 }
 
-export function createServer(manager: Manager, opsFor: (id: string) => SandboxOps, provider: Pick<SandboxProvider, 'exec'>) {
+export function createServer(
+  manager: Manager,
+  opsFor: (id: string) => SandboxOps,
+  provider: Pick<SandboxProvider, 'exec'>,
+  limits: ServerLimits = DEFAULT_LIMITS,
+) {
   const wss = new WebSocketServer({ noServer: true });
+  const json = async (req: http.IncomingMessage) => {
+    try {
+      return JSON.parse((await body(req, limits.maxBodyBytes)).toString('utf8') || '{}');
+    } catch (error) {
+      throw error instanceof HttpError ? error : new HttpError(400, 'Invalid JSON body');
+    }
+  };
+  const sockets = new Map<string, number>();
+
+  // One watcher per sandbox, fanned out to its sockets: watchers share one inotify budget across sandboxes.
+  const watchers = new Map<string, { subscribers: Set<WebSocket>; stop: () => void }>();
 
   // Identity comes only from Caddy's X-Auth-User; the service must never be reachable without Caddy in front.
   const userOf = (req: http.IncomingMessage) => {
@@ -117,7 +163,7 @@ export function createServer(manager: Manager, opsFor: (id: string) => SandboxOp
         return send(res, 200, await ops.readFile(projectPath(url.searchParams.get('path'))));
       case 'PUT /fs': {
         const path = projectPath(url.searchParams.get('path'));
-        await ops.writeFile(path, new Uint8Array(await body(req)));
+        await ops.writeFile(path, new Uint8Array(await body(req, limits.maxBodyBytes)));
 
         return send(res, 204);
       }
@@ -158,6 +204,10 @@ export function createServer(manager: Manager, opsFor: (id: string) => SandboxOp
         return send(res, 404, { error: error.message, code: 'ENOENT' });
       }
 
+      if (error?.code === 'EFBIG') {
+        return send(res, 413, { error: error.message, code: 'EFBIG' });
+      }
+
       console.error('[runtime]', req.method, req.url, error);
       send(res, 500, { error: 'Internal error' });
     });
@@ -178,31 +228,50 @@ export function createServer(manager: Manager, opsFor: (id: string) => SandboxOp
     const tty = url.searchParams.get('tty') === '1';
     const cols = Number(url.searchParams.get('cols')) || undefined;
     const rows = Number(url.searchParams.get('rows')) || undefined;
-    const session = await provider.exec(id, argv, { tty, stdin: true, ...(cols && rows ? { cols, rows } : {}) });
-    let exited = false;
 
-    session.onData((chunk) => socket.readyState === socket.OPEN && socket.send(Buffer.from(chunk).toString('utf8')));
+    // Listen before the exec exists: input typed early is queued, and a client that leaves while the process
+    // is starting still gets it killed.
+    let session: Awaited<ReturnType<typeof provider.exec>> | undefined;
+    let closed = false;
+    let exited = false;
+    const early: string[] = [];
+
+    const onFrame = (text: string, isBinary: boolean) => {
+      if (isBinary || !text.startsWith(CONTROL)) {
+        return session ? session.write(text) : early.push(text);
+      }
+
+      const control = parseControl(text.slice(1));
+
+      if (control?.type === 'resize') {
+        session?.resize(control.cols, control.rows).catch(ignore);
+      } else if (control?.type === 'kill') {
+        session?.kill().catch(ignore);
+      }
+    };
+
     socket.on('message', (data, isBinary) => {
       manager.touch(id);
+      onFrame(data.toString(), isBinary);
+    });
+    socket.on('close', () => {
+      closed = true;
 
-      const text = data.toString();
-
-      if (isBinary || !text.startsWith(CONTROL)) {
-        return session.write(text);
-      }
-
-      const control = JSON.parse(text.slice(1));
-
-      if (control.type === 'resize') {
-        void session.resize(control.cols, control.rows);
-      } else if (control.type === 'kill') {
-        void session.kill();
+      if (session && !exited) {
+        session.kill().catch(ignore);
       }
     });
-    // A client that goes away must not leave the process running.
-    socket.on('close', () => exited || void session.kill());
 
-    const code = await session.exit;
+    session = await provider.exec(id, argv, { tty, stdin: true, ...(cols && rows ? { cols, rows } : {}) });
+
+    if (closed) {
+      return session.kill().catch(ignore);
+    }
+
+    session.onData((chunk) => socket.readyState === socket.OPEN && socket.send(Buffer.from(chunk).toString('utf8')));
+    early.splice(0).forEach((text) => session!.write(text));
+
+    const code = await session.exit.catch(() => -1);
     exited = true;
 
     if (socket.readyState === socket.OPEN) {
@@ -212,13 +281,36 @@ export function createServer(manager: Manager, opsFor: (id: string) => SandboxOp
   }
 
   function onEvents(socket: WebSocket, id: string) {
-    const ops = opsFor(id);
-    const push = (message: unknown) => socket.readyState === socket.OPEN && socket.send(JSON.stringify(message));
-    const stopWatch = ops.watch((events) => push({ type: 'watch', events }));
-    const stopPorts = ops.watchPorts((port, state) => push({ type: 'port', port, state }));
+    let watcher = watchers.get(id);
+
+    if (!watcher) {
+      const subscribers = new Set<WebSocket>();
+      const push = (message: unknown) => {
+        const text = JSON.stringify(message);
+        subscribers.forEach((s) => s.readyState === s.OPEN && s.send(text));
+      };
+      const ops = opsFor(id);
+      const stopWatch = ops.watch((events) => push({ type: 'watch', events }));
+      const stopPorts = ops.watchPorts((port, state) => push({ type: 'port', port, state }));
+      watcher = {
+        subscribers,
+        stop: () => {
+          stopWatch();
+          stopPorts();
+        },
+      };
+      watchers.set(id, watcher);
+    }
+
+    const current = watcher;
+    current.subscribers.add(socket);
     socket.on('close', () => {
-      stopWatch();
-      stopPorts();
+      current.subscribers.delete(socket);
+
+      if (!current.subscribers.size) {
+        current.stop();
+        watchers.delete(id);
+      }
     });
   }
 
@@ -232,7 +324,13 @@ export function createServer(manager: Manager, opsFor: (id: string) => SandboxOp
         throw new HttpError(404, 'Not found');
       }
 
+      if ((sockets.get(id) ?? 0) >= limits.maxSocketsPerSandbox) {
+        throw new HttpError(429, 'Too many connections to this sandbox');
+      }
+
       wss.handleUpgrade(req, socket, head, (ws) => {
+        sockets.set(id, (sockets.get(id) ?? 0) + 1);
+        ws.on('close', () => sockets.set(id, (sockets.get(id) ?? 1) - 1));
         keepAlive(ws, id);
 
         if (rest === '/exec') {
@@ -274,6 +372,9 @@ export async function main() {
     preemptIdleMs: minutes('RUNTIME_PREEMPT_IDLE_MIN', 10),
     volumeTtlMs: minutes('RUNTIME_VOLUME_TTL_DAYS', 30) * 24 * 60,
   });
+  // Last line of defence: one bad request must never take down every user's terminals.
+  process.on('unhandledRejection', (error) => console.error('[runtime] unhandled rejection', error));
+  process.on('uncaughtException', (error) => console.error('[runtime] uncaught exception', error));
   await manager.init();
   setInterval(() => manager.sweep().catch((error) => console.error('[runtime] sweep', error)), 60_000);
 

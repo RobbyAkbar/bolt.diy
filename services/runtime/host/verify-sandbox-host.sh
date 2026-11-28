@@ -16,10 +16,16 @@ bad() { echo "FAIL $1"; fail=1; }
 code=$(run -sS -m 15 -o /dev/null -w '%{http_code}' https://registry.npmjs.org/ 2>/dev/null)
 [ "$code" = 200 ] && pass "internet reachable" || bad "internet not reachable (got '$code')"
 
+# Targets that really listen (sshd on 0.0.0.0:22), so a PASS means the firewall blocked it, not that nothing was there.
+# curl exit 7 = connection refused/rejected, 28 = connect timeout; anything else means a TCP connection was made.
+blocked() {
+  run -sS --connect-timeout 5 -o /dev/null "$1" >/dev/null 2>&1
+  case $? in 7|28) pass "blocked $1" ;; *) bad "reached $1" ;; esac
+}
 host_ip=$(hostname -I | cut -d' ' -f1)
-for target in "http://169.254.169.254/" "http://$host_ip:5173/" "http://10.0.2.2:5173/" "http://172.17.0.1:5173/"; do
-  if run -sS -m 5 -o /dev/null "$target" 2>/dev/null; then bad "reached $target"; else pass "blocked $target"; fi
-done
+ts_ip=$(ip -4 -o addr show tailscale0 2>/dev/null | awk '{print $4}' | cut -d/ -f1)
+blocked "http://169.254.169.254/"
+for ip in "$host_ip" 10.0.2.2 172.17.0.1 ${ts_ip:+"$ts_ip"}; do blocked "http://$ip:22/"; done
 
 if sudo -u bolt-sandbox docker -H unix:///var/run/docker.sock ps >/dev/null 2>&1; then
   bad "bolt-sandbox can use the main Docker daemon"

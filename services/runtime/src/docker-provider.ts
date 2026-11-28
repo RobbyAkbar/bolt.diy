@@ -6,12 +6,15 @@ import type { ExecOptions, ExecSession, SandboxInfo, SandboxProvider, SandboxSpe
 const WORKDIR = '/home/project';
 const PID_DIR = '/tmp/.bolt-exec';
 
-// Records the process id so kill() can end the whole tree later; exec's own Pid is in the daemon's namespace.
-const WRAPPER = `mkdir -p ${PID_DIR} && echo $$ > ${PID_DIR}/"$0" && exec "$@"`;
+// Records the process id so kill() can end the whole tree later (exec's own Pid is in the daemon's namespace),
+// and removes the record when the command finishes on its own.
+const WRAPPER = `mkdir -p ${PID_DIR} && echo $$ > ${PID_DIR}/"$0"; "$@"; c=$?; rm -f ${PID_DIR}/"$0"; exit $c`;
+const EXIT_WAIT_MS = 10_000;
 const KILL_TREE = `t(){ for c in $(pgrep -P "$1"); do t "$c"; done; kill -9 "$1" 2>/dev/null; }; t "$(cat ${PID_DIR}/"$0")"; rm -f ${PID_DIR}/"$0"`;
 
 const containerName = (id: string) => `bolt-sb-${id}`;
 const volumeName = (id: string) => `bolt-sb-${id}-home`;
+const networkName = containerName;
 const isNotFound = (error: any) => error?.statusCode === 404;
 
 export class DockerProvider implements SandboxProvider {
@@ -32,6 +35,15 @@ export class DockerProvider implements SandboxProvider {
         throw error;
       }
 
+      // A bridge per sandbox: Docker isolates bridges from each other, so sandboxes cannot reach one another.
+      try {
+        await this.#docker.createNetwork({ Name: networkName(spec.id), Driver: 'bridge', Labels: { 'bolt.id': spec.id } });
+      } catch (error: any) {
+        if (error?.statusCode !== 409) {
+          throw error;
+        }
+      }
+
       await this.#docker.createContainer({
         name: containerName(spec.id),
         Image: spec.image,
@@ -43,6 +55,7 @@ export class DockerProvider implements SandboxProvider {
           PidsLimit: spec.pidsLimit,
           Privileged: false,
           Mounts: [{ Type: 'volume', Source: volumeName(spec.id), Target: WORKDIR }],
+          NetworkMode: networkName(spec.id),
         },
       });
       running = false;
@@ -73,6 +86,14 @@ export class DockerProvider implements SandboxProvider {
       }
     }
 
+    try {
+      await this.#docker.getNetwork(networkName(id)).remove();
+    } catch (error) {
+      if (!isNotFound(error)) {
+        throw error;
+      }
+    }
+
     if (opts.removeVolume) {
       try {
         await this.#docker.getVolume(volumeName(id)).remove();
@@ -87,12 +108,23 @@ export class DockerProvider implements SandboxProvider {
   async list(): Promise<SandboxInfo[]> {
     const containers = await this.#docker.listContainers({ all: true, filters: { label: ['bolt.id'] } });
 
-    return containers.map((c) => ({
-      id: c.Labels['bolt.id'],
-      owner: c.Labels['bolt.owner'],
-      chatId: c.Labels['bolt.chat'],
-      running: c.State === 'running',
-    }));
+    return Promise.all(
+      containers.map(async (c) => {
+        const info: SandboxInfo = {
+          id: c.Labels['bolt.id'],
+          owner: c.Labels['bolt.owner'],
+          chatId: c.Labels['bolt.chat'],
+          running: c.State === 'running',
+        };
+
+        if (!info.running) {
+          const finished = Date.parse((await this.#docker.getContainer(c.Id).inspect()).State.FinishedAt);
+          info.stoppedAt = finished > 0 ? finished : undefined;
+        }
+
+        return info;
+      }),
+    );
   }
 
   async exec(id: string, argv: string[], opts: ExecOptions = {}): Promise<ExecSession> {
@@ -127,7 +159,8 @@ export class DockerProvider implements SandboxProvider {
     const exitCode = new Promise<number>((resolve, reject) => {
       stream.on('end', async () => {
         try {
-          for (;;) {
+          // The stream can also end because the daemon connection dropped; don't wait forever then.
+          for (const started = Date.now(); Date.now() - started < EXIT_WAIT_MS; ) {
             const state = await exec.inspect();
 
             if (!state.Running) {
@@ -136,6 +169,8 @@ export class DockerProvider implements SandboxProvider {
 
             await new Promise((r) => setTimeout(r, 50));
           }
+
+          resolve(-1);
         } catch (error) {
           reject(error);
         }
@@ -155,7 +190,11 @@ export class DockerProvider implements SandboxProvider {
         await exec.resize({ w: cols, h: rows });
       },
       kill: async () => {
-        const killer = await container.exec({ Cmd: ['sh', '-c', KILL_TREE, token], AttachStdout: true, AttachStderr: true });
+        const killer = await container.exec({
+          Cmd: ['sh', '-c', KILL_TREE, token],
+          AttachStdout: true,
+          AttachStderr: true,
+        });
         const done = await killer.start({ hijack: true, stdin: false });
         done.resume();
         await new Promise((r) => done.on('end', r));

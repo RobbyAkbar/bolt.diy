@@ -17,6 +17,9 @@ export interface SandboxInfo {
   owner: string;
   chatId: string;
   running: boolean;
+
+  /** When a stopped sandbox stopped (ms epoch), as recorded by the backend. */
+  stoppedAt?: number;
 }
 
 export interface ExecOptions {

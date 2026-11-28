@@ -27,8 +27,33 @@ for _ in $(seq 1 30); do [ -S "$RUNTIME_DIR/bus" ] && break; sleep 1; done
 
 as_user() { sudo -u "$USER_NAME" env XDG_RUNTIME_DIR="$RUNTIME_DIR" DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNTIME_DIR/bus" HOME="$(getent passwd "$USER_NAME" | cut -d: -f6)" "$@"; }
 
-as_user systemctl --user is-active --quiet docker || as_user dockerd-rootless-setuptool.sh install
+# Sandboxes share one host uid, so they share one inotify budget; raise it for many dev-server watchers.
+cat > /etc/sysctl.d/90-bolt-sandbox.conf <<'EOF2'
+fs.inotify.max_user_instances = 1024
+fs.inotify.max_user_watches = 524288
+EOF2
+sysctl --quiet --load /etc/sysctl.d/90-bolt-sandbox.conf
+
+# Each sandbox gets its own bridge network (DockerProvider) so sandboxes cannot reach each other; small /24
+# pools leave room for many. (icc=false would need br_netfilter on the host, which also affects other stacks.)
+HOME_DIR=$(getent passwd "$USER_NAME" | cut -d: -f6)
+install -d -o "$USER_NAME" -g "$USER_NAME" "$HOME_DIR/.config/docker"
+desired='{ "default-address-pools": [{ "base": "10.200.0.0/16", "size": 24 }] }'
+restart=0
+if [ "$(cat "$HOME_DIR/.config/docker/daemon.json" 2>/dev/null)" != "$desired" ]; then
+  echo "$desired" > "$HOME_DIR/.config/docker/daemon.json"
+  chown "$USER_NAME:$USER_NAME" "$HOME_DIR/.config/docker/daemon.json"
+  restart=1
+fi
+
+[ -f "$HOME_DIR/.config/systemd/user/docker.service" ] || as_user dockerd-rootless-setuptool.sh install
+as_user systemctl --user reset-failed docker 2>/dev/null || true
 as_user systemctl --user enable --now docker
+if [ "$restart" = 1 ]; then
+  as_user systemctl --user restart docker
+  # The socket is recreated; containers bind-mounting it (the runtime service) must restart too.
+  docker ps -q --filter label=com.docker.compose.service=runtime | xargs -r docker restart >/dev/null
+fi
 for _ in $(seq 1 30); do [ -S "$RUNTIME_DIR/docker.sock" ] && break; sleep 1; done
 [ -S "$RUNTIME_DIR/docker.sock" ] || { echo "rootless docker socket did not appear"; exit 1; }
 

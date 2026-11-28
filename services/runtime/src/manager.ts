@@ -22,6 +22,9 @@ type Entry = { info: SandboxInfo; lastUsed: number; stoppedAt?: number };
 export class SandboxManager {
   #entries = new Map<string, Entry>();
 
+  // open() reads and changes the running set across awaits; serialise it so limits cannot be raced past.
+  #queue: Promise<unknown> = Promise.resolve();
+
   constructor(
     private provider: SandboxProvider,
     private config: ManagerConfig,
@@ -31,7 +34,11 @@ export class SandboxManager {
   /** Adopt sandboxes that survived a service restart. */
   async init() {
     for (const info of await this.provider.list()) {
-      this.#entries.set(info.id, { info, lastUsed: this.now(), stoppedAt: info.running ? undefined : this.now() });
+      this.#entries.set(info.id, {
+        info,
+        lastUsed: this.now(),
+        stoppedAt: info.running ? undefined : (info.stoppedAt ?? this.now()),
+      });
     }
   }
 
@@ -39,7 +46,14 @@ export class SandboxManager {
     return createHash('sha256').update(`${owner}\0${chatId}`).digest('hex').slice(0, 16);
   }
 
-  async open(owner: string, chatId: string): Promise<{ id: string; workdir: typeof WORKDIR }> {
+  open(owner: string, chatId: string): Promise<{ id: string; workdir: typeof WORKDIR }> {
+    const result = this.#queue.then(() => this.#open(owner, chatId));
+    this.#queue = result.catch(() => undefined);
+
+    return result;
+  }
+
+  async #open(owner: string, chatId: string): Promise<{ id: string; workdir: typeof WORKDIR }> {
     const id = this.sandboxId(owner, chatId);
     const running = () => [...this.#entries.values()].filter((e) => e.info.running && e.info.id !== id);
 

@@ -22,7 +22,13 @@ class FsError extends Error {
   }
 }
 
-export function createSandboxOps(provider: SandboxProvider, id: string): SandboxOps {
+const DEFAULT_MAX_READ_BYTES = 50 * 1024 * 1024;
+
+export function createSandboxOps(
+  provider: SandboxProvider,
+  id: string,
+  { maxReadBytes = DEFAULT_MAX_READ_BYTES }: { maxReadBytes?: number } = {},
+): SandboxOps {
   // Every command is argv, never an interpolated shell string, so file names cannot inject commands.
   async function run(argv: string[], input?: Uint8Array): Promise<Buffer> {
     const session = await provider.exec(id, argv, { stdin: input !== undefined });
@@ -46,7 +52,16 @@ export function createSandboxOps(provider: SandboxProvider, id: string): Sandbox
   }
 
   return {
-    readFile: async (p) => new Uint8Array(await run(['cat', '--', resolveProjectPath(p)])),
+    // Bounded: a symlink to /dev/zero (or a huge file) must not grow the service's memory without limit.
+    readFile: async (p) => {
+      const out = await run(['head', '-c', String(maxReadBytes + 1), '--', resolveProjectPath(p)]);
+
+      if (out.length > maxReadBytes) {
+        throw new FsError(`File is larger than ${maxReadBytes} bytes`, 'EFBIG');
+      }
+
+      return new Uint8Array(out);
+    },
 
     writeFile: async (p, data) => {
       await run(['sh', '-c', 'cat > "$1"', '_', resolveProjectPath(p)], data);
@@ -88,11 +103,14 @@ export function createSandboxOps(provider: SandboxProvider, id: string): Sandbox
         WORKDIR,
       ]);
 
-      void session.then((s) => {
-        if (stopped) {
-          void s.kill();
-          return;
-        }
+      // A stopped or vanished sandbox makes exec reject; that must never become an unhandled rejection.
+      session
+        .then((s) => {
+          s.exit.catch(() => undefined);
+
+          if (stopped) {
+            return s.kill();
+          }
 
         s.onData((chunk) => {
           const lines = (partial + Buffer.from(chunk).toString('utf8')).split('\n');
@@ -118,7 +136,8 @@ export function createSandboxOps(provider: SandboxProvider, id: string): Sandbox
             }
           }, 100);
         });
-      });
+        })
+        .catch(() => undefined);
 
       return () => {
         stopped = true;

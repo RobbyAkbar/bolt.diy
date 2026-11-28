@@ -56,7 +56,7 @@ describe('runtime server', () => {
     mkdir: vi.fn(async () => undefined),
     rm: vi.fn(async () => undefined),
     readdir: vi.fn(async () => [{ name: 'a.ts', type: 'file' as const }]),
-    watch: vi.fn(() => () => undefined),
+    watch: vi.fn(() => stopWatch),
     watchPorts: vi.fn((cb: (p: number, s: 'open' | 'close') => void) => {
       setTimeout(() => cb(5173, 'open'), 10);
       return () => undefined;
@@ -64,12 +64,13 @@ describe('runtime server', () => {
   };
 
   const provider = { exec: vi.fn(async () => session) };
+  const stopWatch = vi.fn();
 
   beforeEach(async () => {
     vi.clearAllMocks();
     files.clear();
     session = fakeSession();
-    server = createServer(manager as any, () => ops, provider as any);
+    server = createServer(manager as any, () => ops, provider as any, { maxBodyBytes: 1024, maxSocketsPerSandbox: 3 });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     base = `127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
@@ -147,6 +148,76 @@ describe('runtime server', () => {
 
     expect(frames).toEqual(['a.ts\n', '\u0000{"type":"exit","code":0}']);
     expect(code).toBe(1000);
+  });
+
+  it('survives malformed control frames and failing resizes', async () => {
+    session.resize.mockRejectedValue(new Error('exec gone'));
+    const socket = ws(`/runtime/sandboxes/sb1/exec?argv=${encodeURIComponent('["bash"]')}`);
+    await new Promise((r) => socket.on('open', r));
+    await vi.waitFor(() => expect(provider.exec).toHaveBeenCalled());
+
+    for (const frame of ['\u0000', '\u0000garbage', '\u0000null', '\u0000{"type":"resize","cols":"x"}', '\u0000{"type":"resize","cols":10,"rows":5}']) {
+      socket.send(frame);
+    }
+
+    await vi.waitFor(() => expect(session.resize).toHaveBeenCalledWith(10, 5));
+    expect(session.resize).toHaveBeenCalledTimes(1);
+    expect(await (await fetch(`http://${base}/runtime/health`)).text()).toBe('ok');
+    socket.close();
+  });
+
+  it('kills a process whose client left while it was starting', async () => {
+    let release!: () => void;
+    provider.exec.mockImplementationOnce(() => new Promise((r) => (release = () => r(session))));
+    const socket = ws(`/runtime/sandboxes/sb1/exec?argv=${encodeURIComponent('["bash"]')}`);
+    await new Promise((r) => socket.on('open', r));
+    socket.close();
+    await new Promise((r) => setTimeout(r, 50));
+    release();
+
+    await vi.waitFor(() => expect(session.kill).toHaveBeenCalled());
+  });
+
+  it('delivers input typed before the process was ready', async () => {
+    let release!: () => void;
+    provider.exec.mockImplementationOnce(() => new Promise((r) => (release = () => r(session))));
+    const socket = ws(`/runtime/sandboxes/sb1/exec?argv=${encodeURIComponent('["bash"]')}`);
+    await new Promise((r) => socket.on('open', r));
+    socket.send('early\n');
+    await new Promise((r) => setTimeout(r, 50));
+    release();
+
+    await vi.waitFor(() => expect(session.write).toHaveBeenCalledWith('early\n'));
+    socket.close();
+  });
+
+  it('rejects oversized request bodies', async () => {
+    const res = await http('/runtime/sandboxes/sb1/fs?path=big', { method: 'PUT', body: 'x'.repeat(2048) });
+
+    expect(res.status).toBe(413);
+    expect(ops.writeFile).not.toHaveBeenCalled();
+  });
+
+  it('maps files over the read limit to 413', async () => {
+    vi.mocked(ops.readFile).mockRejectedValueOnce(Object.assign(new Error('too big'), { code: 'EFBIG' }));
+
+    expect((await http('/runtime/sandboxes/sb1/fs?path=z')).status).toBe(413);
+  });
+
+  it('shares one watcher per sandbox and caps sockets', async () => {
+    const open = () =>
+      new Promise<WebSocket>((resolve, reject) => {
+        const s = ws('/runtime/sandboxes/sb1/events');
+        s.on('open', () => resolve(s));
+        s.on('unexpected-response', (_req, res) => reject(res.statusCode));
+      });
+    const sockets = [await open(), await open(), await open()];
+
+    expect(ops.watch).toHaveBeenCalledTimes(1);
+    await expect(open()).rejects.toBe(429);
+
+    sockets.forEach((s) => s.close());
+    await vi.waitFor(() => expect(stopWatch).toHaveBeenCalledTimes(1));
   });
 
   it('kills the process when the client disconnects mid-run', async () => {

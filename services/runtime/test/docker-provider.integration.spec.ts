@@ -81,6 +81,23 @@ describe.skipIf(!socketPath)('DockerProvider', () => {
     expect(await session.exit).toBe(0);
   });
 
+  itDocker('leaves no pid files behind for finished execs', async () => {
+    for (let i = 0; i < 3; i++) {
+      await collect(await provider.exec(id, ['true']));
+    }
+
+    const { out } = await collect(await provider.exec(id, ['sh', '-c', 'ls -A /tmp/.bolt-exec 2>/dev/null | wc -l']));
+
+    // Only the pid file of the `ls` exec itself may exist.
+    expect(Number(out().trim())).toBeLessThanOrEqual(1);
+  });
+
+  itDocker('gives every sandbox its own network', async () => {
+    const info = await docker().getContainer(`bolt-sb-${id}`).inspect();
+
+    expect(Object.keys(info.NetworkSettings.Networks)).toEqual([`bolt-sb-${id}`]);
+  });
+
   itDocker('kill() ends a running process quickly', async () => {
     const session = await provider.exec(id, ['sleep', '100']);
     const started = Date.now();
@@ -95,12 +112,47 @@ describe.skipIf(!socketPath)('DockerProvider', () => {
     await collect(await provider.exec(id, ['sh', '-c', 'echo kept > /home/project/x']));
     await provider.stop(id);
 
-    expect(await provider.list()).toContainEqual({ id, owner: 'tester', chatId: 'chat-1', running: false });
+    const stopped = (await provider.list()).find((s) => s.id === id);
+    expect(stopped).toMatchObject({ owner: 'tester', chatId: 'chat-1', running: false });
+    // Stop time comes from Docker, so volume GC survives service restarts.
+    expect(Math.abs(Date.now() - stopped!.stoppedAt!)).toBeLessThan(60_000);
 
     await provider.ensure(spec);
 
     const { out } = await collect(await provider.exec(id, ['cat', '/home/project/x']));
 
     expect(out()).toBe('kept\n');
+  });
+});
+
+describe.skipIf(!socketPath)('DockerProvider isolation between sandboxes', () => {
+  const provider = new DockerProvider(socketPath!);
+  const a = `ia${Date.now().toString(36)}`;
+  const b = `ib${Date.now().toString(36)}`;
+  const base = { owner: 'x', chatId: 'c', image: IMAGE, cpus: 1, memoryBytes: 256 * 1024 * 1024, pidsLimit: 128 };
+
+  beforeAll(async () => {
+    await buildSandboxImage();
+    await provider.ensure({ ...base, id: a });
+    await provider.ensure({ ...base, id: b });
+  });
+
+  afterAll(async () => {
+    await provider.destroy(a, { removeVolume: true });
+    await provider.destroy(b, { removeVolume: true });
+  });
+
+  itDocker("one sandbox cannot connect to another sandbox's server", async () => {
+    const server = await provider.exec(a, ['python3', '-m', 'http.server', '8124']);
+    const info = await docker().getContainer(`bolt-sb-${a}`).inspect();
+    const ip = Object.values(info.NetworkSettings.Networks)[0].IPAddress;
+    await new Promise((r) => setTimeout(r, 1000));
+
+    const { code } = await collect(
+      await provider.exec(b, ['python3', '-c', `import socket; socket.create_connection(("${ip}", 8124), timeout=3)`]),
+    );
+    await server.kill();
+
+    expect(code).not.toBe(0);
   });
 });
