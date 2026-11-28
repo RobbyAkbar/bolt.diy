@@ -1,19 +1,19 @@
-import type { WebContainer, WebContainerProcess } from '@webcontainer/api';
 import { atom, type WritableAtom } from 'nanostores';
+import type { Runtime, RuntimeProcess } from '~/lib/runtime-adapter';
 import type { ITerminal } from '~/types/terminal';
 import { newBoltShellProcess, newShellProcess } from '~/utils/shell';
 import { coloredText } from '~/utils/terminal';
 
 export class TerminalStore {
-  #webcontainer: Promise<WebContainer>;
-  #terminals: Array<{ terminal: ITerminal; process: WebContainerProcess }> = [];
+  #webcontainer: Promise<Runtime>;
+  #terminals: Array<{ terminal: ITerminal; process: RuntimeProcess }> = [];
   #boltTerminal = newBoltShellProcess();
   #pendingBoltOutput = '';
   #boltOutputReady = false;
 
   showTerminal: WritableAtom<boolean> = import.meta.hot?.data.showTerminal ?? atom(true);
 
-  constructor(webcontainerPromise: Promise<WebContainer>) {
+  constructor(webcontainerPromise: Promise<Runtime>) {
     this.#webcontainer = webcontainerPromise;
 
     if (import.meta.hot) {

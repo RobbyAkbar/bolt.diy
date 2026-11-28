@@ -1,5 +1,5 @@
-import type { WebContainer } from '@webcontainer/api';
 import { atom } from 'nanostores';
+import type { Runtime } from '~/lib/runtime-adapter';
 
 export interface PreviewInfo {
   port: number;
@@ -12,7 +12,7 @@ const PREVIEW_CHANNEL = 'preview-updates';
 
 export class PreviewsStore {
   #availablePreviews = new Map<number, PreviewInfo>();
-  #webcontainer: Promise<WebContainer>;
+  #webcontainer: Promise<Runtime>;
   #broadcastChannel?: BroadcastChannel;
   #lastUpdate = new Map<string, number>();
   #watchedFiles = new Set<string>();
@@ -21,7 +21,7 @@ export class PreviewsStore {
 
   previews = atom<PreviewInfo[]>([]);
 
-  constructor(webcontainerPromise: Promise<WebContainer>) {
+  constructor(webcontainerPromise: Promise<Runtime>) {
     this.#webcontainer = webcontainerPromise;
     this.#broadcastChannel = this.#maybeCreateChannel(PREVIEW_CHANNEL);
 
@@ -216,7 +216,7 @@ export function usePreviewStore() {
      * Initialize with a Promise that resolves to WebContainer
      * This should match how you're initializing WebContainer elsewhere
      */
-    previewsStore = new PreviewsStore(Promise.resolve({} as WebContainer));
+    previewsStore = new PreviewsStore(Promise.resolve({} as Runtime));
   }
 
   return previewsStore;

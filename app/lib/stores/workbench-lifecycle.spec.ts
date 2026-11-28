@@ -6,7 +6,7 @@ import { WorkbenchStore } from './workbench';
 import type { ActionCallbackData } from '~/lib/runtime/message-parser';
 
 vi.mock('~/lib/persistence', () => ({ description: atom(undefined) }));
-vi.mock('~/lib/webcontainer', () => ({ webcontainer: Promise.resolve({ workdir: '/home/project' }) }));
+vi.mock('~/lib/runtime-adapter', () => ({ runtime: Promise.resolve({ workdir: '/home/project' }) }));
 vi.mock('./files', () => ({
   FilesStore: class {
     files = map({});

@@ -5,8 +5,8 @@ import { formatBuildFailureOutput } from './deployUtils';
 import { getLocalStorage } from '~/lib/persistence/localStorage';
 import { chatId } from '~/lib/persistence/useChatHistory';
 import type { ActionCallbackData } from '~/lib/runtime/message-parser';
+import { runtime } from '~/lib/runtime-adapter';
 import { workbenchStore } from '~/lib/stores/workbench';
-import { webcontainer } from '~/lib/webcontainer';
 import { path } from '~/utils/path';
 
 export function useGitHubDeploy() {
@@ -84,7 +84,7 @@ export function useGitHubDeploy() {
       });
 
       // Get all project files instead of just the build directory since we're deploying to a repository
-      const container = await webcontainer;
+      const container = await runtime;
 
       // Get all files recursively - we'll deploy the entire project, not just the build directory
       async function getAllFiles(dirPath: string, basePath: string = ''): Promise<Record<string, string>> {

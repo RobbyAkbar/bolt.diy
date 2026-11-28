@@ -17,7 +17,7 @@ const { resetWorkbench, waitForExecutionQueue, setMessages, setSnapshot, mkdir, 
 );
 
 /*
- * `~/lib/stores/workbench` and `~/lib/webcontainer` both read
+ * `~/lib/stores/workbench` and `~/lib/runtime-adapter` both read
  * `import.meta.hot.data`, which vitest does not provide. Mocking them keeps the
  * module graph loadable; the workbench is the subject under test here, so its
  * reset is asserted through the spy rather than through its internals.
@@ -31,9 +31,8 @@ vi.mock('~/lib/stores/workbench', () => ({
   },
 }));
 
-vi.mock('~/lib/webcontainer', () => ({
-  webcontainer: Promise.resolve({ workdir: '/home/project', fs: { mkdir, writeFile } }),
-  webcontainerContext: { loaded: false },
+vi.mock('~/lib/runtime-adapter', () => ({
+  runtime: Promise.resolve({ workdir: '/home/project', fs: { mkdir, writeFile } }),
 }));
 
 vi.mock('./db', () => ({

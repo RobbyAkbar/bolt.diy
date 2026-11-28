@@ -4,9 +4,9 @@ import { toast } from 'react-toastify';
 import { formatBuildFailureOutput } from './deployUtils';
 import { chatId } from '~/lib/persistence/useChatHistory';
 import type { ActionCallbackData } from '~/lib/runtime/message-parser';
+import { runtime } from '~/lib/runtime-adapter';
 import { netlifyConnection } from '~/lib/stores/netlify';
 import { workbenchStore } from '~/lib/stores/workbench';
-import { webcontainer } from '~/lib/webcontainer';
 import { path } from '~/utils/path';
 
 export function useNetlifyDeploy() {
@@ -82,7 +82,7 @@ export function useNetlifyDeploy() {
       deployArtifact.runner.handleDeployAction('deploying', 'running', { source: 'netlify' });
 
       // Get the build files
-      const container = await webcontainer;
+      const container = await runtime;
 
       // Remove /home/project from buildPath if it exists
       const buildPath = buildOutput.path.replace('/home/project', '');

@@ -1,11 +1,10 @@
-import type { WebContainer } from '@webcontainer/api';
 import git, { type GitAuth, type PromiseFsClient } from 'isomorphic-git';
 import http from 'isomorphic-git/http/web';
 import Cookies from 'js-cookie';
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { toast } from 'react-toastify';
 import { setSecureCookie } from '~/lib/api/secure-cookies';
-import { webcontainer as webcontainerPromise } from '~/lib/webcontainer';
+import { runtime as webcontainerPromise, type Runtime } from '~/lib/runtime-adapter';
 
 const lookupSavedPassword = (url: string) => {
   const domain = url.split('/')[2];
@@ -31,7 +30,7 @@ const saveGitAuth = (url: string, auth: GitAuth) => {
 
 export function useGit() {
   const [ready, setReady] = useState(false);
-  const [webcontainer, setWebcontainer] = useState<WebContainer>();
+  const [webcontainer, setWebcontainer] = useState<Runtime>();
   const [fs, setFs] = useState<PromiseFsClient>();
   const fileData = useRef<Record<string, { data: any; encoding?: string }>>({});
   useEffect(() => {
@@ -182,10 +181,7 @@ export function useGit() {
   return { ready, gitClone };
 }
 
-const getFs = (
-  webcontainer: WebContainer,
-  record: MutableRefObject<Record<string, { data: any; encoding?: string }>>,
-) => ({
+const getFs = (webcontainer: Runtime, record: MutableRefObject<Record<string, { data: any; encoding?: string }>>) => ({
   promises: {
     readFile: async (path: string, options: any) => {
       const encoding = options?.encoding;

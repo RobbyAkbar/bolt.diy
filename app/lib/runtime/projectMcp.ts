@@ -7,8 +7,8 @@ import { MAX_LIST_RESULTS, PROJECT_TOOL_NAMES, projectToolDefinitions } from './
 export { PROJECT_TOOL_NAMES, projectToolDefinitions } from './projectMcp.shared';
 import { searchWithRipgrep } from './ripgrepClient';
 import { chatId } from '~/lib/persistence/useChatHistory';
+import { runtime, type RuntimeProcess } from '~/lib/runtime-adapter';
 import { workbenchStore } from '~/lib/stores/workbench';
-import { webcontainer } from '~/lib/webcontainer';
 import { WORK_DIR } from '~/utils/constants';
 import { path } from '~/utils/path';
 import type { ProjectCommands } from '~/utils/projectCommands';
@@ -20,7 +20,7 @@ const INSTALL_DEPENDENCY_WAIT_MS = 4_000;
 interface ProcessRecord {
   command: string;
   purpose: 'run' | 'test' | 'install' | 'other';
-  process: Awaited<ReturnType<Awaited<typeof webcontainer>['spawn']>>;
+  process: RuntimeProcess;
   output: string;
   exitCode?: number;
   done: Promise<void>;
@@ -103,7 +103,7 @@ function assertUnlocked(filePath: string, directory = false) {
 }
 
 async function readText(relative: string): Promise<string> {
-  const wc = await webcontainer;
+  const wc = await runtime;
   const bytes = await wc.fs.readFile(relative);
 
   if (bytes.byteLength > MAX_TEXT_BYTES) {
@@ -316,7 +316,7 @@ export async function createProjectMcpBridge() {
 
           if (!current) {
             try {
-              const wc = await webcontainer;
+              const wc = await runtime;
               await wc.fs.readFile(target.relative);
               throw new Error('File exists on disk but is not tracked by the workbench.');
             } catch (error) {
@@ -754,7 +754,7 @@ export async function createProjectMcpBridge() {
             processes.delete(completed[0]);
           }
 
-          const wc = await webcontainer;
+          const wc = await runtime;
           assertNotAborted(extra.signal);
           assertProjectCurrent();
 
@@ -762,7 +762,7 @@ export async function createProjectMcpBridge() {
            * spawn's cwd is relative to the WebContainer project root. Passing
            * wc.workdir as an absolute cwd fails with ENOENT; the default is the project.
            */
-          const process = await wc.spawn('/bin/jsh', ['-c', command]);
+          const process = await wc.exec(command);
 
           try {
             assertNotAborted(extra.signal);

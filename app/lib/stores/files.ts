@@ -6,7 +6,6 @@
  */
 // eslint-disable-next-line unicorn/prefer-node-protocol
 import { Buffer } from 'buffer';
-import type { PathWatcherEvent, WebContainer } from '@webcontainer/api';
 import { getEncoding } from 'istextorbinary';
 import { map, type MapStore } from 'nanostores';
 import {
@@ -22,6 +21,7 @@ import {
   clearCache,
   clearAllLocksForChat,
 } from '~/lib/persistence/lockedFiles';
+import type { Runtime, RuntimeWatchEvent } from '~/lib/runtime-adapter';
 import { bufferWatchEvents } from '~/utils/buffer';
 import { WORK_DIR } from '~/utils/constants';
 import { computeFileModifications } from '~/utils/diff';
@@ -53,7 +53,7 @@ type Dirent = File | Folder;
 export type FileMap = Record<string, Dirent | undefined>;
 
 export class FilesStore {
-  #webcontainer: Promise<WebContainer>;
+  #webcontainer: Promise<Runtime>;
 
   /**
    * @note Keeps track all modified files with their original content since the last user message.
@@ -76,7 +76,7 @@ export class FilesStore {
     return Object.values(this.files.get()).filter((entry) => entry?.type === 'file').length;
   }
 
-  constructor(webcontainerPromise: Promise<WebContainer>) {
+  constructor(webcontainerPromise: Promise<Runtime>) {
     this.#webcontainer = webcontainerPromise;
 
     // Load deleted paths from localStorage if available
@@ -671,7 +671,7 @@ export class FilesStore {
     this.#cleanupDeletedFiles();
 
     // Set up file watcher
-    webcontainer.internal.watchPaths(
+    webcontainer.watchPaths(
       {
         include: [`${WORK_DIR}/**`],
         exclude: ['**/node_modules', '.git', '**/package-lock.json'],
@@ -766,7 +766,7 @@ export class FilesStore {
     }
   }
 
-  #processEventBuffer(events: Array<[events: PathWatcherEvent[]]>) {
+  #processEventBuffer(events: Array<[events: RuntimeWatchEvent[]]>) {
     const currentFiles = this.files.get();
 
     let nextFiles: FileMap | undefined;
