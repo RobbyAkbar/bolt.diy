@@ -34,5 +34,7 @@
     "**/.server/**/*.tsx",
     "**/.client/**/*.ts",
     "**/.client/**/*.tsx"
-  ]
+  ],
+  // services/* are standalone packages with their own tsconfig and dependencies
+  "exclude": ["node_modules", "services/**"]
 }

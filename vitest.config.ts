@@ -82,6 +82,7 @@ const EXCLUDE = [
   '**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build}.config.*',
   '**/tests/preview/**', // Exclude preview tests that require Playwright
   '**/tests/e2e/**', // Exclude e2e tests that require Playwright
+  'services/**', // top-level standalone packages run their own vitest
 ];
 
 const SHARED = {
