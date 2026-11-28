@@ -1,0 +1,12 @@
+[Unit]
+Description=Egress firewall for bolt sandbox processes
+After=network-pre.target
+Before=user@@UID@.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/bolt-sandbox-firewall
+
+[Install]
+WantedBy=multi-user.target
