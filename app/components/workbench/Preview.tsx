@@ -557,7 +557,8 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
           }
         }
       } else {
-        console.warn('[Preview] Invalid WebContainer URL:', activePreview.baseUrl);
+        // Remote runtime previews are ordinary HTTPS sites.
+        window.open(activePreview.baseUrl, '_blank', `width=${size.width},height=${size.height}`);
       }
     }
   };

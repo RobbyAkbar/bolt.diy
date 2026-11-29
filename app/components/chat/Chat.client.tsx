@@ -33,6 +33,7 @@ import { pluginDatabase } from '~/lib/plugins/database';
 import type { PluginManifest } from '~/lib/plugins/schema';
 import { pluginManifestSchema } from '~/lib/plugins/schema';
 import { callProjectMcpTool, PROJECT_TOOL_NAMES, startRestoredProject } from '~/lib/runtime/projectMcp';
+import { runtimeKind } from '~/lib/runtime-adapter/choice';
 import { chatStore } from '~/lib/stores/chat';
 import { logStore } from '~/lib/stores/logs';
 import { useMCPStore } from '~/lib/stores/mcp';
@@ -269,6 +270,7 @@ export const ChatImpl = memo(
     const requestSettings = {
       apiKeys,
       promptId,
+      runtime: runtimeKind.get(),
       contextOptimization: contextOptimizationEnabled,
       chatMode,
       agentMode,

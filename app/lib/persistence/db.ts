@@ -5,9 +5,15 @@ import type { ChatHistoryItem } from './useChatHistory';
 import { createScopedLogger } from '~/utils/logger';
 
 export interface IChatMetadata {
-  gitUrl: string;
+  gitUrl?: string;
   gitBranch?: string;
   netlifySiteId?: string;
+
+  /** Set when the project runs on the Remote runtime instead of WebContainer. */
+  runtime?: 'remote';
+
+  /** Random key of this project's Remote sandbox (chat ids are per-browser counters and get reused). */
+  runtimeKey?: string;
 }
 
 const logger = createScopedLogger('ChatHistory');

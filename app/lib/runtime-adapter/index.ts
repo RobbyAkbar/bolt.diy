@@ -1,11 +1,34 @@
+import { checkRemoteRuntime, resolveRuntimeKind, runtimeKind } from './choice';
+import { createRemoteRuntime } from './remote';
 import type { Runtime } from './types';
 import { createWebContainerRuntime } from './webcontainer';
 import { webcontainer } from '~/lib/webcontainer';
 
 export type * from './types';
 
-// During SSR `webcontainer` never resolves, so neither does `runtime`.
-export const runtime: Promise<Runtime> = import.meta.hot?.data.runtime ?? webcontainer.then(createWebContainerRuntime);
+async function pickRuntime(): Promise<Runtime> {
+  void checkRemoteRuntime();
+
+  const kind = await resolveRuntimeKind();
+  runtimeKind.set(kind);
+
+  if (kind === 'remote') {
+    // Loaded lazily: useChatHistory imports this module. The sandbox key is random per project, not the chat id.
+    const { chatMetadata } = await import('~/lib/persistence/useChatHistory');
+
+    return createRemoteRuntime({
+      baseUrl: '/runtime',
+      chatId: () => chatMetadata.get()?.runtimeKey,
+      onChatId: (cb) => chatMetadata.subscribe((metadata) => metadata?.runtimeKey && cb(metadata.runtimeKey)),
+    });
+  }
+
+  return createWebContainerRuntime(await webcontainer);
+}
+
+// During SSR nothing resolves: there is no browser runtime to talk to.
+export const runtime: Promise<Runtime> =
+  import.meta.hot?.data.runtime ?? (import.meta.env.SSR ? new Promise<Runtime>(() => undefined) : pickRuntime());
 
 if (import.meta.hot) {
   import.meta.hot.data.runtime = runtime;

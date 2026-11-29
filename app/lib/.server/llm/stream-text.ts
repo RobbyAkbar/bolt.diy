@@ -8,6 +8,7 @@ import { toSafeStreamErrorMessage } from '~/lib/.server/api/errors';
 import { PromptLibrary } from '~/lib/common/prompt-library';
 import { discussPrompt } from '~/lib/common/prompts/discuss-prompt';
 import { getSystemPrompt } from '~/lib/common/prompts/prompts';
+import { applyRuntimeEnvironment } from '~/lib/common/prompts/runtime-environment';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { createMessage, getMessageText } from '~/lib/persistence/messageMigration';
 import type { DesignScheme } from '~/types/design-scheme';
@@ -94,6 +95,7 @@ export async function streamText(props: {
   chatMode?: 'discuss' | 'build';
   agentMode?: boolean;
   designScheme?: DesignScheme;
+  runtime?: 'webcontainer' | 'remote';
 }) {
   const {
     messages,
@@ -109,6 +111,7 @@ export async function streamText(props: {
     chatMode,
     agentMode,
     designScheme,
+    runtime,
   } = props;
 
   let currentModel = props.model ?? DEFAULT_MODEL;
@@ -359,7 +362,10 @@ export async function streamText(props: {
     forwardedOptions.streamRetries !== undefined ? withAgentStreamDeadlines(selectedModel) : selectedModel;
   const streamParams = {
     model: onToolCallRetry ? withAgentToolCallRecovery(boundedModel, onToolCallRetry) : boundedModel,
-    system: [chatMode === 'build' ? systemPrompt : discussPrompt(), additionalSystemInstructions]
+    system: [
+      applyRuntimeEnvironment(chatMode === 'build' ? systemPrompt : discussPrompt(), runtime),
+      additionalSystemInstructions,
+    ]
       .filter((instruction): instruction is string => typeof instruction === 'string' && instruction.length > 0)
       .join('\n\n'),
     ...tokenParams,

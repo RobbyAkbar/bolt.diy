@@ -7,6 +7,7 @@ import { AttachmentMenu } from './AttachmentMenu';
 import styles from './BaseChat.module.scss';
 import FilePreview from './FilePreview';
 import { McpTools } from './MCPTools';
+import { RuntimeToggle } from './RuntimeToggle';
 import { ScreenshotStateManager } from './ScreenshotStateManager';
 import { SendButton } from './SendButton.client';
 import { SupabaseConnection } from './SupabaseConnection';
@@ -517,6 +518,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               )}
               <div className={`i-ph:caret-${props.isModelSettingsCollapsed ? 'right' : 'down'} text-lg`} />
             </IconButton>
+            <ClientOnly>{() => <RuntimeToggle />}</ClientOnly>
           </div>
           <ExpoQrModal open={props.qrModalOpen} onClose={() => props.setQrModalOpen(false)} />
         </div>

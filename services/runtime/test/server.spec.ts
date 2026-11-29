@@ -9,6 +9,7 @@ import { createServer, isDockerNetwork } from '../src/server.js';
 
 const HEX = '0123456789abcdef';
 const SECRET = 'sec';
+const ORIGIN = 'https://bolt.microo.dev';
 
 function fakeSession() {
   let onData: (c: Uint8Array) => void = () => undefined;
@@ -83,7 +84,10 @@ describe('runtime server', () => {
     vi.clearAllMocks();
     files.clear();
     session = fakeSession();
-    target = nodeHttp.createServer((req, res) => res.end(`hello ${req.url}`));
+    target = nodeHttp.createServer((req, res) => {
+      res.setHeader('set-cookie', 'app=1; Domain=bolt.microo.dev; Path=/');
+      res.end(`hello ${req.url} host=${req.headers.host} fwd=${req.headers['x-forwarded-host']} cookie=${req.headers.cookie ?? ''}`);
+    });
     new WebSocketServer({ server: target }).on('connection', (s) => s.on('message', (m) => s.send(`echo ${m}`)));
     await new Promise<void>((r) => target.listen(0, '127.0.0.1', r));
     targetPort = (target.address() as AddressInfo).port;
@@ -92,7 +96,7 @@ describe('runtime server', () => {
       () => ops,
       provider as any,
       { maxBodyBytes: 1024, maxSocketsPerSandbox: 3 },
-      { proxySecret: SECRET, previewDomain: 'bolt.microo.dev' },
+      { proxySecret: SECRET, previewDomain: 'bolt.microo.dev', allowedOrigin: ORIGIN },
     );
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     base = `127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -107,6 +111,7 @@ describe('runtime server', () => {
 
   const as = (user?: string): Record<string, string> => ({
     'x-runtime-proxy-secret': SECRET,
+    origin: ORIGIN,
     ...(user ? { 'x-auth-user': user } : {}),
   });
   const http = (path: string, init: RequestInit & { user?: string } = {}) =>
@@ -154,6 +159,29 @@ describe('runtime server', () => {
 
   const ws = (path: string, user: string | undefined = 'robby') =>
     new WebSocket(`ws://${base}${path}`, { headers: as(user) });
+
+  it('refuses cross-site writes and WebSockets (CSRF)', async () => {
+    const post = (headers: Record<string, string>) =>
+      fetch(`http://${base}/runtime/sandboxes`, {
+        method: 'POST',
+        headers: { 'x-runtime-proxy-secret': SECRET, 'x-auth-user': 'robby', ...headers },
+        body: JSON.stringify({ chatId: '1' }),
+      });
+
+    expect((await post({ origin: 'https://evil.com' })).status).toBe(403);
+    expect((await post({})).status).toBe(403);
+    expect((await post({ origin: ORIGIN })).status).toBe(200);
+    // Same-origin GETs may omit Origin.
+    expect(
+      (await fetch(`http://${base}/runtime/sandboxes/sb1/fs/dir?path=.`, { headers: { 'x-runtime-proxy-secret': SECRET, 'x-auth-user': 'robby' } }))
+        .status,
+    ).toBe(200);
+
+    const evil = new WebSocket(`ws://${base}/runtime/sandboxes/sb1/events`, {
+      headers: { 'x-runtime-proxy-secret': SECRET, 'x-auth-user': 'robby', origin: 'https://evil.com' },
+    });
+    expect(await new Promise<number>((r) => evil.on('unexpected-response', (_req, res) => r(res.statusCode!)))).toBe(403);
+  });
 
   it('refuses WebSocket upgrades for other users', async () => {
     const socket = ws('/runtime/sandboxes/sb1/events', 'erik');
@@ -285,7 +313,11 @@ describe('runtime server', () => {
   it('answers the TLS ask hook only for existing preview hosts', async () => {
     const ask = (domain: string) => http(`/runtime/tls-ask?domain=${domain}`);
 
+    // Certificates only for previews somebody actually opened (Let's Encrypt rate limits are per domain).
+    expect((await ask(`p-${HEX}-5173.bolt.microo.dev`)).status).toBe(404);
+    await http(`/runtime/sandboxes/${HEX}/preview-token?port=5173`);
     expect((await ask(`p-${HEX}-5173.bolt.microo.dev`)).status).toBe(200);
+    expect((await ask(`p-${HEX}-5174.bolt.microo.dev`)).status).toBe(404);
     expect((await ask('evil.bolt.microo.dev')).status).toBe(404);
     expect((await ask(`p-${HEX}-5173.microo.dev`)).status).toBe(404);
     expect((await ask('p-ffffffffffffffff-5173.bolt.microo.dev')).status).toBe(404);
@@ -293,7 +325,7 @@ describe('runtime server', () => {
 
   it('issues preview URLs only to the owner', async () => {
     const mine = await http(`/runtime/sandboxes/${HEX}/preview-token?port=5173`);
-    expect((await mine.json()).url).toMatch(new RegExp(`^https://p-${HEX}-5173\\.bolt\\.microo\\.dev/\\?__bolt_token=`));
+    expect((await mine.json()).url).toMatch(new RegExp(`^https://p-${HEX}-5173\\.bolt\\.microo\\.dev/__bolt_auth/[^/]+$`));
     expect((await http(`/runtime/sandboxes/${HEX}/preview-token?port=5173`, { user: 'erik' })).status).toBe(404);
   });
 
@@ -324,9 +356,10 @@ describe('runtime server', () => {
       signToken(SECRET, { id: HEX, owner: 'robby', port: 5173, exp: Date.now() + 60_000, ...claims });
 
     async function cookie() {
-      const res = await preview(`/app?__bolt_token=${token()}`);
+      // Preview.tsx appends paths to the preview base URL, so the token lives in the path, not the query.
+      const res = await preview(`/__bolt_auth/${token()}/app?x=1`);
       expect(res.status).toBe(302);
-      expect(res.headers.get('location')).toBe('/app');
+      expect(res.headers.get('location')).toBe('/app?x=1');
 
       const set = res.headers.get('set-cookie')!;
       expect(set).toMatch(/bolt_preview=/);
@@ -341,8 +374,17 @@ describe('runtime server', () => {
       const res = await preview('/x', { cookie: await cookie() });
 
       expect(res.status).toBe(200);
-      expect(await res.text()).toBe('hello /x');
+      const body = await res.text();
+      expect(body).toContain('hello /x');
       expect(res.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
+      expect(res.headers.get('cross-origin-embedder-policy')).toBe('credentialless');
+      // Vite and similar dev servers reject unknown Host headers.
+      expect(body).toContain('host=localhost:5173');
+      expect(body).toContain(`fwd=p-${HEX}-5173.bolt.microo.dev`);
+      // The preview's bearer cookie is not handed to the sandboxed app.
+      expect(body).not.toContain('bolt_preview');
+      // Apps must not plant cookies on bolt.microo.dev.
+      expect(res.headers.get('set-cookie')).toBe('app=1; Path=/');
       expect(provider.connect).toHaveBeenCalledWith(HEX, 5173);
       expect(manager.touch).toHaveBeenCalledWith(HEX);
     });
@@ -360,11 +402,40 @@ describe('runtime server', () => {
 
     it('refuses missing, expired or mismatched credentials without connecting', async () => {
       expect((await preview('/x')).status).toBe(401);
-      expect((await preview(`/x?__bolt_token=${token({ exp: Date.now() - 1 })}`)).status).toBe(401);
-      expect((await preview(`/x?__bolt_token=${token({ port: 3000 })}`)).status).toBe(401);
-      expect((await preview(`/x?__bolt_token=${token({ owner: 'erik' })}`)).status).toBe(401);
+      expect((await preview(`/__bolt_auth/${token({ exp: Date.now() - 1 })}`)).status).toBe(401);
+      expect((await preview(`/__bolt_auth/${token({ port: 3000 })}`)).status).toBe(401);
+      expect((await preview(`/__bolt_auth/${token({ owner: 'erik' })}`)).status).toBe(401);
       expect((await preview('/x', { cookie: `bolt_preview=${token({ port: 3000 })}` })).status).toBe(401);
       expect(provider.connect).not.toHaveBeenCalled();
+    });
+
+    it('lets an expired link through when the browser already holds a valid cookie', async () => {
+      const res = await preview(`/__bolt_auth/${token({ exp: Date.now() - 1 })}/about`, { cookie: await cookie() });
+
+      expect(res.status).toBe(302);
+      expect(res.headers.get('location')).toBe('/about');
+    });
+
+    it('reuses upstream connections between requests', async () => {
+      const c = await cookie();
+      await preview('/a', { cookie: c });
+      await preview('/b', { cookie: c });
+
+      expect(provider.connect).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends COEP/CORP on refusals too, so the iframe shows the error', async () => {
+      const res = await preview('/x');
+
+      expect(res.status).toBe(401);
+      expect(res.headers.get('cross-origin-embedder-policy')).toBe('credentialless');
+      expect(res.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
+    });
+
+    it('never redirects off the preview host', async () => {
+      const res = await preview(`/__bolt_auth/${token()}//evil.com/x`);
+
+      expect(res.headers.get('location')).toBe('/evil.com/x');
     });
 
     it('answers 502 when the sandbox port is not reachable', async () => {

@@ -10,4 +10,21 @@ describe('PreviewsStore', () => {
 
     expect(localStorage.setItem).toBe(setItemBefore);
   });
+
+  it('lists Remote preview URLs like WebContainer ones', async () => {
+    const listeners: Record<string, (...args: any[]) => void> = {};
+
+    const runtime = {
+      on: (event: string, cb: (...args: any[]) => void) => (listeners[event] = cb),
+    } as unknown as Runtime;
+
+    const store = new PreviewsStore(Promise.resolve(runtime));
+    await new Promise((r) => setTimeout(r, 0));
+
+    const url = 'https://p-0123456789abcdef-5173.bolt.microo.dev/__bolt_auth/t';
+    listeners.port(5173, 'open', url);
+    listeners['server-ready'](5173, url);
+
+    expect(store.previews.get()).toEqual([{ port: 5173, ready: true, baseUrl: url }]);
+  });
 });
