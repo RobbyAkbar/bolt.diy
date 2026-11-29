@@ -495,7 +495,7 @@ describe('runtime server', () => {
 
     it('adds an error reporter to HTML pages so bolt sees preview errors', async () => {
       const c = await cookie();
-      const page = await preview('/page', { cookie: c, 'sec-fetch-dest': 'document', 'accept-encoding': 'gzip, br' });
+      const page = await preview('/page', { cookie: c, 'sec-fetch-dest': 'iframe', 'accept-encoding': 'gzip, br' });
       const html = await page.text();
 
       // Asked uncompressed so the tag can be inserted; length follows the new body.

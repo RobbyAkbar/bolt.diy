@@ -361,7 +361,7 @@ export function createServer(
     }
 
     // Pages are fetched uncompressed so the error reporter can be added to them.
-    const page = req.method === 'GET' && req.headers['sec-fetch-dest'] === 'document';
+    const page = req.method === 'GET' && ['document', 'iframe'].includes(String(req.headers['sec-fetch-dest']));
     const upstreamHeaders = forwardedHeaders(req, target);
 
     if (page) {
