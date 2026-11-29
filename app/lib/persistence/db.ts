@@ -5,9 +5,12 @@ import type { ChatHistoryItem } from './useChatHistory';
 import { createScopedLogger } from '~/utils/logger';
 
 export interface IChatMetadata {
-  gitUrl: string;
+  gitUrl?: string;
   gitBranch?: string;
   netlifySiteId?: string;
+
+  /** Set when the project runs on the Remote runtime instead of WebContainer. */
+  runtime?: 'remote';
 }
 
 const logger = createScopedLogger('ChatHistory');

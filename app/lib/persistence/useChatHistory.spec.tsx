@@ -261,6 +261,26 @@ describe('useChatHistory chat switching', () => {
    * router picks up. The live chat already owns the in-flight response, so its
    * route handoff must not reload or replace its messages.
    */
+  it('stores a new chat as a Remote project when the Remote runtime is active', async () => {
+    const useChatHistory = await importHook();
+    const { runtimeKind } = await import('~/lib/runtime-adapter/choice');
+    const { createChatWithNextId } = await import('./db');
+    runtimeKind.set('remote');
+    routeId = undefined;
+
+    const { result } = renderHook(() => useChatHistory());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    await act(async () => {
+      await result.current.storeMessageHistory([
+        { id: 'new-1', role: 'assistant', content: 'built', parts: [{ type: 'text', text: 'built' }] } as any,
+      ]);
+    });
+
+    expect(vi.mocked(createChatWithNextId).mock.calls.at(-1)?.[4]).toMatchObject({ runtime: 'remote' });
+    runtimeKind.set('webcontainer');
+  });
+
   it('should not reset when the route catches up with the chat just persisted', async () => {
     const useChatHistory = await importHook();
 

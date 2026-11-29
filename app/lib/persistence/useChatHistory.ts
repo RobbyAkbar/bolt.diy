@@ -19,6 +19,7 @@ import {
 import { createMessage, getMessageAnnotations, getMessageText, hasMessageFlag, type AnyPart } from './messageMigration';
 import type { Snapshot } from './types';
 import { runtime } from '~/lib/runtime-adapter';
+import { runtimeKind } from '~/lib/runtime-adapter/choice';
 import type { FileMap } from '~/lib/stores/files';
 import { logStore } from '~/lib/stores/logs'; // Import logStore
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -614,6 +615,12 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
           if (!creationPromise) {
             ownsChatCreation = true;
+
+            // A chat started on the Remote runtime stays a Remote project when it is reopened.
+            if (runtimeKind.get() === 'remote') {
+              chatMetadata.set({ ...chatMetadata.get(), runtime: 'remote' });
+            }
+
             creationPromise = createChatWithNextId(
               db,
               [...archivedMessages, ...messages],
