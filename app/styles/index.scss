@@ -59,9 +59,9 @@ html[data-animated-transitions='false'] *::after {
 
 :root {
   --gradient-opacity: 0.8;
-  --primary-color: rgba(158, 117, 240, var(--gradient-opacity));
-  --secondary-color: rgba(138, 43, 226, var(--gradient-opacity));
-  --accent-color: rgba(128, 59, 239, var(--gradient-opacity));
+  --primary-color: rgba(242, 101, 22, var(--gradient-opacity));
+  --secondary-color: rgba(217, 80, 12, var(--gradient-opacity));
+  --accent-color: rgba(255, 164, 43, var(--gradient-opacity));
   // --primary-color: rgba(147, 112, 219, var(--gradient-opacity));
   // --secondary-color: rgba(138, 43, 226, var(--gradient-opacity));
   // --accent-color: rgba(180, 170, 220, var(--gradient-opacity));
