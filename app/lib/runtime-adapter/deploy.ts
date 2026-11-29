@@ -1,11 +1,20 @@
 /** Client for the runtime service's container deploys (Remote projects → https://<name>.<apps domain>). */
 
+export type DatabaseEngine = 'postgres' | 'mariadb' | 'mssql';
+
+export const DATABASE_LABELS: Record<DatabaseEngine, string> = {
+  postgres: 'PostgreSQL',
+  mariadb: 'MariaDB (MySQL)',
+  mssql: 'SQL Server (Express)',
+};
+
 export interface Deployment {
   name: string;
   url: string;
   port: number;
   createdAt: number;
   running: boolean;
+  database?: DatabaseEngine;
 }
 
 export class DeployFailedError extends Error {
@@ -35,11 +44,12 @@ async function call(path: string, init?: RequestInit) {
 export async function deployProject(
   sandboxId: string,
   name: string,
-): Promise<{ url: string; name: string; port: number }> {
+  database?: DatabaseEngine,
+): Promise<{ url: string; name: string; port: number; database?: DatabaseEngine }> {
   const res = await call(`/sandboxes/${sandboxId}/deploy`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(database ? { name, database } : { name }),
   });
 
   return res.json();

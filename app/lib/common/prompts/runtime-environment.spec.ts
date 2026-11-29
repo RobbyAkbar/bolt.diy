@@ -20,6 +20,11 @@ describe('applyRuntimeEnvironment', () => {
     expect(remote).toContain('pip');
     expect(remote).toContain('Dockerfile');
     expect(remote).toMatch(/replaces any earlier statement about WebContainer/i);
+
+    // Deploys are one container plus an optional managed database, configured through env.
+    expect(remote).toContain('DATABASE_URL');
+    expect(remote).toContain('DATA_DIR');
+    expect(remote).not.toContain('docker-compose');
   });
 
   it('still describes the environment for prompts without a constraints block', () => {

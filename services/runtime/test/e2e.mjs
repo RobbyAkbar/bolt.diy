@@ -71,13 +71,15 @@ const portOpen = new Promise((resolve) =>
   }),
 );
 const server = exec(id, ['python3', 'app.py']);
-await Promise.race([portOpen, new Promise((_, reject) => setTimeout(() => reject(new Error('no port event in 30s')), 30_000))]).catch(
-  (e) => fail(`${e.message}\n${server.output()}`),
-);
+await Promise.race([
+  portOpen,
+  new Promise((_, reject) => setTimeout(() => reject(new Error('no port event in 30s')), 30_000)),
+]).catch((e) => fail(`${e.message}\n${server.output()}`));
 
 step('list directory');
 const entries = await (await api('GET', `/runtime/sandboxes/${id}/fs/dir?path=.`)).json();
-if (!entries.some((e) => e.name === 'app.py' && e.type === 'file')) fail(`app.py missing from ${JSON.stringify(entries)}`);
+if (!entries.some((e) => e.name === 'app.py' && e.type === 'file'))
+  fail(`app.py missing from ${JSON.stringify(entries)}`);
 
 if (!process.env.E2E_SKIP_DEPLOY) {
   const appsDomain = process.env.RUNTIME_APPS_DOMAIN ?? 'apps.microo.dev';

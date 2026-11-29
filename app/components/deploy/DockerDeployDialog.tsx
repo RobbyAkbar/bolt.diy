@@ -4,11 +4,13 @@ import { Dialog, DialogDescription, DialogRoot, DialogTitle } from '~/components
 import { description } from '~/lib/persistence/useChatHistory';
 import { runtime } from '~/lib/runtime-adapter';
 import {
+  DATABASE_LABELS,
   DeployFailedError,
   deployProject,
   listDeployments,
   removeDeployment,
   suggestAppName,
+  type DatabaseEngine,
   type Deployment,
 } from '~/lib/runtime-adapter/deploy';
 import { classNames } from '~/utils/classNames';
@@ -30,6 +32,11 @@ export function DockerDeployDialog({ open, onClose }: Props) {
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const [apps, setApps] = useState<Deployment[]>([]);
   const [listError, setListError] = useState<string>();
+  const [database, setDatabase] = useState<DatabaseEngine | ''>('');
+  const [confirming, setConfirming] = useState<string>();
+
+  // Redeploying an existing app keeps its database; the engine cannot change without removing the app.
+  const existingDatabase = apps.find((app) => app.name === name.trim())?.database;
 
   const refresh = useCallback(() => {
     listDeployments().then(
@@ -59,7 +66,7 @@ export function DockerDeployDialog({ open, onClose }: Props) {
         throw new DeployFailedError('Switch this project to the Remote runtime to deploy it as a container.');
       }
 
-      const result = await deployProject(sandboxId, name.trim());
+      const result = await deployProject(sandboxId, name.trim(), existingDatabase ?? (database || undefined));
       setStatus({ kind: 'done', url: result.url });
       refresh();
     } catch (error) {
@@ -72,6 +79,14 @@ export function DockerDeployDialog({ open, onClose }: Props) {
   };
 
   const remove = async (app: string) => {
+    // Removing deletes the app's data and database: the first click only asks.
+    if (confirming !== app) {
+      setConfirming(app);
+      return;
+    }
+
+    setConfirming(undefined);
+
     try {
       await removeDeployment(app);
     } catch (error) {
@@ -105,6 +120,29 @@ export function DockerDeployDialog({ open, onClose }: Props) {
               />
               <span className="text-bolt-elements-textTertiary">.apps.microo.dev</span>
             </div>
+          </label>
+
+          <label className="flex flex-col gap-1 text-sm">
+            Database
+            <select
+              aria-label="Database"
+              className="px-3 py-2 rounded-md bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor focus:outline-none focus:border-accent-500 disabled:opacity-60"
+              value={existingDatabase ?? database}
+              disabled={deploying || Boolean(existingDatabase)}
+              onChange={(e) => setDatabase(e.target.value as DatabaseEngine | '')}
+            >
+              <option value="">None</option>
+              {Object.entries(DATABASE_LABELS).map(([engine, label]) => (
+                <option key={engine} value={engine}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <span className="text-xs text-bolt-elements-textTertiary">
+              {existingDatabase
+                ? `This app keeps its ${DATABASE_LABELS[existingDatabase]} database. Remove the app to change it.`
+                : 'The app gets DATABASE_URL and DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME. Files written to DATA_DIR (/data) survive redeploys.'}
+            </span>
           </label>
 
           <button
@@ -158,13 +196,17 @@ export function DockerDeployDialog({ open, onClose }: Props) {
                 >
                   {app.url}
                 </a>
+                {app.database && (
+                  <span className="text-xs text-bolt-elements-textTertiary">{DATABASE_LABELS[app.database]}</span>
+                )}
                 <button
                   className="text-xs text-bolt-elements-textTertiary hover:text-red-500 disabled:opacity-60"
                   aria-label={`Remove ${app.name}`}
                   disabled={deploying}
+                  title="Deletes the app, its files in /data and its database"
                   onClick={() => remove(app.name)}
                 >
-                  Remove
+                  {confirming === app.name ? 'Click again to delete data' : 'Remove'}
                 </button>
               </div>
             ))}

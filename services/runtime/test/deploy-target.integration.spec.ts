@@ -2,7 +2,7 @@ import type { Duplex } from 'node:stream';
 import Docker from 'dockerode';
 import tar from 'tar-stream';
 import { afterAll, describe, expect, it } from 'vitest';
-import { DeployError, DeployTarget } from '../src/deploy-target.js';
+import { DeployError, DeployTarget, type DatabaseEngine } from '../src/deploy-target.js';
 import { defaultDockerfile } from '../src/dockerfile.js';
 
 const socketPath = process.env.RUNTIME_DEPLOY_DOCKER_SOCKET;
@@ -90,4 +90,99 @@ describe.skipIf(!socketPath)('DeployTarget', () => {
     expect((await target.list()).filter((a) => a.name === name)).toHaveLength(0);
     await expect(target.connect(name)).rejects.toThrow();
   });
+});
+
+// Counts GETs in $DATA_DIR/count and reports whether the database from DB_HOST/DB_PORT accepts TCP.
+const DATA_APP = `
+import os, socket, http.server
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        path = os.path.join(os.environ["DATA_DIR"], "count")
+        n = int(open(path).read()) + 1 if os.path.exists(path) else 1
+        open(path, "w").write(str(n))
+        db = "none"
+        if os.environ.get("DB_HOST"):
+            try:
+                socket.create_connection((os.environ["DB_HOST"], int(os.environ["DB_PORT"])), 5).close(); db = "up"
+            except OSError as e:
+                db = "down " + str(e)
+        body = f"count={n} db={db} engine={os.environ.get('DB_ENGINE', '')} url={os.environ.get('DATABASE_URL', '')[:12]}"
+        self.send_response(200); self.end_headers(); self.wfile.write(body.encode())
+http.server.HTTPServer(("0.0.0.0", int(os.environ["PORT"])), H).serve_forever()
+`;
+
+describe.skipIf(!socketPath)('DeployTarget data', () => {
+  const docker = new Docker({ socketPath: socketPath! });
+  const target = new DeployTarget(docker, { portTimeoutMs: 15_000 });
+  const app = `d${Date.now().toString(36)}`;
+  const sql = (cmd: string) =>
+    docker
+      .getContainer(`bolt-db-${app}`)
+      .exec({ Cmd: ['sh', '-c', `psql -U app -d app -tAc "${cmd}"`], AttachStdout: true, AttachStderr: true })
+      .then(async (exec) => {
+        const stream = await exec.start({ hijack: true, stdin: false });
+        let out = '';
+        stream.on('data', (c: Buffer) => (out += c.subarray(8).toString()));
+        await new Promise((r) => stream.on('end', r));
+
+        return out.trim();
+      });
+  const volumes = async () =>
+    ((await docker.listVolumes()).Volumes ?? []).map((v) => v.Name).filter((n) => n.includes(app));
+
+  afterAll(() => target.remove(app));
+
+  it('keeps files in DATA_DIR and a Postgres database across redeploys', async () => {
+    const info = await target.deploy({
+      name: app,
+      owner: 'tester',
+      context: python(DATA_APP),
+      env: { DB_HOST: 'evil' },
+      database: 'postgres',
+    });
+
+    expect(info.database).toBe('postgres');
+    expect(await get(await target.connect(app))).toContain('count=1 db=up engine=postgres url=postgres://a');
+    await sql("CREATE TABLE notes (body text); INSERT INTO notes VALUES ('kept')");
+
+    await target.deploy({ name: app, owner: 'tester', context: python(DATA_APP), env: {}, database: 'postgres' });
+    expect(await get(await target.connect(app))).toContain('count=2 db=up');
+    expect(await sql('SELECT body FROM notes')).toContain('kept');
+    expect((await target.list()).find((a) => a.name === app)?.database).toBe('postgres');
+  });
+
+  it('refuses to switch an app to another database engine', async () => {
+    await expect(
+      target.deploy({ name: app, owner: 'tester', context: python(DATA_APP), env: {}, database: 'mariadb' }),
+    ).rejects.toThrow(/already has a postgres database/);
+    expect(await get(await target.connect(app))).toContain('db=up');
+  });
+
+  it('removes the database and both volumes with the app', async () => {
+    expect(await volumes()).toHaveLength(2);
+    await target.remove(app);
+    expect(await volumes()).toHaveLength(0);
+    await expect(docker.getContainer(`bolt-db-${app}`).inspect()).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  const engines: [DatabaseEngine, string][] = [['mariadb', 'mysql://app:']];
+
+  if (process.env.RUN_MSSQL) {
+    engines.push(['mssql', 'sqlserver://']);
+  }
+
+  it.each(engines)(
+    'provisions %s and hands the app a reachable DATABASE_URL',
+    async (engine, url) => {
+      const name = `${app}-${engine}`;
+
+      try {
+        await target.deploy({ name, owner: 'tester', context: python(DATA_APP), env: {}, database: engine });
+        expect(await get(await target.connect(name))).toContain(`db=up engine=${engine} url=${url.slice(0, 12)}`);
+      } finally {
+        await target.remove(name);
+      }
+    },
+    300_000,
+  );
 });

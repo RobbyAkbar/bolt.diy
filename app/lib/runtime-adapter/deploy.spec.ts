@@ -37,6 +37,17 @@ describe('deploy client', () => {
     });
   });
 
+  it('asks for a managed database', async () => {
+    const fetch = respond(200, { url: 'https://todo.apps.microo.dev', name: 'todo', port: 80, database: 'postgres' });
+    vi.stubGlobal('fetch', fetch);
+
+    expect((await deployProject('sb1', 'todo', 'postgres')).database).toBe('postgres');
+    expect(fetch).toHaveBeenCalledWith(
+      '/runtime/sandboxes/sb1/deploy',
+      expect.objectContaining({ body: JSON.stringify({ name: 'todo', database: 'postgres' }) }),
+    );
+  });
+
   it('carries the service message and build logs on failure', async () => {
     vi.stubGlobal('fetch', respond(422, { error: 'Build failed', logs: 'npm ERR!' }));
     await expect(deployProject('sb1', 'todo')).rejects.toMatchObject({ message: 'Build failed', logs: 'npm ERR!' });

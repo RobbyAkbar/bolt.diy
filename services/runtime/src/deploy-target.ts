@@ -1,4 +1,5 @@
-import { Transform, type Duplex } from 'node:stream';
+import { randomBytes } from 'node:crypto';
+import { PassThrough, Transform, type Duplex } from 'node:stream';
 import type Docker from 'dockerode';
 import tar from 'tar-stream';
 import { execDuplex } from './docker-provider.js';
@@ -10,7 +11,73 @@ export interface AppInfo {
   image: string;
   createdAt: number;
   running: boolean;
+  database?: DatabaseEngine;
 }
+
+export type DatabaseEngine = keyof typeof DATABASES;
+
+const DB_NAME = 'app';
+const DB_READY_TIMEOUT_MS = 120_000;
+
+/** Managed databases: one per app, on the app's network, data in its own volume, password never leaves the server. */
+export const DATABASES = {
+  postgres: {
+    image: 'postgres:16-alpine',
+    port: 5432,
+    cpus: 0.5,
+    memoryMb: 256,
+    dataDir: '/var/lib/postgresql/data',
+    user: 'app',
+    passwordVar: 'POSTGRES_PASSWORD',
+    env: (password: string) => ({ POSTGRES_USER: 'app', POSTGRES_PASSWORD: password, POSTGRES_DB: DB_NAME }),
+    ready: 'pg_isready -q -h 127.0.0.1 -U app -d app',
+    url: (host: string, password: string) => `postgres://app:${password}@${host}:5432/${DB_NAME}`,
+  },
+  mariadb: {
+    image: 'mariadb:11',
+    port: 3306,
+    cpus: 0.5,
+    memoryMb: 384,
+    dataDir: '/var/lib/mysql',
+    user: 'app',
+    passwordVar: 'MARIADB_PASSWORD',
+    env: (password: string) => ({
+      MARIADB_USER: 'app',
+      MARIADB_PASSWORD: password,
+      MARIADB_DATABASE: DB_NAME,
+      MARIADB_RANDOM_ROOT_PASSWORD: '1',
+    }),
+    // TCP only answers once the entrypoint's init (socket-only) server has been replaced by the real one.
+    ready: 'mariadb -h 127.0.0.1 -u app -p"$MARIADB_PASSWORD" -e "SELECT 1" app',
+    url: (host: string, password: string) => `mysql://app:${password}@${host}:3306/${DB_NAME}`,
+  },
+  mssql: {
+    // Express edition: free for production use (10 GB per database).
+    image: 'mcr.microsoft.com/mssql/server:2022-latest',
+    port: 1433,
+    cpus: 1,
+    memoryMb: 2048,
+    dataDir: '/var/opt/mssql',
+    user: 'sa',
+    passwordVar: 'MSSQL_SA_PASSWORD',
+    env: (password: string) => ({
+      ACCEPT_EULA: 'Y',
+      MSSQL_PID: 'Express',
+      MSSQL_SA_PASSWORD: password,
+      MSSQL_MEMORY_LIMIT_MB: '1536',
+    }),
+    // SQL Server has no "create database on first start" setting; creating it doubles as the readiness check.
+    ready: `/opt/mssql-tools18/bin/sqlcmd -C -b -S 127.0.0.1 -U sa -P "$MSSQL_SA_PASSWORD" -Q "IF DB_ID('${DB_NAME}') IS NULL CREATE DATABASE ${DB_NAME}"`,
+    url: (host: string, password: string) =>
+      `sqlserver://${host}:1433;database=${DB_NAME};user=sa;password=${password};encrypt=true;trustServerCertificate=true`,
+  },
+} as const;
+
+export const isDatabaseEngine = (value: unknown): value is DatabaseEngine =>
+  typeof value === 'string' && Object.hasOwn(DATABASES, value);
+
+// URL-safe, and upper + lower + digit satisfies SQL Server's complexity rule.
+const newPassword = () => `Aa1${randomBytes(18).toString('base64url').replace(/[-_]/g, 'x')}`;
 
 export class DeployError extends Error {
   constructor(
@@ -30,6 +97,9 @@ const CANDIDATE_PORTS = [3000, 8000, 8080, 5000, 80, 4173, 5173, 4321];
 // The active version is the container named `bolt-app-<name>.<port>`: labels are immutable after creation, the
 // name is not, so the detected port lives there and no state is kept outside Docker.
 const base = (name: string) => `bolt-app-${name}`;
+const dataVolume = (name: string) => `${base(name)}-data`;
+const dbContainer = (name: string) => `bolt-db-${name}`;
+const dbVolume = (name: string) => `${dbContainer(name)}-data`;
 const ACTIVE = /^\/bolt-app-([a-z0-9-]+)\.(\d+)$/;
 const isNotFound = (error: any) => error?.statusCode === 404;
 const tail = (text: string) => text.split('\n').filter(Boolean).slice(-LOG_LINES).join('\n');
@@ -82,6 +152,7 @@ export class DeployTarget {
     owner: string;
     context: NodeJS.ReadableStream;
     env: Record<string, string>;
+    database?: DatabaseEngine;
   }): Promise<AppInfo> {
     const { name, owner } = spec;
     const createdAt = Date.now();
@@ -100,10 +171,25 @@ export class DeployTarget {
 
     await this.#joinEdge(base(name));
 
+    let dbEnv: Record<string, string> = {};
+
+    try {
+      dbEnv = spec.database ? await this.#ensureDatabase(name, spec.database) : {};
+    } catch (error) {
+      await this.#docker
+        .getImage(image)
+        .remove({ force: true })
+        .catch(() => undefined);
+      throw error;
+    }
+
+    // bolt's own variables win over the project's .env.
+    const env = { ...spec.env, DATA_DIR: '/data', ...dbEnv };
+
     const candidate = await this.#docker.createContainer({
       name: `${base(name)}-${createdAt}`,
       Image: image,
-      Env: Object.entries(spec.env).map(([k, v]) => `${k}=${v}`),
+      Env: Object.entries(env).map(([k, v]) => `${k}=${v}`),
       Labels: { 'bolt.app': name, 'bolt.owner': owner, 'bolt.created': String(createdAt) },
       HostConfig: {
         NanoCpus: 5e8,
@@ -112,6 +198,9 @@ export class DeployTarget {
         Init: true,
         RestartPolicy: { Name: 'unless-stopped' },
         NetworkMode: base(name),
+        // shortcut: the volume is root-owned, so images running as a non-root USER cannot write /data unless the
+        // image itself creates /data with that owner (Docker then copies the ownership); chown at deploy if needed.
+        Mounts: [{ Type: 'volume', Source: dataVolume(name), Target: '/data' }],
       },
     });
 
@@ -135,7 +224,15 @@ export class DeployTarget {
           .catch(() => undefined);
       }
 
-      return { name, owner, port, image, createdAt, running: true };
+      return {
+        name,
+        owner,
+        port,
+        image,
+        createdAt,
+        running: true,
+        ...(spec.database ? { database: spec.database } : {}),
+      };
     } catch (error) {
       const logs = await this.#logs(candidate.id);
       await candidate.remove({ force: true }).catch(() => undefined);
@@ -150,6 +247,11 @@ export class DeployTarget {
 
   async list(): Promise<AppInfo[]> {
     const containers = await this.#docker.listContainers({ all: true, filters: { label: ['bolt.app'] } });
+    const databases = new Map(
+      containers
+        .filter((c) => c.Labels['bolt.db'])
+        .map((c) => [c.Labels['bolt.app'], c.Labels['bolt.db'] as DatabaseEngine]),
+    );
 
     return containers.flatMap((c) => {
       const match = ACTIVE.exec(c.Names[0] ?? '');
@@ -166,6 +268,7 @@ export class DeployTarget {
           image: c.Image,
           createdAt: Number(c.Labels['bolt.created']),
           running: c.State === 'running',
+          ...(databases.has(match[1]) ? { database: databases.get(match[1]) } : {}),
         },
       ];
     });
@@ -189,6 +292,17 @@ export class DeployTarget {
       }
     }
 
+    for (const volume of [dataVolume(name), dbVolume(name)]) {
+      await this.#docker
+        .getVolume(volume)
+        .remove({ force: true })
+        .catch((error) => {
+          if (!isNotFound(error)) {
+            throw error;
+          }
+        });
+    }
+
     const images = await this.#docker.listImages({ filters: { label: [`bolt.app=${name}`] } });
     await Promise.all(
       images.map((i) =>
@@ -208,6 +322,102 @@ export class DeployTarget {
     }
 
     return execDuplex(this.#docker, EDGE, ['socat', '-', `TCP4:${await this.#ip(app.id, name)}:${app.port}`]);
+  }
+
+  /** Creates (or starts) the app's database, waits until it accepts queries, and returns the app's env for it. */
+  async #ensureDatabase(name: string, engine: DatabaseEngine): Promise<Record<string, string>> {
+    const spec = DATABASES[engine];
+    const container = this.#docker.getContainer(dbContainer(name));
+    let info: Docker.ContainerInspectInfo | undefined;
+
+    try {
+      info = await container.inspect();
+    } catch (error) {
+      if (!isNotFound(error)) {
+        throw error;
+      }
+    }
+
+    if (info && info.Config.Labels['bolt.db'] !== engine) {
+      throw new DeployError(
+        `${name} already has a ${info.Config.Labels['bolt.db']} database; remove the app to change the engine`,
+        '',
+      );
+    }
+
+    if (!info) {
+      await this.#pull(spec.image);
+      await this.#docker.createContainer({
+        name: dbContainer(name),
+        Image: spec.image,
+        Env: Object.entries(spec.env(newPassword())).map(([k, v]) => `${k}=${v}`),
+        Labels: { 'bolt.app': name, 'bolt.db': engine },
+        HostConfig: {
+          NanoCpus: spec.cpus * 1e9,
+          Memory: spec.memoryMb * 1024 * 1024,
+          PidsLimit: 512,
+          RestartPolicy: { Name: 'unless-stopped' },
+          NetworkMode: base(name),
+          Mounts: [{ Type: 'volume', Source: dbVolume(name), Target: spec.dataDir }],
+        },
+      });
+      info = await container.inspect();
+    }
+
+    if (!info.State.Running) {
+      await container.start();
+    }
+
+    const deadline = Date.now() + DB_READY_TIMEOUT_MS;
+
+    while ((await this.#run(dbContainer(name), ['sh', '-c', spec.ready])) !== 0) {
+      const state = (await container.inspect()).State;
+
+      if (!state.Running || state.Restarting || Date.now() > deadline) {
+        throw new DeployError(
+          state.Running ? `The ${engine} database did not become ready in time` : `The ${engine} database exited`,
+          await this.#logs(container.id),
+        );
+      }
+
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+
+    const password = (info.Config.Env ?? [])
+      .find((e) => e.startsWith(`${spec.passwordVar}=`))!
+      .slice(spec.passwordVar.length + 1);
+    const host = dbContainer(name);
+
+    return {
+      DATABASE_URL: spec.url(host, password),
+      DB_ENGINE: engine,
+      DB_HOST: host,
+      DB_PORT: String(spec.port),
+      DB_USER: spec.user,
+      DB_PASSWORD: password,
+      DB_NAME,
+    };
+  }
+
+  async #pull(image: string) {
+    try {
+      const stream = await this.#docker.pull(image);
+      await new Promise((resolve, reject) =>
+        this.#docker.modem.followProgress(stream, (error, output) => (error ? reject(error) : resolve(output))),
+      );
+    } catch (error) {
+      throw new DeployError(`Could not pull ${image}: ${(error as Error).message}`, '');
+    }
+  }
+
+  /** Exit code of `cmd` run in a container (output discarded). */
+  async #run(container: string, cmd: string[]) {
+    const exec = await this.#docker.getContainer(container).exec({ Cmd: cmd, AttachStdout: true, AttachStderr: true });
+    const stream = await exec.start({ hijack: true, stdin: false });
+    this.#docker.modem.demuxStream(stream, new PassThrough().resume(), new PassThrough().resume());
+    await new Promise((resolve) => stream.on('end', resolve).on('error', resolve));
+
+    return (await exec.inspect()).ExitCode ?? 1;
   }
 
   async #active(name: string) {

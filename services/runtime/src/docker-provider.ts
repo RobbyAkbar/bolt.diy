@@ -37,7 +37,11 @@ export class DockerProvider implements SandboxProvider {
 
       // A bridge per sandbox: Docker isolates bridges from each other, so sandboxes cannot reach one another.
       try {
-        await this.#docker.createNetwork({ Name: networkName(spec.id), Driver: 'bridge', Labels: { 'bolt.id': spec.id } });
+        await this.#docker.createNetwork({
+          Name: networkName(spec.id),
+          Driver: 'bridge',
+          Labels: { 'bolt.id': spec.id },
+        });
       } catch (error: any) {
         if (error?.statusCode !== 409) {
           throw error;
@@ -173,7 +177,7 @@ export class DockerProvider implements SandboxProvider {
       stream.on('end', async () => {
         try {
           // The stream can also end because the daemon connection dropped; don't wait forever then.
-          for (const started = Date.now(); Date.now() - started < EXIT_WAIT_MS; ) {
+          for (const started = Date.now(); Date.now() - started < EXIT_WAIT_MS;) {
             const state = await exec.inspect();
 
             if (!state.Running) {
