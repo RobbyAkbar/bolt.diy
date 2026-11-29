@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect } from 'vitest';
-import { IMAGE, buildSandboxImage, docker, itDocker, socketPath, until } from './helpers.js';
+import { IMAGE, buildSandboxImage, docker, itDocker, ociRuntime, socketPath, until } from './helpers.js';
 
 async function runInteractive(lines: string[]) {
   const container = await docker().createContainer({
@@ -35,7 +35,8 @@ async function run(cmd: string[]) {
   return { code: StatusCode as number, logs };
 }
 
-describe.skipIf(!socketPath)('sandbox image', () => {
+// Builds and runs the image directly; the Kata daemon (behind the guard) has neither a build network nor plain runs.
+describe.skipIf(!socketPath || Boolean(ociRuntime))('sandbox image', () => {
   beforeAll(buildSandboxImage);
 
   itDocker('emits bolt OSC markers: interactive once, then exit code + prompt after every command', async () => {

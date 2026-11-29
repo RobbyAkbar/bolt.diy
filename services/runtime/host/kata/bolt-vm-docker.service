@@ -1,0 +1,22 @@
+[Unit]
+Description=Docker daemon for bolt sandboxes (Kata microVMs, own network namespace)
+# Firewall and namespace first: the daemon must never run without them.
+Requires=bolt-vm-netns.service bolt-vm-firewall.service bolt-vm-containerd.service
+After=bolt-vm-netns.service bolt-vm-firewall.service bolt-vm-containerd.service
+
+[Service]
+Type=notify
+# Only the network namespace changes. NetworkNamespacePath= would also give each service a private mount
+# namespace, and containerd/Kata would then not see the rootfs that dockerd mounts (empty guest rootfs).
+ExecStart=/usr/bin/nsenter --net=/run/netns/bolt-vm /usr/bin/dockerd --config-file /etc/bolt-vm-docker/daemon.json
+ExecReload=/bin/kill -s HUP $MAINPID
+TimeoutStartSec=60
+Restart=on-failure
+RestartSec=5
+Delegate=yes
+KillMode=process
+LimitNOFILE=infinity
+TasksMax=infinity
+
+[Install]
+WantedBy=multi-user.target

@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DockerProvider } from '../src/docker-provider.js';
 import type { ExecSession, SandboxSpec } from '../src/provider.js';
-import { IMAGE, buildSandboxImage, docker, itDocker, ociRuntime, sandboxDns, socketPath, until } from './helpers.js';
+import { IMAGE, buildSandboxImage, docker, itDocker, ociRuntime, sandboxDns, socketPath, testProvider, until } from './helpers.js';
 import { readFileSync } from 'node:fs';
 
 const id = `t${Date.now().toString(36)}`;
@@ -25,7 +24,7 @@ async function collect(session: ExecSession) {
 }
 
 describe.skipIf(!socketPath)('DockerProvider', () => {
-  const provider = new DockerProvider(socketPath!, { ociRuntime, dns: sandboxDns });
+  const provider = testProvider();
 
   beforeAll(async () => {
     await buildSandboxImage();
@@ -203,7 +202,7 @@ describe.skipIf(!socketPath)('DockerProvider', () => {
 });
 
 describe.skipIf(!socketPath)('DockerProvider isolation between sandboxes', () => {
-  const provider = new DockerProvider(socketPath!, { ociRuntime, dns: sandboxDns });
+  const provider = testProvider();
   const a = `ia${Date.now().toString(36)}`;
   const b = `ib${Date.now().toString(36)}`;
   const base = { owner: 'x', chatId: 'c', image: IMAGE, cpus: 1, memoryBytes: 256 * 1024 * 1024, pidsLimit: 128 };

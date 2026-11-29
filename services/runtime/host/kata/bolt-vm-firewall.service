@@ -1,0 +1,11 @@
+[Unit]
+Description=Egress firewall for bolt Kata sandboxes
+Before=bolt-vm-docker.service
+After=firewalld.service docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/bolt-vm-firewall
+
+[Install]
+WantedBy=multi-user.target
