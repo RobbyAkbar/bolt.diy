@@ -1,3 +1,4 @@
+import { StringDecoder } from 'node:string_decoder';
 import {
   parseInotifyLine,
   parseListeningPorts,
@@ -95,6 +96,7 @@ export function createSandboxOps(
       let pending: WatchEvent[] = [];
       let timer: NodeJS.Timeout | undefined;
       let partial = '';
+      const decoder = new StringDecoder('utf8');
 
       const session = provider.exec(id, [
         'inotifywait',
@@ -120,7 +122,7 @@ export function createSandboxOps(
           }
 
           s.onData((chunk) => {
-            const lines = (partial + Buffer.from(chunk).toString('utf8')).split('\n');
+            const lines = (partial + decoder.write(Buffer.from(chunk))).split('\n');
             partial = lines.pop() ?? '';
 
             for (const line of lines) {

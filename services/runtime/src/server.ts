@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { StringDecoder } from 'node:string_decoder';
 import http from 'node:http';
 import type { Duplex } from 'node:stream';
 import { pathToFileURL } from 'node:url';
@@ -649,7 +650,15 @@ export function createServer(
       return session.kill().catch(ignore);
     }
 
-    session.onData((chunk) => socket.readyState === socket.OPEN && socket.send(Buffer.from(chunk).toString('utf8')));
+    // Output chunks can end mid-character; the decoder carries the partial bytes into the next chunk.
+    const decoder = new StringDecoder('utf8');
+    session.onData((chunk) => {
+      const text = decoder.write(Buffer.from(chunk));
+
+      if (text && socket.readyState === socket.OPEN) {
+        socket.send(text);
+      }
+    });
     early.splice(0).forEach((text) => session!.write(text));
 
     const code = await session.exit.catch(() => -1);

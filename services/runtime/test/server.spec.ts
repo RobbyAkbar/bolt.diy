@@ -20,6 +20,7 @@ function fakeSession() {
     end: vi.fn(),
     onData: vi.fn((cb: (c: Uint8Array) => void) => (onData = cb)),
     emit: (text: string) => onData(new TextEncoder().encode(text)),
+    emitBytes: (bytes: number[]) => onData(Uint8Array.from(bytes)),
     exit: new Promise<number>((r) => (resolveExit = r)),
     finish: (code: number) => resolveExit(code),
     resize: vi.fn(async () => undefined),
@@ -232,6 +233,22 @@ describe('runtime server', () => {
 
     expect(frames).toEqual(['a.ts\n', '\u0000{"type":"exit","code":0}']);
     expect(code).toBe(1000);
+  });
+
+  it('keeps a multibyte character split across output chunks intact', async () => {
+    const socket = ws(`/runtime/sandboxes/sb1/exec?argv=${encodeURIComponent('["bash"]')}`);
+    const frames: string[] = [];
+    socket.on('message', (d) => frames.push(d.toString()));
+    await new Promise((r) => socket.on('open', r));
+    await vi.waitFor(() => expect(provider.exec).toHaveBeenCalled());
+
+    // "é" is 0xc3 0xa9 in UTF-8.
+    session.emitBytes([0x61, 0xc3]);
+    session.emitBytes([0xa9, 0x0a]);
+    session.finish(0);
+    await new Promise((r) => socket.on('close', r));
+
+    expect(frames.slice(0, -1).join('')).toBe('aé\n');
   });
 
   it('survives malformed control frames and failing resizes', async () => {

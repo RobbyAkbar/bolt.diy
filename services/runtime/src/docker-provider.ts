@@ -10,7 +10,11 @@ const PID_DIR = '/tmp/.bolt-exec';
 // and removes the record when the command finishes on its own.
 const WRAPPER = `mkdir -p ${PID_DIR} && echo $$ > ${PID_DIR}/"$0"; "$@"; c=$?; rm -f ${PID_DIR}/"$0"; exit $c`;
 const EXIT_WAIT_MS = 10_000;
-const KILL_TREE = `t(){ for c in $(pgrep -P "$1"); do t "$c"; done; kill -9 "$1" 2>/dev/null; }; t "$(cat ${PID_DIR}/"$0")"; rm -f ${PID_DIR}/"$0"`;
+const EXEC_TAG = 'BOLT_EXEC';
+
+// The tree walk misses processes that left it (setsid, double fork), so also kill everything still carrying the
+// exec's tag in its environment. shortcut: a process that clears its environment escapes; container stop catches it.
+const KILL_TREE = `t(){ for c in $(pgrep -P "$1"); do t "$c"; done; kill -9 "$1" 2>/dev/null; }; t "$(cat ${PID_DIR}/"$0")"; for p in /proc/[0-9]*; do tr '\\0' '\\n' < $p/environ 2>/dev/null | grep -qx "${EXEC_TAG}=$0" && kill -9 \${p#/proc/} 2>/dev/null; done; rm -f ${PID_DIR}/"$0"`;
 
 const containerName = (id: string) => `bolt-sb-${id}`;
 const volumeName = (id: string) => `bolt-sb-${id}-home`;
@@ -156,7 +160,7 @@ export class DockerProvider implements SandboxProvider {
       AttachStderr: true,
       Tty: tty,
       WorkingDir: opts.cwd ?? WORKDIR,
-      Env: Object.entries(opts.env ?? {}).map(([k, v]) => `${k}=${v}`),
+      Env: [...Object.entries(opts.env ?? {}).map(([k, v]) => `${k}=${v}`), `${EXEC_TAG}=${token}`],
       ...(tty && opts.cols && opts.rows ? { ConsoleSize: [opts.rows, opts.cols] } : {}),
     });
     const stream = await exec.start({ hijack: true, stdin: Boolean(opts.stdin), Tty: tty });
