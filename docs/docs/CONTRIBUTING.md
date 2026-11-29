@@ -1,14 +1,14 @@
-# Contributing to bolt.diy
+# Contributing to RakIT
 
-Contributions are welcome. Please read the repository's [Contributing Guide](https://github.com/stackblitz-labs/bolt.diy/blob/main/CONTRIBUTING.md) for project-specific expectations before opening an issue or pull request.
+Contributions are welcome. Please read the repository's [Contributing Guide](https://github.com/RobbyAkbar/bolt.diy/blob/dev/CONTRIBUTING.md) for project-specific expectations before opening an issue or pull request.
 
 ## Development setup
 
-Requirements: Node.js **22.12.0 or later** and pnpm **9.15.9 or later**. The supported versions are declared in [`package.json`](https://github.com/stackblitz-labs/bolt.diy/blob/main/package.json).
+Requirements: Node.js **22.12.0 or later** and pnpm **9.15.9 or later**. The supported versions are declared in [`package.json`](https://github.com/RobbyAkbar/bolt.diy/blob/dev/package.json).
 
 ```bash
-git clone https://github.com/stackblitz-labs/bolt.diy.git
-cd bolt.diy
+git clone https://github.com/RobbyAkbar/bolt.diy.git rakit
+cd rakit
 pnpm install
 cp .env.example .env.local
 ```
@@ -43,4 +43,4 @@ The unit/integration/performance suite is run with `pnpm test`; Playwright end-t
 - Update documentation when behavior or setup instructions change.
 - Link related issues and address review feedback.
 
-For deployment and Docker commands, refer to the [repository README](https://github.com/stackblitz-labs/bolt.diy#running-with-docker) and the checked-in [Docker Compose configuration](https://github.com/stackblitz-labs/bolt.diy/blob/main/docker-compose.yaml). Those files are the source of truth as the project evolves.
+For deployment and Docker commands, refer to the [repository README](https://github.com/RobbyAkbar/bolt.diy/blob/dev/README.md#running-with-docker) and the checked-in [Docker Compose configuration](https://github.com/RobbyAkbar/bolt.diy/blob/dev/docker-compose.yaml). Those files are the source of truth as the project evolves.

@@ -1,5 +1,5 @@
 /*
- * The app embeds these docs in a cross-origin iframe, so pass only the
+ * The app embeds these docs in a iframe (same origin when served from the app at /docs), so pass only the
  * light/dark preference in the URL and let Material apply its own palette.
  */
 (() => {

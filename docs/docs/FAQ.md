@@ -19,13 +19,13 @@
 ## Projects and integrations
 
 ??? question "How do I start with a particular framework?"
-    Mention the framework or stack in your first prompt. When a matching starter is available, bolt.diy can import it and continue with your requested changes. Starters can change over time; review the generated project and check the preview after the build.
+    Mention the framework or stack in your first prompt. When a matching starter is available, RakIT can import it and continue with your requested changes. Starters can change over time; review the generated project and check the preview after the build.
 
 ??? question "How do I use MCP tools?"
     Configure an MCP server under **Settings → MCP Servers**. Then open the attachment menu beside the prompt composer and select the tools you want available for that prompt. Only select tools from servers you trust.
 
 ??? question "How do I connect Supabase?"
-    Connect Supabase and select a project from the chat interface before asking bolt.diy to work with its database. Database setup and credentials are managed through that connection; the app's WebContainer does not include the Supabase CLI.
+    Connect Supabase and select a project from the chat interface before asking RakIT to work with its database. Database setup and credentials are managed through that connection; the app's WebContainer does not include the Supabase CLI.
 
 ??? question "How do I import or publish a project?"
     Connect the relevant service under **Settings → Integrations → Connectors**. Available project and deployment actions depend on the service and project. Follow the in-app flow for connection, permissions, and deployment status. You can also export a project as a ZIP.
@@ -48,12 +48,12 @@
     Check the server URL, authentication settings, and server logs. Confirm the server is running and reachable from the application environment, then retry the connection.
 
 ??? error "The app does not start locally"
-    Check that Node.js and pnpm meet the versions in [`package.json`](https://github.com/stackblitz-labs/bolt.diy/blob/main/package.json), reinstall dependencies with `pnpm install`, and review the terminal output. For current setup commands, see the [documentation home](index.md) and [repository README](https://github.com/stackblitz-labs/bolt.diy#quick-start).
+    Check that Node.js and pnpm meet the versions in [`package.json`](https://github.com/RobbyAkbar/bolt.diy/blob/dev/package.json), reinstall dependencies with `pnpm install`, and review the terminal output. For current setup commands, see the [documentation home](index.md) and [repository README](https://github.com/RobbyAkbar/bolt.diy/blob/dev/README.md#quick-start).
 
 ## Contributing and support
 
 ??? question "How do I contribute or report an issue?"
-    Read the [Contributing Guide](CONTRIBUTING.md). Report bugs or request features through the [GitHub issue tracker](https://github.com/stackblitz-labs/bolt.diy/issues).
+    Read the [Contributing Guide](CONTRIBUTING.md). Report bugs or request features through the [GitHub issue tracker](https://github.com/RobbyAkbar/bolt.diy/issues).
 
 ??? question "Where can I find the roadmap?"
     See the project's [public roadmap](https://roadmap.sh/r/ottodev-roadmap-2ovzo). Model and integration support may change between releases, so use the current app and repository documentation for up-to-date details.
