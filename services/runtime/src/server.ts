@@ -844,7 +844,8 @@ export async function main() {
   }
 
   const ociRuntime = process.env.RUNTIME_OCI_RUNTIME || undefined;
-  const provider = new DockerProvider(socketPath, { ociRuntime });
+  const dns = process.env.RUNTIME_SANDBOX_DNS?.split(',').map((ns) => ns.trim()).filter(Boolean);
+  const provider = new DockerProvider(socketPath, { ociRuntime, dns });
   console.log(`[runtime] sandboxes run on ${ociRuntime ?? 'the daemon default runtime (runc)'}`);
   const manager = new SandboxManager(provider, {
     image: process.env.RUNTIME_IMAGE ?? 'bolt-sandbox:latest',

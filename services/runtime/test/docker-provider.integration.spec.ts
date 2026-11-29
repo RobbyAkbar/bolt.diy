@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DockerProvider } from '../src/docker-provider.js';
 import type { ExecSession, SandboxSpec } from '../src/provider.js';
-import { IMAGE, buildSandboxImage, docker, itDocker, ociRuntime, socketPath, until } from './helpers.js';
+import { IMAGE, buildSandboxImage, docker, itDocker, ociRuntime, sandboxDns, socketPath, until } from './helpers.js';
 import { readFileSync } from 'node:fs';
 
 const id = `t${Date.now().toString(36)}`;
@@ -25,7 +25,7 @@ async function collect(session: ExecSession) {
 }
 
 describe.skipIf(!socketPath)('DockerProvider', () => {
-  const provider = new DockerProvider(socketPath!, { ociRuntime });
+  const provider = new DockerProvider(socketPath!, { ociRuntime, dns: sandboxDns });
 
   beforeAll(async () => {
     await buildSandboxImage();
@@ -72,6 +72,21 @@ describe.skipIf(!socketPath)('DockerProvider', () => {
 
     const kvm = await collect(await provider.exec(id, ['sh', '-c', 'test -e /dev/kvm']));
     expect(kvm.code).not.toBe(0);
+  });
+
+  itDocker('resolves public names (package registries)', async () => {
+    const { out, code } = await collect(await provider.exec(id, ['getent', 'ahostsv4', 'registry.npmjs.org']));
+
+    expect(code).toBe(0);
+    expect(out()).toMatch(/\d+\.\d+\.\d+\.\d+/);
+  });
+
+  it.runIf(Boolean(socketPath && sandboxDns))('uses only the configured resolvers, without host search domains', async () => {
+    const { out } = await collect(await provider.exec(id, ['cat', '/etc/resolv.conf']));
+
+    expect(out()).not.toContain('127.0.0.11');
+    expect(out()).not.toContain('search');
+    sandboxDns!.forEach((ns) => expect(out()).toContain(`nameserver ${ns}`));
   });
 
   itDocker('exec merges stdout and stderr and reports the exit code', async () => {
@@ -188,7 +203,7 @@ describe.skipIf(!socketPath)('DockerProvider', () => {
 });
 
 describe.skipIf(!socketPath)('DockerProvider isolation between sandboxes', () => {
-  const provider = new DockerProvider(socketPath!, { ociRuntime });
+  const provider = new DockerProvider(socketPath!, { ociRuntime, dns: sandboxDns });
   const a = `ia${Date.now().toString(36)}`;
   const b = `ib${Date.now().toString(36)}`;
   const base = { owner: 'x', chatId: 'c', image: IMAGE, cpus: 1, memoryBytes: 256 * 1024 * 1024, pidsLimit: 128 };

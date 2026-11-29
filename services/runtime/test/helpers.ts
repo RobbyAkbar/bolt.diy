@@ -13,8 +13,18 @@ export const docker = () => new Docker({ socketPath: socketPath! });
 
 export const IMAGE = 'bolt-sandbox:latest';
 
+/** Public resolvers for sandboxes under test (Kata guests cannot reach Docker's embedded DNS). */
+export const sandboxDns = process.env.RUNTIME_SANDBOX_DNS?.split(',').filter(Boolean);
+
 export async function buildSandboxImage() {
   const d = docker();
+
+  // The Kata daemon has no build network; its image is loaded by setup-sandbox-host.sh.
+  if (ociRuntime) {
+    await d.getImage(IMAGE).inspect();
+    return;
+  }
+
   const stream = await d.buildImage(
     { context: new URL('../image', import.meta.url).pathname, src: ['Dockerfile', 'bolt-osc.bashrc'] },
     { t: IMAGE },
