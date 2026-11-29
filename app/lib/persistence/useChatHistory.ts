@@ -255,7 +255,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
               archivedMessages = [];
               filteredMessages = storedMessages.messages.slice(0, endingIdx);
             } else if (startingIdx >= 0) {
-              const restoredAssistantText = 'Bolt restored this chat from a snapshot.';
+              const restoredAssistantText = 'RakIT restored this chat from a snapshot.';
 
               const restoredSummary = summary
                 ? [

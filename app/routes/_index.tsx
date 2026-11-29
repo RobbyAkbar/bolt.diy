@@ -8,15 +8,18 @@ import BackgroundRays from '~/components/ui/BackgroundRays';
 
 export const meta: MetaFunction = () => {
   return [
-    { title: 'Bolt' },
-    { name: 'description', content: 'Build and run full-stack web apps with AI, right in your browser' },
+    { title: 'RakIT' },
+    {
+      name: 'description',
+      content: 'RakIT by Agentic AI Factory: design, code, integrate and ship full-stack apps with AI agents',
+    },
   ];
 };
 
 export const loader = () => Response.json({});
 
 /**
- * Landing page component for Bolt
+ * Landing page component for RakIT
  * Note: Settings functionality should ONLY be accessed through the sidebar menu.
  * Do not add settings button/panel to this landing page as it was intentionally removed
  * to keep the UI clean and consistent with the design system.

@@ -748,7 +748,7 @@ export const ChatImpl = memo(
           .catch((error) => {
             if (workbenchStore.projectGeneration.get() === generation && chatId.get() === activeChatId) {
               logStore.logError('Failed to start the restored project', error);
-              toast.error('Could not start the restored project. See Bolt Terminal for details.');
+              toast.error('Could not start the restored project. See RakIT Terminal for details.');
             }
           });
       }

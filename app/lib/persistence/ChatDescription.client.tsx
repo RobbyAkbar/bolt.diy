@@ -15,10 +15,10 @@ export function ChatDescription() {
     });
 
   useEffect(() => {
-    document.title = initialDescription ? `${initialDescription} · Bolt` : 'Bolt';
+    document.title = initialDescription ? `${initialDescription} · RakIT` : 'RakIT';
 
     return () => {
-      document.title = 'Bolt';
+      document.title = 'RakIT';
     };
   }, [initialDescription]);
 

@@ -53,7 +53,7 @@ export function withAgentToolCallRecovery(model: LanguageModel, onRetry: () => v
                   ? 'Your previous response reached the output limit before completing a tool call. Make one call with concise arguments and omit any preamble. For a large edit, make the first small, valid change in this call and finish the rest in later calls. Aim for about 10 lines of code in this call.'
                   : 'Your previous response did not call a required tool.';
 
-                const correction = `${retryGuidance} ${requiredTool} Use the native tools interface and follow its input schema exactly. If native tool calling is unavailable, return only a complete JSON object of the form {"name":"<tool name>","parameters":{...}} with no surrounding explanation. Bolt can validate and recover that call.`;
+                const correction = `${retryGuidance} ${requiredTool} Use the native tools interface and follow its input schema exactly. If native tool calling is unavailable, return only a complete JSON object of the form {"name":"<tool name>","parameters":{...}} with no surrounding explanation. RakIT can validate and recover that call.`;
 
                 const retryPrompt =
                   params.prompt[0]?.role === 'system'

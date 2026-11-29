@@ -281,7 +281,7 @@ export default function VercelTab() {
       </motion.div>
 
       <p className="text-sm text-bolt-elements-textSecondary">
-        Connect your Vercel account to deploy and manage your projects directly from bolt.diy
+        Connect your Vercel account to deploy and manage your projects directly from RakIT
       </p>
 
       {/* Connection Card */}

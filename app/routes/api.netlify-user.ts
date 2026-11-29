@@ -21,7 +21,7 @@ async function netlifyUserLoader({ request, context }: { request: Request; conte
     const response = await fetch('https://api.netlify.com/api/v1/user', {
       headers: {
         Authorization: `Bearer ${netlifyToken}`,
-        'User-Agent': 'bolt.diy-app',
+        'User-Agent': 'RakIT',
       },
     });
 
@@ -90,7 +90,7 @@ async function netlifyUserAction({ request, context }: { request: Request; conte
         headers: {
           Authorization: `Bearer ${netlifyToken}`,
           'Content-Type': 'application/json',
-          'User-Agent': 'bolt.diy-app',
+          'User-Agent': 'RakIT',
         },
       });
 

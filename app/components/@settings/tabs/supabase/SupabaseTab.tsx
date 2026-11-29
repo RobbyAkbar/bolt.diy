@@ -273,7 +273,7 @@ export default function SupabaseTab() {
       </motion.div>
 
       <p className="text-sm text-bolt-elements-textSecondary">
-        Connect your Supabase account to manage your projects and databases directly from bolt.diy
+        Connect your Supabase account to manage your projects and databases directly from RakIT
       </p>
 
       {/* Connection Card */}

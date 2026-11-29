@@ -47,14 +47,14 @@ function ProviderCard({
             className={classNames(
               'flex h-12 w-12 shrink-0 items-center justify-center rounded-xl transition-colors',
               provider.settings.enabled
-                ? 'bg-purple-500/15 ring-1 ring-purple-500/30'
+                ? 'bg-accent-500/15 ring-1 ring-accent-500/30'
                 : 'bg-bolt-elements-background-depth-3',
             )}
           >
             <Icon
               className={classNames(
                 'h-5 w-5 transition-colors',
-                provider.settings.enabled ? 'text-purple-400' : 'text-bolt-elements-textSecondary',
+                provider.settings.enabled ? 'text-accent-400' : 'text-bolt-elements-textSecondary',
               )}
             />
           </div>
@@ -98,7 +98,7 @@ function ProviderCard({
                     className="group w-full rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 py-2.5 text-left text-sm transition-colors hover:border-bolt-elements-borderColorActive hover:bg-bolt-elements-background-depth-3"
                   >
                     <div className="flex items-center gap-3 text-bolt-elements-textSecondary group-hover:text-bolt-elements-textPrimary">
-                      <Link className="w-4 h-4 group-hover:text-purple-500 transition-colors" />
+                      <Link className="w-4 h-4 group-hover:text-accent-500 transition-colors" />
                       <span className="break-all font-mono text-xs">
                         {provider.settings.baseUrl || 'Click to set base URL'}
                       </span>
