@@ -1,0 +1,10 @@
+[Unit]
+Description=Re-apply the bolt sandbox egress firewall (backstop against firewall reloads)
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
