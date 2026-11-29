@@ -10,6 +10,7 @@ import { createServer, isDockerNetwork } from '../src/server.js';
 const HEX = '0123456789abcdef';
 const SECRET = 'sec';
 const ORIGIN = 'https://bolt.microo.dev';
+const RAKIT_ORIGIN = 'https://rakit.microo.dev';
 
 function fakeSession() {
   let onData: (c: Uint8Array) => void = () => undefined;
@@ -104,7 +105,7 @@ describe('runtime server', () => {
       () => ops,
       provider as any,
       { maxBodyBytes: 1024, maxSocketsPerSandbox: 3 },
-      { proxySecret: SECRET, previewDomain: 'bolt.microo.dev', allowedOrigin: ORIGIN },
+      { proxySecret: SECRET, previewDomain: 'bolt.microo.dev', allowedOrigins: [ORIGIN, RAKIT_ORIGIN] },
     );
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     base = `127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -193,6 +194,7 @@ describe('runtime server', () => {
     expect((await post({ origin: 'https://evil.com' })).status).toBe(403);
     expect((await post({})).status).toBe(403);
     expect((await post({ origin: ORIGIN })).status).toBe(200);
+    expect((await post({ origin: RAKIT_ORIGIN, 'x-auth-user': 'erik' })).status).toBe(200);
     // Same-origin GETs may omit Origin.
     expect(
       (
@@ -560,7 +562,7 @@ describe('deploy routes and app hosts', () => {
     server = createServer(manager as any, () => ({}) as any, {} as any, undefined, {
       proxySecret: SECRET,
       previewDomain: 'bolt.microo.dev',
-      allowedOrigin: ORIGIN,
+      allowedOrigins: [ORIGIN, RAKIT_ORIGIN],
       appsDomain: 'apps.microo.dev',
       deploy,
     });

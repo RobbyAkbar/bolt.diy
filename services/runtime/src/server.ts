@@ -21,7 +21,8 @@ export interface ServerOptions {
   previewDomain: string;
 
   /** The bolt origin. Browsers always send Origin on WebSockets and writes; anything else is cross-site. */
-  allowedOrigin: string;
+  /** Pages allowed to write and open sockets (bolt.microo.dev and rakit.microo.dev during the rename). */
+  allowedOrigins: string[];
   now?: () => number;
 
   /** Public apps at `<name>.<appsDomain>`; both unset means deploying is off. */
@@ -39,12 +40,15 @@ const ERROR_REPORTER_TAG = `<script src="${ERROR_REPORTER_PATH}"></script>`;
 const MAX_INJECT_BYTES = 5 * 1024 * 1024;
 
 /** Posts uncaught errors of the framed preview to bolt, like WebContainer's forwardPreviewErrors. */
-const errorReporter = (boltOrigin: string) => `(() => {
+const errorReporter = (boltOrigins: string[]) => `(() => {
+  // postMessage drops a message whose target origin is not the parent's, so only the real embedder receives it.
   const send = (type, message, stack) => {
-    try {
-      parent.postMessage({ type: 'bolt-preview-error', kind: type, message: String(message), stack: stack || '',
-        pathname: location.pathname, search: location.search, hash: location.hash }, ${JSON.stringify(boltOrigin)});
-    } catch {}
+    for (const origin of ${JSON.stringify(boltOrigins)}) {
+      try {
+        parent.postMessage({ type: 'bolt-preview-error', kind: type, message: String(message), stack: stack || '',
+          pathname: location.pathname, search: location.search, hash: location.hash }, origin);
+      } catch {}
+    }
   };
   addEventListener('error', (e) => send('PREVIEW_UNCAUGHT_EXCEPTION', e.message, e.error && e.error.stack));
   addEventListener('unhandledrejection', (e) => {
@@ -211,7 +215,7 @@ export function createServer(
     const origin = req.headers.origin;
     const write = upgrade || !['GET', 'HEAD'].includes(req.method ?? 'GET');
 
-    if ((origin !== undefined && origin !== options.allowedOrigin) || (write && origin !== options.allowedOrigin)) {
+    if ((origin !== undefined || write) && !options.allowedOrigins.includes(origin ?? '')) {
       throw new HttpError(403, 'Cross-site request refused');
     }
   };
@@ -357,7 +361,7 @@ export function createServer(
     if (url.pathname === ERROR_REPORTER_PATH) {
       return res
         .writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' })
-        .end(errorReporter(options.allowedOrigin));
+        .end(errorReporter(options.allowedOrigins));
     }
 
     // Pages are fetched uncompressed so the error reporter can be added to them.
@@ -873,7 +877,11 @@ export async function main() {
 
   const previewDomain = process.env.RUNTIME_PREVIEW_DOMAIN ?? 'bolt.microo.dev';
   // Previews live under the bolt host (p-….bolt.microo.dev), so the bolt origin follows from the preview domain.
-  const allowedOrigin = process.env.RUNTIME_ALLOWED_ORIGIN ?? `https://${previewDomain}`;
+  // Comma-separated; defaults to the bolt host that the preview domain hangs off.
+  const allowedOrigins = (process.env.RUNTIME_ALLOWED_ORIGIN ?? `https://${previewDomain}`)
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
   const deploySocket = process.env.RUNTIME_DEPLOY_DOCKER_SOCKET;
   let deploy: DeployService | undefined;
 
@@ -890,7 +898,7 @@ export async function main() {
   createServer(manager, (id) => createSandboxOps(provider, id), provider, DEFAULT_LIMITS, {
     proxySecret,
     previewDomain,
-    allowedOrigin,
+    allowedOrigins,
     appsDomain: deploy ? (process.env.RUNTIME_APPS_DOMAIN ?? 'apps.microo.dev') : undefined,
     deploy,
   }).listen(port, () => console.log(`[runtime] listening on :${port}`));
