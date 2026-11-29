@@ -1,20 +1,24 @@
 import type { WebContainer } from '@webcontainer/api';
-import { webcontainer } from '~/lib/webcontainer';
+import { runtime } from '~/lib/runtime-adapter';
+import { runtimeKind } from '~/lib/runtime-adapter/choice';
+import { bootWebContainer } from '~/lib/webcontainer';
 
 let webContainerInstance: WebContainer | null = null;
 
 /**
  * Observe the app's shared WebContainer boot instead of starting a second boot.
- * The singleton is initialized when `~/lib/webcontainer` is imported.
+ * The runtime adapter boots it only when this page runs on WebContainer, never for Remote projects.
  */
 export function prebootWebContainer(): void {
   if (typeof window === 'undefined' || webContainerInstance) {
     return;
   }
 
-  void webcontainer
-    .then((instance) => {
-      webContainerInstance = instance;
+  void runtime
+    .then(async () => {
+      if (runtimeKind.get() === 'webcontainer') {
+        webContainerInstance = await bootWebContainer();
+      }
     })
     .catch((error) => {
       // Observe the shared promise without creating an unhandled derived rejection.
@@ -24,7 +28,7 @@ export function prebootWebContainer(): void {
 
 /** Get the app's shared WebContainer instance. */
 export function getWebContainer(): Promise<WebContainer> {
-  return webcontainer;
+  return bootWebContainer();
 }
 
 /** Check if the shared WebContainer boot has completed. */
