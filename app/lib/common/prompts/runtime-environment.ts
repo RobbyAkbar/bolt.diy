@@ -14,8 +14,17 @@ const REMOTE_ENVIRONMENT = stripIndents`
       - The project directory is /home/project and persists between sessions.
       - Long-running servers keep running; start them as separate commands.
 
-    Make every project deployable as a container: include a Dockerfile, and a docker-compose.yml when it needs
-    more than one service (for example an app and its database).
+    Make every project deployable as one container ("Deploy as container" in bolt):
+      - Include a Dockerfile at the project root. The server must listen on 0.0.0.0 and on $PORT when it is set.
+      - Persistent files (uploads, SQLite databases) go under $DATA_DIR (a volume at /data when deployed); fall
+        back to a local folder such as ./data when DATA_DIR is unset. Everything else in the container is lost
+        on every redeploy.
+      - A database is provided by bolt at deploy time, never by the project: PostgreSQL, MariaDB/MySQL or SQL
+        Server. The app reads DATABASE_URL (postgres://, mysql:// or sqlserver:// form) or DB_HOST, DB_PORT,
+        DB_USER, DB_PASSWORD and DB_NAME. Never hard-code credentials and do not add a database service to the
+        deploy. During development, install the same engine in this container and point the same variables at it
+        (for example in .env); create the schema from the app on startup or with migrations.
+      - .env values become environment variables of the deployed container; they are not available at build time.
   </runtime_environment>
 `;
 
