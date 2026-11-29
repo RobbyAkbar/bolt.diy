@@ -102,7 +102,9 @@ describe('SandboxManager', () => {
     await m.open('c', '1');
     clock += 5 * MIN;
 
-    await expect(m.open('d', '1')).rejects.toThrow(new CapacityError('All 3 sandboxes are busy. Try again in a few minutes.'));
+    await expect(m.open('d', '1')).rejects.toThrow(
+      new CapacityError('All 3 sandboxes are busy. Try again in a few minutes.'),
+    );
     expect(provider.stop).not.toHaveBeenCalled();
   });
 

@@ -1,10 +1,19 @@
 import { PassThrough } from 'node:stream';
-import { DeployError, type AppInfo, type DeployTarget } from './deploy-target.js';
+import {
+  DeployError,
+  isDatabaseEngine,
+  type AppInfo,
+  type DatabaseEngine,
+  type DeployTarget,
+} from './deploy-target.js';
 import { defaultDockerfile } from './dockerfile.js';
 import type { SandboxProvider } from './provider.js';
 import type { SandboxOps } from './sandbox-ops.js';
 
 const APP_NAME = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/;
+const MAX_DATABASES = 10;
+// SQL Server needs 2 GiB of RAM each.
+const MAX_MSSQL = 2;
 const RESERVED = new Set(['www', 'api', 'admin', 'bolt', 'app', 'apps', 'mail', 'edge']);
 
 // Secrets stay out of the image: .env files are excluded from the context and only become container env.
@@ -55,12 +64,16 @@ export function createDeployService(
       () => undefined,
     );
 
-  async function deploy(user: string, sandboxId: string, name: string) {
+  async function deploy(user: string, sandboxId: string, name: string, requested?: DatabaseEngine) {
     if (!APP_NAME.test(name) || RESERVED.has(name)) {
       throw new DeployRequestError(
         400,
         'Use 3-40 lowercase letters, digits or dashes (not at the ends), and not a reserved name',
       );
+    }
+
+    if (requested !== undefined && !isDatabaseEngine(requested)) {
+      throw new DeployRequestError(400, 'database must be postgres, mariadb or mssql');
     }
 
     if (inFlight.has(name)) {
@@ -83,6 +96,26 @@ export function createDeployService(
 
       if (!existing && apps.length >= maxGlobal) {
         throw new DeployRequestError(429, 'The deploy server is full; remove an app first');
+      }
+
+      // Redeploying without naming an engine keeps the app's database.
+      const database = requested ?? existing?.database;
+
+      if (existing?.database && database !== existing.database) {
+        throw new DeployRequestError(
+          409,
+          `${name} already has a ${existing.database} database; remove the app to change it`,
+        );
+      }
+
+      if (database && !existing?.database) {
+        if (apps.filter((a) => a.database).length >= MAX_DATABASES) {
+          throw new DeployRequestError(429, 'The deploy server has no room for another database');
+        }
+
+        if (database === 'mssql' && apps.filter((a) => a.database === 'mssql').length >= MAX_MSSQL) {
+          throw new DeployRequestError(429, `At most ${MAX_MSSQL} SQL Server databases fit on the deploy server`);
+        }
       }
 
       const ops = sandbox.ops(sandboxId);
@@ -122,9 +155,14 @@ export function createDeployService(
         (error) => context.destroy(error),
       );
 
-      const app = await target.deploy({ name, owner: user, context, env });
+      const app = await target.deploy({ name, owner: user, context, env, ...(database ? { database } : {}) });
 
-      return { url: `https://${name}.${opts.appsDomain}`, name, port: app.port };
+      return {
+        url: `https://${name}.${opts.appsDomain}`,
+        name,
+        port: app.port,
+        ...(app.database ? { database: app.database } : {}),
+      };
     } catch (error) {
       if (error instanceof DeployError) {
         throw new DeployRequestError(422, error.message, error.logs);
@@ -145,6 +183,7 @@ export function createDeployService(
         port: a.port,
         createdAt: a.createdAt,
         running: a.running,
+        ...(a.database ? { database: a.database } : {}),
       }));
   }
 

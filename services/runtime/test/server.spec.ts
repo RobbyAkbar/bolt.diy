@@ -86,7 +86,9 @@ describe('runtime server', () => {
     session = fakeSession();
     target = nodeHttp.createServer((req, res) => {
       res.setHeader('set-cookie', 'app=1; Domain=bolt.microo.dev; Path=/');
-      res.end(`hello ${req.url} host=${req.headers.host} fwd=${req.headers['x-forwarded-host']} cookie=${req.headers.cookie ?? ''}`);
+      res.end(
+        `hello ${req.url} host=${req.headers.host} fwd=${req.headers['x-forwarded-host']} cookie=${req.headers.cookie ?? ''}`,
+      );
     });
     new WebSocketServer({ server: target }).on('connection', (s) => s.on('message', (m) => s.send(`echo ${m}`)));
     await new Promise<void>((r) => target.listen(0, '127.0.0.1', r));
@@ -151,9 +153,23 @@ describe('runtime server', () => {
 
   it('lists directories, makes and removes paths', async () => {
     expect(await (await http('/runtime/sandboxes/sb1/fs/dir?path=.')).json()).toEqual([{ name: 'a.ts', type: 'file' }]);
-    expect((await http('/runtime/sandboxes/sb1/fs/mkdir', { method: 'POST', body: JSON.stringify({ path: 'x', recursive: true }) })).status).toBe(204);
+    expect(
+      (
+        await http('/runtime/sandboxes/sb1/fs/mkdir', {
+          method: 'POST',
+          body: JSON.stringify({ path: 'x', recursive: true }),
+        })
+      ).status,
+    ).toBe(204);
     expect(ops.mkdir).toHaveBeenCalledWith('x', true);
-    expect((await http('/runtime/sandboxes/sb1/fs/rm', { method: 'POST', body: JSON.stringify({ path: 'x', recursive: true }) })).status).toBe(204);
+    expect(
+      (
+        await http('/runtime/sandboxes/sb1/fs/rm', {
+          method: 'POST',
+          body: JSON.stringify({ path: 'x', recursive: true }),
+        })
+      ).status,
+    ).toBe(204);
     expect(ops.rm).toHaveBeenCalledWith('x', { recursive: true, force: false });
   });
 
@@ -173,19 +189,26 @@ describe('runtime server', () => {
     expect((await post({ origin: ORIGIN })).status).toBe(200);
     // Same-origin GETs may omit Origin.
     expect(
-      (await fetch(`http://${base}/runtime/sandboxes/sb1/fs/dir?path=.`, { headers: { 'x-runtime-proxy-secret': SECRET, 'x-auth-user': 'robby' } }))
-        .status,
+      (
+        await fetch(`http://${base}/runtime/sandboxes/sb1/fs/dir?path=.`, {
+          headers: { 'x-runtime-proxy-secret': SECRET, 'x-auth-user': 'robby' },
+        })
+      ).status,
     ).toBe(200);
 
     const evil = new WebSocket(`ws://${base}/runtime/sandboxes/sb1/events`, {
       headers: { 'x-runtime-proxy-secret': SECRET, 'x-auth-user': 'robby', origin: 'https://evil.com' },
     });
-    expect(await new Promise<number>((r) => evil.on('unexpected-response', (_req, res) => r(res.statusCode!)))).toBe(403);
+    expect(await new Promise<number>((r) => evil.on('unexpected-response', (_req, res) => r(res.statusCode!)))).toBe(
+      403,
+    );
   });
 
   it('refuses WebSocket upgrades for other users', async () => {
     const socket = ws('/runtime/sandboxes/sb1/events', 'erik');
-    const status = await new Promise<number>((r) => socket.on('unexpected-response', (_req, res) => r(res.statusCode!)));
+    const status = await new Promise<number>((r) =>
+      socket.on('unexpected-response', (_req, res) => r(res.statusCode!)),
+    );
     expect(status).toBe(404);
   });
 
@@ -194,7 +217,9 @@ describe('runtime server', () => {
     const frames: string[] = [];
     socket.on('message', (d) => frames.push(d.toString()));
     await new Promise((r) => socket.on('open', r));
-    await vi.waitFor(() => expect(provider.exec).toHaveBeenCalledWith('sb1', ['bash', '-i'], { tty: true, stdin: true, cols: 80, rows: 24 }));
+    await vi.waitFor(() =>
+      expect(provider.exec).toHaveBeenCalledWith('sb1', ['bash', '-i'], { tty: true, stdin: true, cols: 80, rows: 24 }),
+    );
 
     socket.send('ls\n');
     socket.send('\u0000' + JSON.stringify({ type: 'resize', cols: 120, rows: 30 }));
@@ -215,7 +240,13 @@ describe('runtime server', () => {
     await new Promise((r) => socket.on('open', r));
     await vi.waitFor(() => expect(provider.exec).toHaveBeenCalled());
 
-    for (const frame of ['\u0000', '\u0000garbage', '\u0000null', '\u0000{"type":"resize","cols":"x"}', '\u0000{"type":"resize","cols":10,"rows":5}']) {
+    for (const frame of [
+      '\u0000',
+      '\u0000garbage',
+      '\u0000null',
+      '\u0000{"type":"resize","cols":"x"}',
+      '\u0000{"type":"resize","cols":10,"rows":5}',
+    ]) {
       socket.send(frame);
     }
 
@@ -325,7 +356,9 @@ describe('runtime server', () => {
 
   it('issues preview URLs only to the owner', async () => {
     const mine = await http(`/runtime/sandboxes/${HEX}/preview-token?port=5173`);
-    expect((await mine.json()).url).toMatch(new RegExp(`^https://p-${HEX}-5173\\.bolt\\.microo\\.dev/__bolt_auth/[^/]+$`));
+    expect((await mine.json()).url).toMatch(
+      new RegExp(`^https://p-${HEX}-5173\\.bolt\\.microo\\.dev/__bolt_auth/[^/]+$`),
+    );
     expect((await http(`/runtime/sandboxes/${HEX}/preview-token?port=5173`, { user: 'erik' })).status).toBe(404);
   });
 
@@ -451,8 +484,14 @@ describe('deploy routes and app hosts', () => {
   let app: nodeHttp.Server;
   let base: string;
   const deploy = {
-    deploy: vi.fn(async (_user: string, _id: string, name: string) => ({ url: `https://${name}.apps.microo.dev`, name, port: 80 })),
-    list: vi.fn(async () => [{ name: 'todo', url: 'https://todo.apps.microo.dev', port: 80, createdAt: 1, running: true }]),
+    deploy: vi.fn(async (_user: string, _id: string, name: string) => ({
+      url: `https://${name}.apps.microo.dev`,
+      name,
+      port: 80,
+    })),
+    list: vi.fn(async () => [
+      { name: 'todo', url: 'https://todo.apps.microo.dev', port: 80, createdAt: 1, running: true },
+    ]),
     remove: vi.fn(async () => undefined),
     exists: vi.fn(async (name: string) => name === 'todo'),
     connect: vi.fn(async (name: string) => {
@@ -473,7 +512,9 @@ describe('deploy routes and app hosts', () => {
     vi.clearAllMocks();
     app = nodeHttp.createServer((req, res) => {
       res.setHeader('set-cookie', 'sid=1; Domain=microo.dev; Path=/');
-      res.end(`app host=${req.headers.host} fwd=${req.headers['x-forwarded-host']} secret=${req.headers['x-runtime-proxy-secret'] ?? ''}`);
+      res.end(
+        `app host=${req.headers.host} fwd=${req.headers['x-forwarded-host']} secret=${req.headers['x-runtime-proxy-secret'] ?? ''}`,
+      );
     });
     await new Promise<void>((r) => app.listen(0, '127.0.0.1', r));
     server = createServer(manager as any, () => ({}) as any, {} as any, undefined, {
@@ -498,7 +539,13 @@ describe('deploy routes and app hosts', () => {
     new Promise<{ status: number; headers: nodeHttp.IncomingHttpHeaders; body: string }>((resolve, reject) => {
       const [hostname, port] = base.split(':');
       const req = nodeHttp.request(
-        { hostname, port: Number(port), path, method: init.method ?? 'GET', headers: { 'x-runtime-proxy-secret': SECRET, ...init.headers } },
+        {
+          hostname,
+          port: Number(port),
+          path,
+          method: init.method ?? 'GET',
+          headers: { 'x-runtime-proxy-secret': SECRET, ...init.headers },
+        },
         (res) => {
           let body = '';
           res.on('data', (c) => (body += c));
@@ -513,14 +560,34 @@ describe('deploy routes and app hosts', () => {
   it('deploys from an owned sandbox only with login and the bolt origin', async () => {
     const body = JSON.stringify({ name: 'todo' });
 
-    expect((await call('/runtime/sandboxes/sb1/deploy', { method: 'POST', headers: { 'x-auth-user': 'robby' }, body })).status).toBe(403);
-    expect((await call('/runtime/sandboxes/sb1/deploy', { method: 'POST', headers: { origin: ORIGIN }, body })).status).toBe(401);
-    expect((await call('/runtime/sandboxes/sb1/deploy', { method: 'POST', headers: { ...bolt, 'x-auth-user': 'erik' }, body })).status).toBe(404);
+    expect(
+      (await call('/runtime/sandboxes/sb1/deploy', { method: 'POST', headers: { 'x-auth-user': 'robby' }, body }))
+        .status,
+    ).toBe(403);
+    expect(
+      (await call('/runtime/sandboxes/sb1/deploy', { method: 'POST', headers: { origin: ORIGIN }, body })).status,
+    ).toBe(401);
+    expect(
+      (
+        await call('/runtime/sandboxes/sb1/deploy', {
+          method: 'POST',
+          headers: { ...bolt, 'x-auth-user': 'erik' },
+          body,
+        })
+      ).status,
+    ).toBe(404);
 
     const ok = await call('/runtime/sandboxes/sb1/deploy', { method: 'POST', headers: bolt, body });
     expect(ok.status).toBe(200);
     expect(JSON.parse(ok.body)).toEqual({ url: 'https://todo.apps.microo.dev', name: 'todo', port: 80 });
-    expect(deploy.deploy).toHaveBeenCalledWith('robby', 'sb1', 'todo');
+    expect(deploy.deploy).toHaveBeenCalledWith('robby', 'sb1', 'todo', undefined);
+
+    await call('/runtime/sandboxes/sb1/deploy', {
+      method: 'POST',
+      headers: bolt,
+      body: '{"name":"todo","database":"postgres"}',
+    });
+    expect(deploy.deploy).toHaveBeenLastCalledWith('robby', 'sb1', 'todo', 'postgres');
   });
 
   it('passes deploy failures through with their status and logs', async () => {
@@ -537,7 +604,9 @@ describe('deploy routes and app hosts', () => {
     expect(deploy.list).toHaveBeenCalledWith('robby');
     expect((await call('/runtime/deployments/todo', { method: 'DELETE', headers: bolt })).status).toBe(204);
     expect(deploy.remove).toHaveBeenCalledWith('robby', 'todo');
-    expect((await call('/runtime/deployments/todo', { method: 'DELETE', headers: { 'x-auth-user': 'robby' } })).status).toBe(403);
+    expect(
+      (await call('/runtime/deployments/todo', { method: 'DELETE', headers: { 'x-auth-user': 'robby' } })).status,
+    ).toBe(403);
   });
 
   it('proxies a public app host with its real Host and without the proxy secret or parent-domain cookies', async () => {
@@ -557,6 +626,8 @@ describe('deploy routes and app hosts', () => {
   });
 
   it('still requires the proxy secret for app hosts', async () => {
-    expect((await call('/', { headers: { host: 'todo.apps.microo.dev', 'x-runtime-proxy-secret': 'wrong' } })).status).toBe(403);
+    expect(
+      (await call('/', { headers: { host: 'todo.apps.microo.dev', 'x-runtime-proxy-secret': 'wrong' } })).status,
+    ).toBe(403);
   });
 });

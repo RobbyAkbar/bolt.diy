@@ -137,6 +137,38 @@ describe('deploy service', () => {
   });
 });
 
+describe('deploy service databases', () => {
+  const withDb = (name: string, owner: string, database: AppInfo['database']) => ({ ...app(name, owner), database });
+
+  it('passes the requested engine to the target and reports it', async () => {
+    const { service, target } = setup();
+
+    await service.deploy('robby', 'sb1', 'todo', 'postgres');
+    expect(target.deploy).toHaveBeenCalledWith(expect.objectContaining({ database: 'postgres' }));
+    expect(await status(service.deploy('robby', 'sb1', 'todo', 'oracle' as any))).toBe(400);
+  });
+
+  it('refuses to change the engine of an existing app', async () => {
+    const { service, target } = setup({ apps: [withDb('todo', 'robby', 'postgres')] });
+
+    expect(await status(service.deploy('robby', 'sb1', 'todo', 'mariadb'))).toBe(409);
+    expect(target.deploy).not.toHaveBeenCalled();
+
+    // Redeploying without naming an engine keeps the existing database.
+    await service.deploy('robby', 'sb1', 'todo');
+    expect(target.deploy).toHaveBeenCalledWith(expect.objectContaining({ database: 'postgres' }));
+  });
+
+  it('caps databases globally and SQL Server separately', async () => {
+    const pg = Array.from({ length: 10 }, (_, i) => withDb(`p${i}`, `u${i}`, 'postgres'));
+    expect(await status(setup({ apps: pg.slice(0, 10) }).service.deploy('robby', 'sb1', 'new', 'postgres'))).toBe(429);
+
+    const ms = [withDb('m1', 'a', 'mssql'), withDb('m2', 'b', 'mssql')];
+    expect(await status(setup({ apps: ms }).service.deploy('robby', 'sb1', 'new', 'mssql'))).toBe(429);
+    expect(await status(setup({ apps: ms }).service.deploy('robby', 'sb1', 'new', 'postgres'))).toBe(0);
+  });
+});
+
 describe('parseDotenv', () => {
   it('reads KEY=VALUE lines', () => {
     expect(parseDotenv('A=1\n\n# c\nexport B = two \nC="q x"\nD=\'s\'\nbad line\nE=a=b')).toEqual({

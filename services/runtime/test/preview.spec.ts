@@ -4,9 +4,18 @@ import { parsePreviewHost, signToken, verifyToken } from '../src/preview.js';
 it('parses preview hosts for the configured domain only', () => {
   const d = 'bolt.microo.dev';
 
-  expect(parsePreviewHost('p-0123456789abcdef-5173.bolt.microo.dev', d)).toEqual({ id: '0123456789abcdef', port: 5173 });
-  expect(parsePreviewHost('p-0123456789abcdef-5173.bolt.microo.dev:443', d)).toEqual({ id: '0123456789abcdef', port: 5173 });
-  expect(parsePreviewHost('P-0123456789ABCDEF-5173.BOLT.MICROO.DEV', d)).toEqual({ id: '0123456789abcdef', port: 5173 });
+  expect(parsePreviewHost('p-0123456789abcdef-5173.bolt.microo.dev', d)).toEqual({
+    id: '0123456789abcdef',
+    port: 5173,
+  });
+  expect(parsePreviewHost('p-0123456789abcdef-5173.bolt.microo.dev:443', d)).toEqual({
+    id: '0123456789abcdef',
+    port: 5173,
+  });
+  expect(parsePreviewHost('P-0123456789ABCDEF-5173.BOLT.MICROO.DEV', d)).toEqual({
+    id: '0123456789abcdef',
+    port: 5173,
+  });
   expect(parsePreviewHost('p-0123456789abcdef-70000.bolt.microo.dev', d)).toBeUndefined();
   expect(parsePreviewHost('p-0123456789abcdef-0.bolt.microo.dev', d)).toBeUndefined();
   expect(parsePreviewHost('p-xyz-5173.bolt.microo.dev', d)).toBeUndefined();

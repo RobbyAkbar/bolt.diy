@@ -20,13 +20,25 @@ it('parses tcp6 rows and de-duplicates ports', () => {
 });
 
 it('maps inotifywait events', () => {
-  expect(parseInotifyLine('/home/project/src/,CREATE,a.ts')).toEqual({ type: 'add_file', path: '/home/project/src/a.ts' });
+  expect(parseInotifyLine('/home/project/src/,CREATE,a.ts')).toEqual({
+    type: 'add_file',
+    path: '/home/project/src/a.ts',
+  });
   expect(parseInotifyLine('/home/project/,CREATE,ISDIR,lib')).toEqual({ type: 'add_dir', path: '/home/project/lib' });
-  expect(parseInotifyLine('/home/project/,CLOSE_WRITE,CLOSE,x.ts')).toEqual({ type: 'change', path: '/home/project/x.ts' });
+  expect(parseInotifyLine('/home/project/,CLOSE_WRITE,CLOSE,x.ts')).toEqual({
+    type: 'change',
+    path: '/home/project/x.ts',
+  });
   expect(parseInotifyLine('/home/project/,DELETE,x.ts')).toEqual({ type: 'remove_file', path: '/home/project/x.ts' });
-  expect(parseInotifyLine('/home/project/,DELETE,ISDIR,lib')).toEqual({ type: 'remove_dir', path: '/home/project/lib' });
+  expect(parseInotifyLine('/home/project/,DELETE,ISDIR,lib')).toEqual({
+    type: 'remove_dir',
+    path: '/home/project/lib',
+  });
   expect(parseInotifyLine('/home/project/,MOVED_TO,y.ts')).toEqual({ type: 'add_file', path: '/home/project/y.ts' });
-  expect(parseInotifyLine('/home/project/,MOVED_FROM,y.ts')).toEqual({ type: 'remove_file', path: '/home/project/y.ts' });
+  expect(parseInotifyLine('/home/project/,MOVED_FROM,y.ts')).toEqual({
+    type: 'remove_file',
+    path: '/home/project/y.ts',
+  });
   expect(parseInotifyLine('/home/project/,OPEN,x.ts')).toBeUndefined();
 });
 

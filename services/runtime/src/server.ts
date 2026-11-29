@@ -28,7 +28,10 @@ export interface ServerOptions {
   deploy?: Pick<DeployService, 'deploy' | 'list' | 'remove' | 'exists' | 'connect'>;
 }
 
-const PREVIEW_HEADERS = { 'cross-origin-resource-policy': 'cross-origin', 'cross-origin-embedder-policy': 'credentialless' };
+const PREVIEW_HEADERS = {
+  'cross-origin-resource-policy': 'cross-origin',
+  'cross-origin-embedder-policy': 'credentialless',
+};
 const UPSTREAM_SOCKETS_PER_PREVIEW = 6;
 
 /** http.Agent pools sockets and calls socket-only methods; give a plain Duplex harmless versions of them. */
@@ -165,7 +168,11 @@ export function createServer(
   const assertProxied = (req: http.IncomingMessage, url: URL) => {
     const internalAsk = url.pathname === '/runtime/tls-ask' && isDockerNetwork(req.socket.remoteAddress);
 
-    if (url.pathname !== '/runtime/health' && !internalAsk && !sameSecret(req.headers['x-runtime-proxy-secret'], options.proxySecret)) {
+    if (
+      url.pathname !== '/runtime/health' &&
+      !internalAsk &&
+      !sameSecret(req.headers['x-runtime-proxy-secret'], options.proxySecret)
+    ) {
       throw new HttpError(403, 'Forbidden');
     }
   };
@@ -279,7 +286,12 @@ export function createServer(
   const withoutCookieDomain = (setCookie: string[] | undefined) =>
     setCookie?.map((cookie) => cookie.replace(/;\s*domain=[^;]*/gi, ''));
 
-  async function handlePreview(req: http.IncomingMessage, res: http.ServerResponse, url: URL, target: { id: string; port: number }) {
+  async function handlePreview(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    url: URL,
+    target: { id: string; port: number },
+  ) {
     // The bolt page is cross-origin isolated (COEP); the framed preview, errors included, must opt in too.
     for (const [name, value] of Object.entries(PREVIEW_HEADERS)) {
       res.setHeader(name, value);
@@ -376,7 +388,13 @@ export function createServer(
     req.pipe(proxied);
   }
 
-  function tunnelUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, upstream: Duplex, forwarded: http.OutgoingHttpHeaders) {
+  function tunnelUpgrade(
+    req: http.IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    upstream: Duplex,
+    forwarded: http.OutgoingHttpHeaders,
+  ) {
     const headers = Object.entries(forwarded).flatMap(([name, value]) =>
       (Array.isArray(value) ? value : [value]).map((v) => `${name}: ${v}`),
     );
@@ -387,7 +405,13 @@ export function createServer(
     socket.pipe(upstream).pipe(socket);
   }
 
-  async function upgradePreview(req: http.IncomingMessage, socket: Duplex, head: Buffer, url: URL, target: { id: string; port: number }) {
+  async function upgradePreview(
+    req: http.IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    url: URL,
+    target: { id: string; port: number },
+  ) {
     previewClaims(cookieValue(req.headers.cookie, COOKIE), target);
     tunnelUpgrade(req, socket, head, await provider.connect(target.id, target.port), forwardedHeaders(req, target));
   }
@@ -505,8 +529,8 @@ export function createServer(
         return send(res, 200, { url: `https://p-${id}-${port}.${options.previewDomain}${AUTH_PREFIX}${token}` });
       }
       case 'POST /deploy': {
-        const { name } = await json(req);
-        const result = await deployOf().deploy(user, id, typeof name === 'string' ? name : '');
+        const { name, database } = await json(req);
+        const result = await deployOf().deploy(user, id, typeof name === 'string' ? name : '', database ?? undefined);
         dropApp(result.name);
 
         return send(res, 200, result);
@@ -548,7 +572,10 @@ export function createServer(
       }
 
       if (error instanceof DeployRequestError) {
-        return send(res, error.status, { error: error.message, ...(error.logs !== undefined ? { logs: error.logs } : {}) });
+        return send(res, error.status, {
+          error: error.message,
+          ...(error.logs !== undefined ? { logs: error.logs } : {}),
+        });
       }
 
       if (error instanceof CapacityError) {
@@ -685,7 +712,9 @@ export function createServer(
         deployOf()
           .connect(app)
           .then((upstream) => tunnelUpgrade(req, socket, head, upstream, appHeaders(req)))
-          .catch((error) => refuseUpgrade(socket, error.message?.startsWith('no app') ? new HttpError(404, 'No such app') : error));
+          .catch((error) =>
+            refuseUpgrade(socket, error.message?.startsWith('no app') ? new HttpError(404, 'No such app') : error),
+          );
         return;
       }
 
@@ -785,9 +814,7 @@ export async function main() {
     allowedOrigin,
     appsDomain: deploy ? (process.env.RUNTIME_APPS_DOMAIN ?? 'apps.microo.dev') : undefined,
     deploy,
-  }).listen(port, () =>
-    console.log(`[runtime] listening on :${port}`),
-  );
+  }).listen(port, () => console.log(`[runtime] listening on :${port}`));
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

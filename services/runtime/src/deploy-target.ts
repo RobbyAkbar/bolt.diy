@@ -224,7 +224,15 @@ export class DeployTarget {
           .catch(() => undefined);
       }
 
-      return { name, owner, port, image, createdAt, running: true, ...(spec.database ? { database: spec.database } : {}) };
+      return {
+        name,
+        owner,
+        port,
+        image,
+        createdAt,
+        running: true,
+        ...(spec.database ? { database: spec.database } : {}),
+      };
     } catch (error) {
       const logs = await this.#logs(candidate.id);
       await candidate.remove({ force: true }).catch(() => undefined);
@@ -240,7 +248,9 @@ export class DeployTarget {
   async list(): Promise<AppInfo[]> {
     const containers = await this.#docker.listContainers({ all: true, filters: { label: ['bolt.app'] } });
     const databases = new Map(
-      containers.filter((c) => c.Labels['bolt.db']).map((c) => [c.Labels['bolt.app'], c.Labels['bolt.db'] as DatabaseEngine]),
+      containers
+        .filter((c) => c.Labels['bolt.db'])
+        .map((c) => [c.Labels['bolt.app'], c.Labels['bolt.db'] as DatabaseEngine]),
     );
 
     return containers.flatMap((c) => {

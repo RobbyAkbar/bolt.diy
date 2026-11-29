@@ -133,11 +133,17 @@ describe.skipIf(!socketPath)('DeployTarget data', () => {
   afterAll(() => target.remove(app));
 
   it('keeps files in DATA_DIR and a Postgres database across redeploys', async () => {
-    const info = await target.deploy({ name: app, owner: 'tester', context: python(DATA_APP), env: { DB_HOST: 'evil' }, database: 'postgres' });
+    const info = await target.deploy({
+      name: app,
+      owner: 'tester',
+      context: python(DATA_APP),
+      env: { DB_HOST: 'evil' },
+      database: 'postgres',
+    });
 
     expect(info.database).toBe('postgres');
     expect(await get(await target.connect(app))).toContain('count=1 db=up engine=postgres url=postgres://a');
-    await sql('CREATE TABLE notes (body text); INSERT INTO notes VALUES (\'kept\')');
+    await sql("CREATE TABLE notes (body text); INSERT INTO notes VALUES ('kept')");
 
     await target.deploy({ name: app, owner: 'tester', context: python(DATA_APP), env: {}, database: 'postgres' });
     expect(await get(await target.connect(app))).toContain('count=2 db=up');
@@ -165,14 +171,18 @@ describe.skipIf(!socketPath)('DeployTarget data', () => {
     engines.push(['mssql', 'sqlserver://']);
   }
 
-  it.each(engines)('provisions %s and hands the app a reachable DATABASE_URL', async (engine, url) => {
-    const name = `${app}-${engine}`;
+  it.each(engines)(
+    'provisions %s and hands the app a reachable DATABASE_URL',
+    async (engine, url) => {
+      const name = `${app}-${engine}`;
 
-    try {
-      await target.deploy({ name, owner: 'tester', context: python(DATA_APP), env: {}, database: engine });
-      expect(await get(await target.connect(name))).toContain(`db=up engine=${engine} url=${url.slice(0, 12)}`);
-    } finally {
-      await target.remove(name);
-    }
-  }, 300_000);
+      try {
+        await target.deploy({ name, owner: 'tester', context: python(DATA_APP), env: {}, database: engine });
+        expect(await get(await target.connect(name))).toContain(`db=up engine=${engine} url=${url.slice(0, 12)}`);
+      } finally {
+        await target.remove(name);
+      }
+    },
+    300_000,
+  );
 });

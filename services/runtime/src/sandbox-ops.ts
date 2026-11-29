@@ -1,4 +1,11 @@
-import { parseInotifyLine, parseListeningPorts, parseReaddir, resolveProjectPath, WORKDIR, type WatchEventType } from './parse.js';
+import {
+  parseInotifyLine,
+  parseListeningPorts,
+  parseReaddir,
+  resolveProjectPath,
+  WORKDIR,
+  type WatchEventType,
+} from './parse.js';
 import type { SandboxProvider } from './provider.js';
 
 export type WatchEvent = { type: WatchEventType; path: string };
@@ -78,9 +85,9 @@ export function createSandboxOps(
 
     readdir: async (p) =>
       parseReaddir(
-        (await run(['find', resolveProjectPath(p), '-mindepth', '1', '-maxdepth', '1', '-printf', '%y %f\\0'])).toString(
-          'utf8',
-        ),
+        (
+          await run(['find', resolveProjectPath(p), '-mindepth', '1', '-maxdepth', '1', '-printf', '%y %f\\0'])
+        ).toString('utf8'),
       ),
 
     watch: (cb) => {
@@ -112,30 +119,30 @@ export function createSandboxOps(
             return s.kill();
           }
 
-        s.onData((chunk) => {
-          const lines = (partial + Buffer.from(chunk).toString('utf8')).split('\n');
-          partial = lines.pop() ?? '';
+          s.onData((chunk) => {
+            const lines = (partial + Buffer.from(chunk).toString('utf8')).split('\n');
+            partial = lines.pop() ?? '';
 
-          for (const line of lines) {
-            const event = parseInotifyLine(line);
+            for (const line of lines) {
+              const event = parseInotifyLine(line);
 
-            if (event) {
-              pending.push(event);
+              if (event) {
+                pending.push(event);
+              }
             }
-          }
 
-          // Same 100 ms batching as the WebContainer watcher (bufferWatchEvents(100, …)).
-          timer ??= setTimeout(() => {
-            timer = undefined;
+            // Same 100 ms batching as the WebContainer watcher (bufferWatchEvents(100, …)).
+            timer ??= setTimeout(() => {
+              timer = undefined;
 
-            const batch = pending;
-            pending = [];
+              const batch = pending;
+              pending = [];
 
-            if (batch.length && !stopped) {
-              cb(batch);
-            }
-          }, 100);
-        });
+              if (batch.length && !stopped) {
+                cb(batch);
+              }
+            }, 100);
+          });
         })
         .catch(() => undefined);
 
