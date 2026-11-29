@@ -1,7 +1,8 @@
-import { afterAll, beforeAll, describe, expect } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DockerProvider } from '../src/docker-provider.js';
 import type { ExecSession, SandboxSpec } from '../src/provider.js';
-import { IMAGE, buildSandboxImage, docker, itDocker, socketPath, until } from './helpers.js';
+import { IMAGE, buildSandboxImage, docker, itDocker, ociRuntime, socketPath, until } from './helpers.js';
+import { readFileSync } from 'node:fs';
 
 const id = `t${Date.now().toString(36)}`;
 const spec: SandboxSpec = {
@@ -24,7 +25,7 @@ async function collect(session: ExecSession) {
 }
 
 describe.skipIf(!socketPath)('DockerProvider', () => {
-  const provider = new DockerProvider(socketPath!);
+  const provider = new DockerProvider(socketPath!, { ociRuntime });
 
   beforeAll(async () => {
     await buildSandboxImage();
@@ -45,9 +46,32 @@ describe.skipIf(!socketPath)('DockerProvider', () => {
     expect(info.HostConfig.Privileged).toBe(false);
     // An init process reaps exited shells and tools; `sleep` as PID 1 would leave zombies behind.
     expect(info.HostConfig.Init).toBe(true);
+    expect(info.HostConfig.Runtime).toBe(ociRuntime ?? 'runc');
+    expect(info.HostConfig.SecurityOpt).toContain('no-new-privileges');
+    expect(info.HostConfig.CapDrop).toEqual(expect.arrayContaining(['NET_RAW', 'MKNOD', 'AUDIT_WRITE']));
     expect(info.Mounts.map((m) => [m.Type, m.Name, m.Destination])).toEqual([
       ['volume', `bolt-sb-${id}-home`, '/home/project'],
     ]);
+  });
+
+  itDocker('dev tooling still works with the reduced capability set', async () => {
+    // apt and pip chown files and switch users; that must keep working after the cap drop.
+    const { out, code } = await collect(
+      await provider.exec(id, ['sh', '-c', 'touch /tmp/c && chown nobody /tmp/c && su -s /bin/sh nobody -c id']),
+    );
+
+    expect(code).toBe(0);
+    expect(out()).toContain('nobody');
+  });
+
+  it.skipIf(!socketPath || ociRuntime !== 'kata')('runs on its own kernel under Kata', async () => {
+    const { out } = await collect(await provider.exec(id, ['uname', '-r']));
+    const hostKernel = readFileSync('/proc/sys/kernel/osrelease', 'utf8').trim();
+
+    expect(out().trim()).not.toBe(hostKernel);
+
+    const kvm = await collect(await provider.exec(id, ['sh', '-c', 'test -e /dev/kvm']));
+    expect(kvm.code).not.toBe(0);
   });
 
   itDocker('exec merges stdout and stderr and reports the exit code', async () => {
@@ -164,7 +188,7 @@ describe.skipIf(!socketPath)('DockerProvider', () => {
 });
 
 describe.skipIf(!socketPath)('DockerProvider isolation between sandboxes', () => {
-  const provider = new DockerProvider(socketPath!);
+  const provider = new DockerProvider(socketPath!, { ociRuntime });
   const a = `ia${Date.now().toString(36)}`;
   const b = `ib${Date.now().toString(36)}`;
   const base = { owner: 'x', chatId: 'c', image: IMAGE, cpus: 1, memoryBytes: 256 * 1024 * 1024, pidsLimit: 128 };

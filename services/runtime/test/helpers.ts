@@ -6,6 +6,9 @@ export const socketPath = process.env.RUNTIME_DOCKER_SOCKET;
 // Integration tests need the rootless sandbox daemon; they are skipped without it.
 export const itDocker = it.skipIf(!socketPath);
 
+/** OCI runtime for sandboxes under test (e.g. `kata`); empty = the daemon's default (runc). */
+export const ociRuntime = process.env.RUNTIME_OCI_RUNTIME || undefined;
+
 export const docker = () => new Docker({ socketPath: socketPath! });
 
 export const IMAGE = 'bolt-sandbox:latest';

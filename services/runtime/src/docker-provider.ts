@@ -21,11 +21,17 @@ const volumeName = (id: string) => `bolt-sb-${id}-home`;
 const networkName = containerName;
 const isNotFound = (error: any) => error?.statusCode === 404;
 
+// Not needed by dev tooling (apt/pip/npm still chown and switch users); raw sockets, device nodes and audit are.
+const CAP_DROP = ['NET_RAW', 'MKNOD', 'AUDIT_WRITE', 'SETFCAP', 'SYS_CHROOT'];
+
 export class DockerProvider implements SandboxProvider {
   #docker: Docker;
+  #ociRuntime?: string;
 
-  constructor(socketPath: string) {
+  /** `ociRuntime`: e.g. `kata` for a microVM per sandbox; unset = the daemon's default (runc). */
+  constructor(socketPath: string, opts: { ociRuntime?: string } = {}) {
     this.#docker = new Docker({ socketPath });
+    this.#ociRuntime = opts.ociRuntime;
   }
 
   async ensure(spec: SandboxSpec) {
@@ -62,6 +68,9 @@ export class DockerProvider implements SandboxProvider {
           Memory: spec.memoryBytes,
           PidsLimit: spec.pidsLimit,
           Privileged: false,
+          SecurityOpt: ['no-new-privileges'],
+          CapDrop: CAP_DROP,
+          ...(this.#ociRuntime ? { Runtime: this.#ociRuntime } : {}),
           // Reaps exited shells and tools; `sleep` as PID 1 would leave zombies behind.
           Init: true,
           Mounts: [{ Type: 'volume', Source: volumeName(spec.id), Target: WORKDIR }],
