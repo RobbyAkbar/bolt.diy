@@ -56,6 +56,15 @@ function serializeFilesystemTransition<T>(operation: () => Promise<T>): Promise<
   return transition;
 }
 
+/** New projects (typed, starter templates, imported repos) inherit the runtime this page runs on. */
+function withActiveRuntime(metadata: IChatMetadata | undefined): IChatMetadata | undefined {
+  if (runtimeKind.get() !== 'remote') {
+    return metadata;
+  }
+
+  return { ...metadata, runtime: 'remote', runtimeKey: metadata?.runtimeKey ?? crypto.randomUUID() };
+}
+
 export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean } = {}) {
   const navigate = useNavigate();
   const { id: paramId } = useParams<{ id?: string }>();
@@ -632,9 +641,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
             ownsChatCreation = true;
 
             // A chat started on the Remote runtime stays a Remote project when it is reopened.
-            if (runtimeKind.get() === 'remote') {
-              chatMetadata.set({ ...chatMetadata.get(), runtime: 'remote', runtimeKey: crypto.randomUUID() });
-            }
+            chatMetadata.set(withActiveRuntime(chatMetadata.get()));
 
             creationPromise = createChatWithNextId(
               db,
@@ -765,7 +772,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       }
 
       try {
-        const newId = await createChatFromMessages(db, description, messages, metadata);
+        const newId = await createChatFromMessages(db, description, messages, withActiveRuntime(metadata));
         navigate(`/chat/${newId}`);
         toast.success('Chat imported successfully');
       } catch (error) {
