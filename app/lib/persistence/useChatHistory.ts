@@ -190,6 +190,9 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
               return;
             }
 
+            // Before any files are restored: the Remote runtime finds this project's sandbox through its metadata.
+            chatMetadata.set(storedMessages.metadata);
+
             /*
              * Emptied before anything of the incoming chat is written, so the
              * messages, the artifacts and the container never describe different
