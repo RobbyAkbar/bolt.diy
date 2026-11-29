@@ -1,3 +1,5 @@
+import type { Duplex } from 'node:stream';
+
 /**
  * A sandbox backend. Only lifecycle and `exec` are provider-specific; files, watching and ports are built
  * on top of `exec` (see sandbox-ops.ts), so a new backend (gVisor, E2B, …) only implements this.
@@ -51,4 +53,7 @@ export interface SandboxProvider {
   destroy(id: string, opts?: { removeVolume?: boolean }): Promise<void>;
   exec(id: string, argv: string[], opts?: ExecOptions): Promise<ExecSession>;
   list(): Promise<SandboxInfo[]>;
+
+  /** A raw TCP stream to `port` inside the sandbox (previews, HMR). */
+  connect(id: string, port: number): Promise<Duplex>;
 }

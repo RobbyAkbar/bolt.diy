@@ -1,9 +1,14 @@
-import type { AddressInfo } from 'node:net';
+import nodeHttp from 'node:http';
+import net, { type AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import WebSocket from 'ws';
+import WebSocket, { WebSocketServer } from 'ws';
 import { CapacityError, NotFoundError } from '../src/manager.js';
 import type { SandboxOps } from '../src/sandbox-ops.js';
-import { createServer } from '../src/server.js';
+import { signToken } from '../src/preview.js';
+import { createServer, isDockerNetwork } from '../src/server.js';
+
+const HEX = '0123456789abcdef';
+const SECRET = 'sec';
 
 function fakeSession() {
   let onData: (c: Uint8Array) => void = () => undefined;
@@ -29,7 +34,10 @@ describe('runtime server', () => {
 
   const manager = {
     open: vi.fn(async () => ({ id: 'sb1', workdir: '/home/project' })),
-    get: vi.fn((owner: string, id: string) => (owner === 'robby' && id === 'sb1' ? { id, owner, chatId: '1', running: true } : undefined)),
+    get: vi.fn((owner: string, id: string) =>
+      owner === 'robby' && (id === 'sb1' || id === HEX) ? { id, owner, chatId: '1', running: true } : undefined,
+    ),
+    has: vi.fn((id: string) => id === 'sb1' || id === HEX),
     touch: vi.fn(),
     stop: vi.fn(async (owner: string) => {
       if (owner !== 'robby') {
@@ -63,21 +71,44 @@ describe('runtime server', () => {
     }),
   };
 
-  const provider = { exec: vi.fn(async () => session) };
+  let target: nodeHttp.Server;
+  let targetPort: number;
+  const provider = {
+    exec: vi.fn(async () => session),
+    connect: vi.fn(async () => net.connect(targetPort, '127.0.0.1')),
+  };
   const stopWatch = vi.fn();
 
   beforeEach(async () => {
     vi.clearAllMocks();
     files.clear();
     session = fakeSession();
-    server = createServer(manager as any, () => ops, provider as any, { maxBodyBytes: 1024, maxSocketsPerSandbox: 3 });
+    target = nodeHttp.createServer((req, res) => res.end(`hello ${req.url}`));
+    new WebSocketServer({ server: target }).on('connection', (s) => s.on('message', (m) => s.send(`echo ${m}`)));
+    await new Promise<void>((r) => target.listen(0, '127.0.0.1', r));
+    targetPort = (target.address() as AddressInfo).port;
+    server = createServer(
+      manager as any,
+      () => ops,
+      provider as any,
+      { maxBodyBytes: 1024, maxSocketsPerSandbox: 3 },
+      { proxySecret: SECRET, previewDomain: 'bolt.microo.dev' },
+    );
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     base = `127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
 
-  afterEach(() => new Promise((r) => server.close(r)));
+  afterEach(async () => {
+    server.closeAllConnections();
+    target.closeAllConnections();
+    await new Promise((r) => server.close(r));
+    await new Promise((r) => target.close(r));
+  });
 
-  const as = (user?: string): Record<string, string> => (user ? { 'x-auth-user': user } : {});
+  const as = (user?: string): Record<string, string> => ({
+    'x-runtime-proxy-secret': SECRET,
+    ...(user ? { 'x-auth-user': user } : {}),
+  });
   const http = (path: string, init: RequestInit & { user?: string } = {}) =>
     fetch(`http://${base}${path}`, { ...init, headers: as(init.user ?? 'robby') });
 
@@ -86,13 +117,13 @@ describe('runtime server', () => {
   });
 
   it('rejects requests without a user and hides other users sandboxes', async () => {
-    expect((await fetch(`http://${base}/runtime/sandboxes/sb1/fs?path=a`)).status).toBe(401);
+    expect((await fetch(`http://${base}/runtime/sandboxes/sb1/fs?path=a`, { headers: as() })).status).toBe(401);
     expect((await http('/runtime/sandboxes/sb1/fs?path=a', { user: 'erik' })).status).toBe(404);
   });
 
   it('opens a sandbox and maps capacity errors to 503', async () => {
     const ok = await http('/runtime/sandboxes', { method: 'POST', body: JSON.stringify({ chatId: '1' }) });
-    expect(await ok.json()).toEqual({ id: 'sb1', workdir: '/home/project' });
+    expect(await ok.json()).toEqual({ id: 'sb1', workdir: '/home/project', previewDomain: 'bolt.microo.dev' });
     expect(manager.open).toHaveBeenCalledWith('robby', '1');
 
     manager.open.mockRejectedValueOnce(new CapacityError('All 3 sandboxes are busy. Try again in a few minutes.'));
@@ -236,5 +267,110 @@ describe('runtime server', () => {
 
     expect(JSON.parse(msg)).toEqual({ type: 'port', port: 5173, state: 'open' });
     expect(manager.touch).toHaveBeenCalledWith('sb1');
+  });
+
+  it('rejects requests that did not come through the proxy', async () => {
+    const res = await fetch(`http://${base}/runtime/sandboxes/sb1/fs?path=a`, { headers: { 'x-auth-user': 'robby' } });
+
+    expect(res.status).toBe(403);
+  });
+
+  it('only trusts Docker networks for the TLS ask hook', () => {
+    expect(isDockerNetwork('172.20.0.5')).toBe(true);
+    expect(isDockerNetwork('::ffff:172.18.0.3')).toBe(true);
+    expect(isDockerNetwork('127.0.0.1')).toBe(false);
+    expect(isDockerNetwork('10.0.0.4')).toBe(false);
+  });
+
+  it('answers the TLS ask hook only for existing preview hosts', async () => {
+    const ask = (domain: string) => http(`/runtime/tls-ask?domain=${domain}`);
+
+    expect((await ask(`p-${HEX}-5173.bolt.microo.dev`)).status).toBe(200);
+    expect((await ask('evil.bolt.microo.dev')).status).toBe(404);
+    expect((await ask(`p-${HEX}-5173.microo.dev`)).status).toBe(404);
+    expect((await ask('p-ffffffffffffffff-5173.bolt.microo.dev')).status).toBe(404);
+  });
+
+  it('issues preview URLs only to the owner', async () => {
+    const mine = await http(`/runtime/sandboxes/${HEX}/preview-token?port=5173`);
+    expect((await mine.json()).url).toMatch(new RegExp(`^https://p-${HEX}-5173\\.bolt\\.microo\\.dev/\\?__bolt_token=`));
+    expect((await http(`/runtime/sandboxes/${HEX}/preview-token?port=5173`, { user: 'erik' })).status).toBe(404);
+  });
+
+  describe('preview host', () => {
+    const host = `p-${HEX}-5173.bolt.microo.dev`;
+    // fetch() ignores a custom Host header, so use node:http to reach the preview virtual host.
+    const preview = (path: string, headers: Record<string, string> = {}) =>
+      new Promise<{ status: number; headers: Headers; text: () => Promise<string> }>((resolve, reject) => {
+        const [hostname, port] = base.split(':');
+        const req = nodeHttp.request(
+          { hostname, port: Number(port), path, headers: { host, 'x-runtime-proxy-secret': SECRET, ...headers } },
+          (res) => {
+            let body = '';
+            res.on('data', (c) => (body += c));
+            res.on('end', () =>
+              resolve({
+                status: res.statusCode!,
+                headers: new Headers(Object.entries(res.headers).map(([k, v]) => [k, String(v)] as [string, string])),
+                text: async () => body,
+              }),
+            );
+          },
+        );
+        req.on('error', reject);
+        req.end();
+      });
+    const token = (claims: Partial<{ id: string; owner: string; port: number; exp: number }> = {}) =>
+      signToken(SECRET, { id: HEX, owner: 'robby', port: 5173, exp: Date.now() + 60_000, ...claims });
+
+    async function cookie() {
+      const res = await preview(`/app?__bolt_token=${token()}`);
+      expect(res.status).toBe(302);
+      expect(res.headers.get('location')).toBe('/app');
+
+      const set = res.headers.get('set-cookie')!;
+      expect(set).toMatch(/bolt_preview=/);
+      expect(set).toMatch(/HttpOnly/);
+      expect(set).toMatch(/Secure/);
+      expect(set).toMatch(/SameSite=Lax/);
+
+      return set.split(';')[0];
+    }
+
+    it('trades a token for a cookie and proxies HTTP with CORP', async () => {
+      const res = await preview('/x', { cookie: await cookie() });
+
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe('hello /x');
+      expect(res.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
+      expect(provider.connect).toHaveBeenCalledWith(HEX, 5173);
+      expect(manager.touch).toHaveBeenCalledWith(HEX);
+    });
+
+    it('proxies WebSocket upgrades (HMR)', async () => {
+      const socket = new WebSocket(`ws://${base}/hmr`, {
+        headers: { host, cookie: await cookie(), 'x-runtime-proxy-secret': SECRET },
+      });
+      await new Promise((r) => socket.on('open', r));
+      socket.send('ping');
+
+      expect(await new Promise((r) => socket.on('message', (m) => r(m.toString())))).toBe('echo ping');
+      socket.close();
+    });
+
+    it('refuses missing, expired or mismatched credentials without connecting', async () => {
+      expect((await preview('/x')).status).toBe(401);
+      expect((await preview(`/x?__bolt_token=${token({ exp: Date.now() - 1 })}`)).status).toBe(401);
+      expect((await preview(`/x?__bolt_token=${token({ port: 3000 })}`)).status).toBe(401);
+      expect((await preview(`/x?__bolt_token=${token({ owner: 'erik' })}`)).status).toBe(401);
+      expect((await preview('/x', { cookie: `bolt_preview=${token({ port: 3000 })}` })).status).toBe(401);
+      expect(provider.connect).not.toHaveBeenCalled();
+    });
+
+    it('answers 502 when the sandbox port is not reachable', async () => {
+      provider.connect.mockRejectedValueOnce(new Error('no such port'));
+
+      expect((await preview('/x', { cookie: await cookie() })).status).toBe(502);
+    });
   });
 });

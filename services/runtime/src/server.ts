@@ -1,13 +1,48 @@
+import { timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
+import type { Duplex } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { DockerProvider } from './docker-provider.js';
 import { CapacityError, NotFoundError, SandboxManager } from './manager.js';
 import { resolveProjectPath } from './parse.js';
+import { parsePreviewHost, signToken, verifyToken, type PreviewClaims } from './preview.js';
 import type { SandboxProvider } from './provider.js';
 import { createSandboxOps, type SandboxOps } from './sandbox-ops.js';
 
-type Manager = Pick<SandboxManager, 'open' | 'get' | 'touch' | 'stop'>;
+type Manager = Pick<SandboxManager, 'open' | 'get' | 'has' | 'touch' | 'stop'>;
+
+export interface ServerOptions {
+  proxySecret: string;
+  previewDomain: string;
+  now?: () => number;
+}
+
+const TOKEN_TTL_MS = 60_000;
+const COOKIE_TTL_MS = 12 * 60 * 60_000;
+const COOKIE = 'bolt_preview';
+const TOKEN_PARAM = '__bolt_token';
+const HOP_HEADERS = new Set(['x-runtime-proxy-secret', 'x-auth-user']);
+
+/** Caddy reaches the service over a Docker bridge (172.16.0.0/12); only that may skip the proxy secret. */
+export function isDockerNetwork(address: string | undefined): boolean {
+  const ip = address?.replace(/^::ffff:/, '') ?? '';
+  const [a, b] = ip.split('.').map(Number);
+
+  return a === 172 && b >= 16 && b <= 31;
+}
+
+const sameSecret = (given: unknown, expected: string) =>
+  typeof given === 'string' &&
+  given.length === expected.length &&
+  timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+
+const cookieValue = (header: string | undefined, name: string) =>
+  header
+    ?.split(';')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${name}=`))
+    ?.slice(name.length + 1);
 
 class HttpError extends Error {
   constructor(
@@ -93,9 +128,96 @@ function send(res: http.ServerResponse, status: number, payload?: unknown) {
 export function createServer(
   manager: Manager,
   opsFor: (id: string) => SandboxOps,
-  provider: Pick<SandboxProvider, 'exec'>,
+  provider: Pick<SandboxProvider, 'exec' | 'connect'>,
   limits: ServerLimits = DEFAULT_LIMITS,
+  options: ServerOptions,
 ) {
+  const now = options.now ?? Date.now;
+
+  // Everything except health (and the TLS hook from Caddy's network) must come through Caddy, which adds the secret.
+  const assertProxied = (req: http.IncomingMessage, url: URL) => {
+    const internalAsk = url.pathname === '/runtime/tls-ask' && isDockerNetwork(req.socket.remoteAddress);
+
+    if (url.pathname !== '/runtime/health' && !internalAsk && !sameSecret(req.headers['x-runtime-proxy-secret'], options.proxySecret)) {
+      throw new HttpError(403, 'Forbidden');
+    }
+  };
+
+  /** The preview host's claims, from a fresh token or the cookie; the owner must still own the sandbox. */
+  const previewClaims = (req: http.IncomingMessage, url: URL, target: { id: string; port: number }, fromToken: boolean) => {
+    const raw = fromToken ? url.searchParams.get(TOKEN_PARAM) : cookieValue(req.headers.cookie, COOKIE);
+    const claims = raw ? verifyToken(options.proxySecret, raw, now()) : undefined;
+
+    if (!claims || claims.id !== target.id || claims.port !== target.port || !manager.get(claims.owner, claims.id)) {
+      throw new HttpError(401, 'Preview access denied');
+    }
+
+    manager.touch(claims.id);
+
+    return claims;
+  };
+
+  const forwardedHeaders = (req: http.IncomingMessage) =>
+    Object.fromEntries(Object.entries(req.headers).filter(([name]) => !HOP_HEADERS.has(name)));
+
+  async function handlePreview(req: http.IncomingMessage, res: http.ServerResponse, url: URL, target: { id: string; port: number }) {
+    if (url.searchParams.has(TOKEN_PARAM)) {
+      const claims = previewClaims(req, url, target, true);
+      const session: PreviewClaims = { ...claims, exp: now() + COOKIE_TTL_MS };
+      url.searchParams.delete(TOKEN_PARAM);
+
+      return res
+        .writeHead(302, {
+          location: url.pathname + url.search,
+          'set-cookie': `${COOKIE}=${signToken(options.proxySecret, session)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${COOKIE_TTL_MS / 1000}`,
+        })
+        .end();
+    }
+
+    previewClaims(req, url, target, false);
+
+    let upstream: Duplex;
+
+    try {
+      upstream = await provider.connect(target.id, target.port);
+    } catch {
+      throw new HttpError(502, `Nothing is listening on port ${target.port} yet`);
+    }
+
+    const proxied = http.request({
+      method: req.method,
+      path: req.url,
+      headers: forwardedHeaders(req),
+      createConnection: () => upstream as any,
+    });
+    proxied.on('response', (response) => {
+      res.writeHead(response.statusCode ?? 502, { ...response.headers, 'cross-origin-resource-policy': 'cross-origin' });
+      response.pipe(res);
+    });
+    proxied.on('error', () => {
+      if (!res.headersSent) {
+        send(res, 502, { error: `Port ${target.port} closed the connection` });
+      } else {
+        res.destroy();
+      }
+    });
+    req.pipe(proxied);
+  }
+
+  async function upgradePreview(req: http.IncomingMessage, socket: Duplex, head: Buffer, url: URL, target: { id: string; port: number }) {
+    previewClaims(req, url, target, false);
+
+    const upstream = await provider.connect(target.id, target.port);
+    const headers = Object.entries(forwardedHeaders(req)).flatMap(([name, value]) =>
+      (Array.isArray(value) ? value : [value]).map((v) => `${name}: ${v}`),
+    );
+    upstream.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers.join('\r\n')}\r\n\r\n`);
+    upstream.write(head);
+    upstream.on('error', () => socket.destroy());
+    socket.on('error', () => upstream.destroy());
+    socket.pipe(upstream).pipe(socket);
+  }
+
   const wss = new WebSocketServer({ noServer: true });
   const json = async (req: http.IncomingMessage) => {
     try {
@@ -135,6 +257,19 @@ export function createServer(
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://runtime');
+    assertProxied(req, url);
+
+    const target = parsePreviewHost(req.headers.host, options.previewDomain);
+
+    if (target) {
+      return handlePreview(req, res, url, target);
+    }
+
+    if (url.pathname === '/runtime/tls-ask') {
+      const host = parsePreviewHost(url.searchParams.get('domain') ?? undefined, options.previewDomain);
+
+      return send(res, host && manager.has(host.id) ? 200 : 404, {});
+    }
 
     if (url.pathname === '/runtime/health') {
       return res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
@@ -148,7 +283,7 @@ export function createServer(
         throw new HttpError(400, 'chatId is required');
       }
 
-      return send(res, 200, await manager.open(user, chatId));
+      return send(res, 200, { ...(await manager.open(user, chatId)), previewDomain: options.previewDomain });
     }
 
     const { user, id, rest } = sandboxOf(req, url);
@@ -156,6 +291,17 @@ export function createServer(
     const route = `${req.method} ${rest}`;
 
     switch (route) {
+      case 'GET /preview-token': {
+        const port = Number(url.searchParams.get('port'));
+
+        if (!Number.isInteger(port) || port < 1 || port > 65535) {
+          throw new HttpError(400, 'port must be 1-65535');
+        }
+
+        const token = signToken(options.proxySecret, { id, owner: user, port, exp: now() + TOKEN_TTL_MS });
+
+        return send(res, 200, { url: `https://p-${id}-${port}.${options.previewDomain}/?${TOKEN_PARAM}=${token}` });
+      }
       case 'DELETE ':
         await manager.stop(user, id);
         return send(res, 204);
@@ -314,10 +460,24 @@ export function createServer(
     });
   }
 
+  const refuseUpgrade = (socket: Duplex, error: unknown) => {
+    const status = error instanceof HttpError ? error.status : 502;
+    socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nConnection: close\r\n\r\n`);
+  };
+
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url ?? '/', 'http://runtime');
 
     try {
+      assertProxied(req, url);
+
+      const target = parsePreviewHost(req.headers.host, options.previewDomain);
+
+      if (target) {
+        upgradePreview(req, socket, head, url, target).catch((error) => refuseUpgrade(socket, error));
+        return;
+      }
+
       const { id, rest } = sandboxOf(req, url);
 
       if (rest !== '/exec' && rest !== '/events') {
@@ -343,8 +503,7 @@ export function createServer(
         }
       });
     } catch (error) {
-      const status = error instanceof HttpError ? error.status : 500;
-      socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nConnection: close\r\n\r\n`);
+      refuseUpgrade(socket, error);
     }
   });
 
@@ -379,7 +538,14 @@ export async function main() {
   setInterval(() => manager.sweep().catch((error) => console.error('[runtime] sweep', error)), 60_000);
 
   const port = Number(process.env.PORT ?? 7070);
-  createServer(manager, (id) => createSandboxOps(provider, id), provider).listen(port, () =>
+  const proxySecret = process.env.RUNTIME_PROXY_SECRET;
+
+  if (!proxySecret || proxySecret.length < 32) {
+    throw new Error('RUNTIME_PROXY_SECRET (at least 32 characters) is required');
+  }
+
+  const previewDomain = process.env.RUNTIME_PREVIEW_DOMAIN ?? 'bolt.microo.dev';
+  createServer(manager, (id) => createSandboxOps(provider, id), provider, DEFAULT_LIMITS, { proxySecret, previewDomain }).listen(port, () =>
     console.log(`[runtime] listening on :${port}`),
   );
 }

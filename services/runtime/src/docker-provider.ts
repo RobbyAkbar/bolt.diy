@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { PassThrough } from 'node:stream';
+import { Duplex, PassThrough } from 'node:stream';
 import Docker from 'dockerode';
 import type { ExecOptions, ExecSession, SandboxInfo, SandboxProvider, SandboxSpec } from './provider.js';
 
@@ -125,6 +125,38 @@ export class DockerProvider implements SandboxProvider {
         return info;
       }),
     );
+  }
+
+  async connect(id: string, port: number): Promise<Duplex> {
+    const exec = await this.#docker.getContainer(containerName(id)).exec({
+      Cmd: ['socat', '-', `TCP:127.0.0.1:${port}`],
+      AttachStdin: true,
+      AttachStdout: true,
+      AttachStderr: false,
+    });
+    const stream = await exec.start({ hijack: true, stdin: true });
+    const out = new PassThrough();
+    this.#docker.modem.demuxStream(stream, out, new PassThrough());
+
+    const duplex = new Duplex({
+      read() {},
+      write(chunk, _encoding, done) {
+        stream.write(chunk, done);
+      },
+      final(done) {
+        stream.end();
+        done();
+      },
+      destroy(error, done) {
+        stream.destroy();
+        done(error);
+      },
+    });
+    out.on('data', (chunk) => duplex.push(chunk));
+    stream.on('end', () => duplex.push(null));
+    stream.on('error', (error: Error) => duplex.destroy(error));
+
+    return duplex;
   }
 
   async exec(id: string, argv: string[], opts: ExecOptions = {}): Promise<ExecSession> {

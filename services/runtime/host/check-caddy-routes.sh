@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Checks the Caddy ↔ runtime wiring from the host. Exit non-zero on any failure.
+set -uo pipefail
+fail=0
+pass() { echo "PASS $1"; }
+bad() { echo "FAIL $1"; fail=1; }
+code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+
+[ "$(code https://bolt.microo.dev/runtime/health)" = 401 ] && pass "runtime API behind basic_auth" || bad "runtime API not behind basic_auth"
+[ "$(code -H 'X-Auth-User: robby' 'http://127.0.0.1:7070/runtime/sandboxes/x/fs?path=a')" = 403 ] \
+  && pass "direct calls without the proxy secret are refused" || bad "direct call without secret was not refused"
+
+out=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 https://evil-check.bolt.microo.dev/ 2>/dev/null)
+case "$out" in 000|404) pass "no preview served for unknown host ($out)" ;; *) bad "unknown host answered $out" ;; esac
+
+[ "$(docker exec boltdiy-caddy-1 wget -qO- http://runtime:7070/runtime/health 2>/dev/null)" = ok ] \
+  && pass "caddy reaches runtime over the compose network" || bad "caddy cannot reach runtime"
+
+[ "$(code https://bolt.microo.dev/)" = 401 ] && pass "bolt still behind basic_auth" || bad "bolt login changed"
+exit $fail

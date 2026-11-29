@@ -98,6 +98,19 @@ describe.skipIf(!socketPath)('DockerProvider', () => {
     expect(Object.keys(info.NetworkSettings.Networks)).toEqual([`bolt-sb-${id}`]);
   });
 
+  itDocker('connect() opens a raw TCP stream to a port inside the sandbox', async () => {
+    const server = await provider.exec(id, ['python3', '-m', 'http.server', '8125']);
+    await new Promise((r) => setTimeout(r, 1500));
+
+    const stream = await provider.connect(id, 8125);
+    let response = '';
+    stream.on('data', (chunk: Buffer) => (response += chunk.toString('utf8')));
+    stream.write('GET / HTTP/1.0\r\n\r\n');
+    await until(() => response.includes('HTTP/1.0 200'), 5000);
+    stream.destroy();
+    await server.kill();
+  });
+
   itDocker('kill() ends a running process quickly', async () => {
     const session = await provider.exec(id, ['sleep', '100']);
     const started = Date.now();
