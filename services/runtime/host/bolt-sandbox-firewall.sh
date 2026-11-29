@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Egress rules for every process owned by bolt-sandbox (its rootless dockerd, slirp4netns and so all sandbox
-# traffic): public internet allowed; host-local addresses, private/CGNAT ranges and cloud metadata rejected.
+# Egress rules for every process owned by the given user (default bolt-sandbox; its rootless dockerd,
+# slirp4netns and so all container traffic): public internet allowed; host-local addresses, private/CGNAT ranges and cloud metadata rejected.
 #
 # Own nftables table, recreated atomically: firewalld (FlushAllOnReload=yes) wiped plain iptables OUTPUT rules
 # on `firewall-cmd --reload`. A timer re-runs this every minute as a backstop.
 set -euo pipefail
-U=$(id -u bolt-sandbox)
+USER_NAME=${1:-bolt-sandbox}
+U=$(id -u "$USER_NAME")
+T=${USER_NAME//-/_}
 
 nft -f - <<NFT
-table inet bolt_sandbox
-delete table inet bolt_sandbox
-table inet bolt_sandbox {
+table inet $T
+delete table inet $T
+table inet $T {
   chain output {
     type filter hook output priority -10; policy accept;
     # Host DNS stub (systemd-resolved) must stay reachable or containers cannot resolve names.

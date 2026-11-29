@@ -13,6 +13,11 @@ code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 out=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 https://evil-check.bolt.microo.dev/ 2>/dev/null)
 case "$out" in 000|404) pass "no preview served for unknown host ($out)" ;; *) bad "unknown host answered $out" ;; esac
 
+out=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 https://nope-check.apps.microo.dev/ 2>/dev/null)
+case "$out" in 000|404) pass "no app served for unknown apps host ($out)" ;; *) bad "unknown apps host answered $out" ;; esac
+[ "$(docker exec boltdiy-caddy-1 wget -qO- -S http://runtime:7070/runtime/tls-ask?domain=nope-check.apps.microo.dev 2>&1 | grep -c '404')" -ge 1 ] \
+  && pass "no certificate for unknown apps host" || bad "tls-ask allowed an unknown apps host"
+
 [ "$(docker exec boltdiy-caddy-1 wget -qO- http://runtime:7070/runtime/health 2>/dev/null)" = ok ] \
   && pass "caddy reaches runtime over the compose network" || bad "caddy cannot reach runtime"
 

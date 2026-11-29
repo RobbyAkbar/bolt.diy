@@ -120,6 +120,9 @@ services:
       - RUNTIME_DOCKER_SOCKET=/sandbox/docker.sock
       - PORT=7070
       - RUNTIME_PREVIEW_DOMAIN=${RUNTIME_PREVIEW_DOMAIN:-bolt.microo.dev}
+      # Deployed apps run on a second rootless daemon (`setup-sandbox-host.sh bolt-deploy`, /etc/bolt-deploy.env).
+      - RUNTIME_DEPLOY_DOCKER_SOCKET=/deploy/docker.sock
+      - RUNTIME_APPS_DOMAIN=${RUNTIME_APPS_DOMAIN:-apps.microo.dev}
     # RUNTIME_PROXY_SECRET lives here, shared only with Caddy (which adds it to every request it forwards).
     # Not in .env: app-prod loads .env, and nothing running there should be able to call the service directly.
     env_file:
@@ -133,8 +136,14 @@ services:
         target: /sandbox/docker.sock
         bind:
           create_host_path: false
+      - type: bind
+        source: '${RUNTIME_DEPLOY_DOCKER_SOCKET_HOST:-/run/user/995/docker.sock}'
+        target: /deploy/docker.sock
+        bind:
+          create_host_path: false
     group_add:
       - '${RUNTIME_DOCKER_GID:-300987}'
+      - '${RUNTIME_DEPLOY_DOCKER_GID:-400987}'
     ports:
       # Loopback only until Caddy fronts it (phase 2b): identity is trusted from X-Auth-User.
       - '127.0.0.1:7070:7070'
