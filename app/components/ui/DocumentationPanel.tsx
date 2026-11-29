@@ -6,8 +6,8 @@ import { getThemeMode } from '~/types/theme';
 
 const credentiallessIframeAttributes = { credentialless: 'true' };
 
-// shortcut: points at upstream bolt.diy docs until RakIT has its own docs site.
-const DOCUMENTATION_URL = 'https://stackblitz-labs.github.io/bolt.diy/';
+// Built from docs/ by the Dockerfile docs stage; absent under `pnpm dev` unless you run mkdocs into public/docs.
+const DOCUMENTATION_URL = '/docs/index.html';
 
 interface DocumentationPanelProps {
   open: boolean;
@@ -31,7 +31,7 @@ export function DocumentationPanel({ open, onClose }: DocumentationPanelProps) {
               <div className="min-w-0">
                 <Dialog.Title className="truncate text-sm font-semibold">RakIT Manual</Dialog.Title>
                 <Dialog.Description className="truncate text-xs text-bolt-elements-textSecondary">
-                  Guides based on the upstream bolt.diy documentation
+                  Product documentation and guides
                 </Dialog.Description>
               </div>
             </div>
