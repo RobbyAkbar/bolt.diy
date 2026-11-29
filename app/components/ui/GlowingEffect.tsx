@@ -149,13 +149,13 @@ const GlowingEffect = memo(
                   : `radial-gradient(circle, #D9500C 10%, #D9500C00 20%),
                     radial-gradient(circle at 40% 40%, #F59F00 5%, #F59F0000 15%),
                     radial-gradient(circle at 60% 60%, #F26516 10%, #F2651600 20%),
-                    radial-gradient(circle at 40% 60%, #f63bdd 10%, #3b82f600 20%),
+                    radial-gradient(circle at 40% 60%, #FB843C 10%, #3b82f600 20%),
                     repeating-conic-gradient(
                       from 236.84deg at 50% 50%,
                       #D9500C 0%,
                       #F59F00 calc(25% / var(--repeating-conic-gradient-times)),
                       #F26516 calc(50% / var(--repeating-conic-gradient-times)),
-                      #f63bdd calc(75% / var(--repeating-conic-gradient-times)),
+                      #FB843C calc(75% / var(--repeating-conic-gradient-times)),
                       #D9500C calc(100% / var(--repeating-conic-gradient-times))
                     )`,
             } as React.CSSProperties
