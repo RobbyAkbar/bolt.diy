@@ -21,7 +21,8 @@ export interface ServerOptions {
 const TOKEN_TTL_MS = 60_000;
 const COOKIE_TTL_MS = 12 * 60 * 60_000;
 const COOKIE = 'bolt_preview';
-const TOKEN_PARAM = '__bolt_token';
+// Token in the path (not the query): Preview.tsx builds URLs as `baseUrl + path`.
+const AUTH_PREFIX = '/__bolt_auth/';
 const HOP_HEADERS = new Set(['x-runtime-proxy-secret', 'x-auth-user']);
 
 /** Caddy reaches the service over a Docker bridge (172.16.0.0/12); only that may skip the proxy secret. */
@@ -143,9 +144,8 @@ export function createServer(
     }
   };
 
-  /** The preview host's claims, from a fresh token or the cookie; the owner must still own the sandbox. */
-  const previewClaims = (req: http.IncomingMessage, url: URL, target: { id: string; port: number }, fromToken: boolean) => {
-    const raw = fromToken ? url.searchParams.get(TOKEN_PARAM) : cookieValue(req.headers.cookie, COOKIE);
+  /** Claims from a link token or the cookie, valid for this host; the owner must still own the sandbox. */
+  const previewClaims = (raw: string | undefined, target: { id: string; port: number }) => {
     const claims = raw ? verifyToken(options.proxySecret, raw, now()) : undefined;
 
     if (!claims || claims.id !== target.id || claims.port !== target.port || !manager.get(claims.owner, claims.id)) {
@@ -161,20 +161,32 @@ export function createServer(
     Object.fromEntries(Object.entries(req.headers).filter(([name]) => !HOP_HEADERS.has(name)));
 
   async function handlePreview(req: http.IncomingMessage, res: http.ServerResponse, url: URL, target: { id: string; port: number }) {
-    if (url.searchParams.has(TOKEN_PARAM)) {
-      const claims = previewClaims(req, url, target, true);
+    const cookie = cookieValue(req.headers.cookie, COOKIE);
+
+    if (url.pathname.startsWith(AUTH_PREFIX)) {
+      const rest = url.pathname.slice(AUTH_PREFIX.length);
+      const slash = rest.indexOf('/');
+      const token = slash === -1 ? rest : rest.slice(0, slash);
+      let claims: PreviewClaims;
+
+      try {
+        claims = previewClaims(token, target);
+      } catch {
+        // An old link (e.g. an iframe reload after the token expired) is fine if the cookie still is.
+        claims = previewClaims(cookie, target);
+      }
+
       const session: PreviewClaims = { ...claims, exp: now() + COOKIE_TTL_MS };
-      url.searchParams.delete(TOKEN_PARAM);
 
       return res
         .writeHead(302, {
-          location: url.pathname + url.search,
+          location: (slash === -1 ? '/' : rest.slice(slash)) + url.search,
           'set-cookie': `${COOKIE}=${signToken(options.proxySecret, session)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${COOKIE_TTL_MS / 1000}`,
         })
         .end();
     }
 
-    previewClaims(req, url, target, false);
+    previewClaims(cookie, target);
 
     let upstream: Duplex;
 
@@ -205,7 +217,7 @@ export function createServer(
   }
 
   async function upgradePreview(req: http.IncomingMessage, socket: Duplex, head: Buffer, url: URL, target: { id: string; port: number }) {
-    previewClaims(req, url, target, false);
+    previewClaims(cookieValue(req.headers.cookie, COOKIE), target);
 
     const upstream = await provider.connect(target.id, target.port);
     const headers = Object.entries(forwardedHeaders(req)).flatMap(([name, value]) =>
@@ -300,7 +312,7 @@ export function createServer(
 
         const token = signToken(options.proxySecret, { id, owner: user, port, exp: now() + TOKEN_TTL_MS });
 
-        return send(res, 200, { url: `https://p-${id}-${port}.${options.previewDomain}/?${TOKEN_PARAM}=${token}` });
+        return send(res, 200, { url: `https://p-${id}-${port}.${options.previewDomain}${AUTH_PREFIX}${token}` });
       }
       case 'DELETE ':
         await manager.stop(user, id);

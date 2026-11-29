@@ -293,7 +293,7 @@ describe('runtime server', () => {
 
   it('issues preview URLs only to the owner', async () => {
     const mine = await http(`/runtime/sandboxes/${HEX}/preview-token?port=5173`);
-    expect((await mine.json()).url).toMatch(new RegExp(`^https://p-${HEX}-5173\\.bolt\\.microo\\.dev/\\?__bolt_token=`));
+    expect((await mine.json()).url).toMatch(new RegExp(`^https://p-${HEX}-5173\\.bolt\\.microo\\.dev/__bolt_auth/[^/]+$`));
     expect((await http(`/runtime/sandboxes/${HEX}/preview-token?port=5173`, { user: 'erik' })).status).toBe(404);
   });
 
@@ -324,9 +324,10 @@ describe('runtime server', () => {
       signToken(SECRET, { id: HEX, owner: 'robby', port: 5173, exp: Date.now() + 60_000, ...claims });
 
     async function cookie() {
-      const res = await preview(`/app?__bolt_token=${token()}`);
+      // Preview.tsx appends paths to the preview base URL, so the token lives in the path, not the query.
+      const res = await preview(`/__bolt_auth/${token()}/app?x=1`);
       expect(res.status).toBe(302);
-      expect(res.headers.get('location')).toBe('/app');
+      expect(res.headers.get('location')).toBe('/app?x=1');
 
       const set = res.headers.get('set-cookie')!;
       expect(set).toMatch(/bolt_preview=/);
@@ -360,11 +361,18 @@ describe('runtime server', () => {
 
     it('refuses missing, expired or mismatched credentials without connecting', async () => {
       expect((await preview('/x')).status).toBe(401);
-      expect((await preview(`/x?__bolt_token=${token({ exp: Date.now() - 1 })}`)).status).toBe(401);
-      expect((await preview(`/x?__bolt_token=${token({ port: 3000 })}`)).status).toBe(401);
-      expect((await preview(`/x?__bolt_token=${token({ owner: 'erik' })}`)).status).toBe(401);
+      expect((await preview(`/__bolt_auth/${token({ exp: Date.now() - 1 })}`)).status).toBe(401);
+      expect((await preview(`/__bolt_auth/${token({ port: 3000 })}`)).status).toBe(401);
+      expect((await preview(`/__bolt_auth/${token({ owner: 'erik' })}`)).status).toBe(401);
       expect((await preview('/x', { cookie: `bolt_preview=${token({ port: 3000 })}` })).status).toBe(401);
       expect(provider.connect).not.toHaveBeenCalled();
+    });
+
+    it('lets an expired link through when the browser already holds a valid cookie', async () => {
+      const res = await preview(`/__bolt_auth/${token({ exp: Date.now() - 1 })}/about`, { cookie: await cookie() });
+
+      expect(res.status).toBe(302);
+      expect(res.headers.get('location')).toBe('/about');
     });
 
     it('answers 502 when the sandbox port is not reachable', async () => {
