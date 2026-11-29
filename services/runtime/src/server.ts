@@ -843,7 +843,10 @@ export async function main() {
     throw new Error('RUNTIME_DOCKER_SOCKET is required');
   }
 
-  const provider = new DockerProvider(socketPath);
+  const ociRuntime = process.env.RUNTIME_OCI_RUNTIME || undefined;
+  const dns = process.env.RUNTIME_SANDBOX_DNS?.split(',').map((ns) => ns.trim()).filter(Boolean);
+  const provider = new DockerProvider(socketPath, { ociRuntime, dns });
+  console.log(`[runtime] sandboxes run on ${ociRuntime ?? 'the daemon default runtime (runc)'}`);
   const manager = new SandboxManager(provider, {
     image: process.env.RUNTIME_IMAGE ?? 'bolt-sandbox:latest',
     cpus: Number(process.env.RUNTIME_CPUS ?? 1),

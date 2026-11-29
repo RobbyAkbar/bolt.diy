@@ -1,0 +1,23 @@
+# containerd for the Kata sandbox daemon only. Without its own instance, dockerd silently uses the host's
+# /run/containerd/containerd.sock and shares the `moby` namespace (images, tasks, events) with the main daemon.
+version = 4
+root = '/var/lib/bolt-vm-containerd'
+state = '/run/bolt-vm-containerd'
+imports = []
+# Only what dockerd needs; CRI/Kubernetes is not used here.
+disabled_plugins = ['io.containerd.grpc.v1.cri', 'io.containerd.cri.v1.images', 'io.containerd.cri.v1.runtime', 'io.containerd.podsandbox.controller.v1.podsandbox']
+
+# Config v4 keeps listen addresses in the server plugins. Getting them wrong takes over the host's
+# /run/containerd/containerd.sock, so the unit refuses to start if any address points there.
+[plugins.'io.containerd.server.v1.grpc']
+  address = '/run/bolt-vm-containerd/containerd.sock'
+  uid = 0
+  gid = 0
+
+[plugins.'io.containerd.server.v1.ttrpc']
+  address = '/run/bolt-vm-containerd/containerd.sock.ttrpc'
+  uid = 0
+  gid = 0
+
+[plugins.'io.containerd.server.v1.debug']
+  address = ''

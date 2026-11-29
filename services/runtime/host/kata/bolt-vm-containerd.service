@@ -1,0 +1,23 @@
+[Unit]
+Description=containerd for the bolt Kata sandbox daemon (own root, state and socket)
+Requires=bolt-vm-netns.service
+After=bolt-vm-netns.service
+Before=bolt-vm-docker.service
+
+[Service]
+# Only the network namespace changes. NetworkNamespacePath= would also give each service a private mount
+# namespace, and containerd/Kata would then not see the rootfs that dockerd mounts (empty guest rootfs).
+# Never take over the host containerd's socket (shared by the main Docker daemon).
+ExecStartPre=/bin/sh -c '! /usr/bin/containerd --config /etc/bolt-vm-docker/containerd.toml config dump | grep -q "^ *address = .*/run/containerd/"'
+ExecStart=/usr/bin/nsenter --net=/run/netns/bolt-vm /usr/bin/containerd --config /etc/bolt-vm-docker/containerd.toml
+Type=notify
+Delegate=yes
+KillMode=process
+Restart=always
+RestartSec=5
+LimitNOFILE=infinity
+TasksMax=infinity
+OOMScoreAdjust=-999
+
+[Install]
+WantedBy=multi-user.target

@@ -21,11 +21,23 @@ const volumeName = (id: string) => `bolt-sb-${id}-home`;
 const networkName = containerName;
 const isNotFound = (error: any) => error?.statusCode === 404;
 
+// Not needed by dev tooling (apt/pip/npm still chown and switch users); raw sockets, device nodes and audit are.
+const CAP_DROP = ['NET_RAW', 'MKNOD', 'AUDIT_WRITE', 'SETFCAP', 'SYS_CHROOT'];
+
 export class DockerProvider implements SandboxProvider {
   #docker: Docker;
+  #ociRuntime?: string;
+  #dns?: string[];
 
-  constructor(socketPath: string) {
+  /**
+   * `ociRuntime`: e.g. `kata` for a microVM per sandbox; unset = the daemon's default (runc).
+   * `dns`: resolvers written to the sandbox's resolv.conf. Kata guests cannot reach Docker's embedded DNS
+   * (127.0.0.11 lives in the host-side namespace), and this also keeps host search domains out.
+   */
+  constructor(socketPath: string, opts: { ociRuntime?: string; dns?: string[] } = {}) {
     this.#docker = new Docker({ socketPath });
+    this.#ociRuntime = opts.ociRuntime;
+    this.#dns = opts.dns?.length ? opts.dns : undefined;
   }
 
   async ensure(spec: SandboxSpec) {
@@ -62,6 +74,9 @@ export class DockerProvider implements SandboxProvider {
           Memory: spec.memoryBytes,
           PidsLimit: spec.pidsLimit,
           Privileged: false,
+          SecurityOpt: ['no-new-privileges'],
+          CapDrop: CAP_DROP,
+          ...(this.#ociRuntime ? { Runtime: this.#ociRuntime } : {}),
           // Reaps exited shells and tools; `sleep` as PID 1 would leave zombies behind.
           Init: true,
           Mounts: [{ Type: 'volume', Source: volumeName(spec.id), Target: WORKDIR }],
@@ -73,6 +88,22 @@ export class DockerProvider implements SandboxProvider {
 
     if (!running) {
       await container.start();
+      await this.#writeResolvConf(spec.id);
+    }
+  }
+
+  // Docker leaves an edited resolv.conf alone from then on, so this survives restarts too.
+  async #writeResolvConf(id: string) {
+    if (!this.#dns) {
+      return;
+    }
+
+    const content = `${this.#dns.map((ns) => `nameserver ${ns}`).join('\n')}\noptions ndots:0\n`;
+    const session = await this.exec(id, ['sh', '-c', 'printf %s "$1" > /etc/resolv.conf', '_', content]);
+    session.onData(() => undefined);
+
+    if ((await session.exit) !== 0) {
+      throw new Error(`Could not set the sandbox resolvers for ${id}`);
     }
   }
 

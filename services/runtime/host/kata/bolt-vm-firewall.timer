@@ -1,0 +1,9 @@
+[Unit]
+Description=Re-apply the bolt Kata sandbox firewall (firewalld reloads empty DOCKER-USER)
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=1min
+
+[Install]
+WantedBy=timers.target

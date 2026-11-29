@@ -1,0 +1,14 @@
+[Unit]
+Description=Network namespace for the bolt Kata sandbox daemon
+Before=bolt-vm-docker.service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/bolt-vm-netns up
+ExecStop=/usr/local/sbin/bolt-vm-netns down
+
+[Install]
+WantedBy=multi-user.target
