@@ -309,6 +309,7 @@ export function createRemoteRuntime(options: Options): Runtime {
     kind: 'remote',
     workdir: WORKDIR,
     fs,
+    remote: { sandboxId: async () => (await open()).id },
     spawn: (command, args = [], opts) => run([command, ...args], opts?.terminal),
     spawnShell: (opts) => run(['bash', '-i'], opts?.terminal ?? { cols: 80, rows: 24 }, true),
     exec: (command) => run(['bash', '-lc', command]),
