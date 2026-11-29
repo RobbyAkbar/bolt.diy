@@ -5,6 +5,7 @@ import { LoadingOverlay } from '~/components/ui/LoadingOverlay';
 import { db } from '~/lib/persistence';
 import { createChatFromMessages, getMessagesByUrlIdRaw, setSnapshot } from '~/lib/persistence/db';
 import { createMessage } from '~/lib/persistence/messageMigration';
+import { withActiveRuntime } from '~/lib/runtime-adapter/choice';
 import type { FileMap } from '~/lib/stores/files';
 import { STARTER_TEMPLATES, WORK_DIR } from '~/utils/constants';
 import { getTemplates } from '~/utils/selectStarterTemplate';
@@ -63,7 +64,12 @@ export function StarterTemplateImport() {
 
         const starterMessages = [userMessage, assistantMessage, ...(setupMessage ? [setupMessage] : [])];
 
-        const urlId = await createChatFromMessages(db, `${template.label} starter`, starterMessages as UIMessage[]);
+        const urlId = await createChatFromMessages(
+          db,
+          `${template.label} starter`,
+          starterMessages as UIMessage[],
+          withActiveRuntime(undefined),
+        );
 
         const chat = await getMessagesByUrlIdRaw(db, urlId);
 

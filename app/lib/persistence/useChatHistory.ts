@@ -19,7 +19,7 @@ import {
 import { createMessage, getMessageAnnotations, getMessageText, hasMessageFlag, type AnyPart } from './messageMigration';
 import type { Snapshot } from './types';
 import { runtime } from '~/lib/runtime-adapter';
-import { needsFreshPage, page, runtimeKind } from '~/lib/runtime-adapter/choice';
+import { needsFreshPage, page, runtimeKind, withActiveRuntime } from '~/lib/runtime-adapter/choice';
 import type { FileMap } from '~/lib/stores/files';
 import { logStore } from '~/lib/stores/logs'; // Import logStore
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -54,15 +54,6 @@ function serializeFilesystemTransition<T>(operation: () => Promise<T>): Promise<
   );
 
   return transition;
-}
-
-/** New projects (typed, starter templates, imported repos) inherit the runtime this page runs on. */
-function withActiveRuntime(metadata: IChatMetadata | undefined): IChatMetadata | undefined {
-  if (runtimeKind.get() !== 'remote') {
-    return metadata;
-  }
-
-  return { ...metadata, runtime: 'remote', runtimeKey: metadata?.runtimeKey ?? crypto.randomUUID() };
 }
 
 export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean } = {}) {

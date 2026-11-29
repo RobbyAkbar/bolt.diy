@@ -1,4 +1,5 @@
 import { atom } from 'nanostores';
+import type { IChatMetadata } from '~/lib/persistence/db';
 
 export type RuntimeKindChoice = 'webcontainer' | 'remote';
 
@@ -13,6 +14,15 @@ export const remoteRuntimeAvailable = atom(false);
 
 /** This project wants the Remote runtime but the service is unreachable, so it fell back to WebContainer. */
 export const remoteRuntimeMissing = atom(false);
+
+/** New projects (typed, starter templates, imported repos) inherit the runtime this page runs on. */
+export function withActiveRuntime(metadata: IChatMetadata | undefined): IChatMetadata | undefined {
+  if (runtimeKind.get() !== 'remote') {
+    return metadata;
+  }
+
+  return { ...metadata, runtime: 'remote', runtimeKey: metadata?.runtimeKey ?? crypto.randomUUID() };
+}
 
 /** Indirection so tests can observe reloads. */
 export const page = { reload: () => window.location.reload() };

@@ -90,3 +90,34 @@ describe('setRuntimeChoice', () => {
     expect(storage.data.get(NEXT_RUNTIME_KEY)).toBe('remote');
   });
 });
+
+describe('new projects inherit the page runtime', () => {
+  it('marks new projects Remote with a fresh sandbox key only on a Remote page', async () => {
+    const { runtimeKind, withActiveRuntime } = await import('./choice');
+
+    runtimeKind.set('webcontainer');
+    expect(withActiveRuntime({ gitUrl: 'g' })).toEqual({ gitUrl: 'g' });
+
+    runtimeKind.set('remote');
+    expect(withActiveRuntime(undefined)).toEqual({
+      runtime: 'remote',
+      runtimeKey: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
+    expect(withActiveRuntime({ gitUrl: 'g', runtimeKey: 'k' })).toEqual({
+      gitUrl: 'g',
+      runtime: 'remote',
+      runtimeKey: 'k',
+    });
+    runtimeKind.set('webcontainer');
+  });
+
+  it('copies of a Remote project are Remote with their own sandbox', async () => {
+    const { copyRuntime } = await import('~/lib/persistence/db');
+
+    const copy = copyRuntime({ runtime: 'remote', runtimeKey: 'original' });
+    expect(copy).toEqual({ runtime: 'remote', runtimeKey: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    expect(copy?.runtimeKey).not.toBe('original');
+    expect(copyRuntime({ gitUrl: 'g' })).toBeUndefined();
+    expect(copyRuntime(undefined)).toBeUndefined();
+  });
+});
