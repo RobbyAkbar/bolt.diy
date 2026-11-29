@@ -323,6 +323,27 @@ describe('useChatHistory chat switching', () => {
     });
   });
 
+  it('imports starters and repositories as Remote projects when the Remote runtime is active', async () => {
+    const useChatHistory = await importHook();
+    const { runtimeKind } = await import('~/lib/runtime-adapter/choice');
+    const { createChatFromMessages } = await import('./db');
+    runtimeKind.set('remote');
+    routeId = undefined;
+
+    const { result } = renderHook(() => useChatHistory());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    await act(async () => {
+      await result.current.importChat('Starter', [], { gitUrl: 'https://github.com/x/y' });
+    });
+
+    expect(vi.mocked(createChatFromMessages).mock.calls.at(-1)?.[3]).toEqual({
+      gitUrl: 'https://github.com/x/y',
+      runtime: 'remote',
+      runtimeKey: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
+    runtimeKind.set('webcontainer');
+  });
+
   it('stores a new chat as a Remote project when the Remote runtime is active', async () => {
     const useChatHistory = await importHook();
     const { runtimeKind } = await import('~/lib/runtime-adapter/choice');
