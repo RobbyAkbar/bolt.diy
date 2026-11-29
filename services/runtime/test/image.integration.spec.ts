@@ -41,7 +41,8 @@ describe.skipIf(!socketPath)('sandbox image', () => {
   itDocker('emits bolt OSC markers: interactive once, then exit code + prompt after every command', async () => {
     const out = await runInteractive(['true', 'false', 'exit']);
 
-    expect(out).toContain('\x1b]654;interactive\x07');
+    // The first prompt is a prompt too: BoltShell waits for it before sending the first command.
+    expect(out).toContain('\x1b]654;interactive\x07\x1b]654;prompt\x07');
     expect(out).toMatch(/\x1b\]654;exit=0:0\x07\x1b\]654;prompt\x07/);
     expect(out).toMatch(/\x1b\]654;exit=1:1\x07\x1b\]654;prompt\x07/);
     expect(out.indexOf('interactive')).toBeLessThan(out.indexOf('exit=0'));
