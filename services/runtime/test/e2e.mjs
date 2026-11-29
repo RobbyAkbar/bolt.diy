@@ -98,6 +98,43 @@ if (!process.env.E2E_SKIP_DEPLOY) {
   const page = await fetch(appUrl).catch((e) => fail(`${appUrl}: ${e.cause?.message ?? e.message}`));
   if (page.status !== 200 || (await page.text()) !== 'hi') fail(`${appUrl} → ${page.status}`);
 
+  step('deploy with a managed Postgres and check the data survives a redeploy');
+  await api(
+    'PUT',
+    `/runtime/sandboxes/${id}/fs?path=app.py`,
+    [
+      'import os, psycopg',
+      'from flask import Flask',
+      'app = Flask(__name__)',
+      'with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as c:',
+      '    c.execute("CREATE TABLE IF NOT EXISTS hits (n serial)")',
+      '@app.get("/")',
+      'def hi():',
+      '    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as c:',
+      '        c.execute("INSERT INTO hits DEFAULT VALUES")',
+      '        return f"hits={c.execute(\'SELECT count(*) FROM hits\').fetchone()[0]}"',
+      'app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))',
+      '',
+    ].join('\n'),
+  );
+  await api('PUT', `/runtime/sandboxes/${id}/fs?path=requirements.txt`, 'flask\npsycopg[binary]\n');
+
+  const deployDb = async () => {
+    const res = await fetch(`${base}/runtime/sandboxes/${id}/deploy`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'e2e-flask', database: 'postgres' }),
+    });
+    if (!res.ok) fail(`deploy with postgres → ${res.status} ${await res.text()}`);
+  };
+  const hits = async () => (await (await fetch(appUrl)).text()).trim();
+
+  await deployDb();
+  if ((await hits()) !== 'hits=1' || (await hits()) !== 'hits=2') fail('postgres counter did not count');
+  await deployDb();
+  const afterRedeploy = await hits();
+  if (afterRedeploy !== 'hits=3') fail(`data lost on redeploy: ${afterRedeploy}`);
+
   step('remove the deployment');
   await api('DELETE', '/runtime/deployments/e2e-flask');
   const gone = await fetch(appUrl).catch(() => ({ status: 'no-connection' }));
