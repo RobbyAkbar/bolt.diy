@@ -15,7 +15,26 @@ type Manager = Pick<SandboxManager, 'open' | 'get' | 'has' | 'touch' | 'stop'>;
 export interface ServerOptions {
   proxySecret: string;
   previewDomain: string;
+
+  /** The bolt origin. Browsers always send Origin on WebSockets and writes; anything else is cross-site. */
+  allowedOrigin: string;
   now?: () => number;
+}
+
+const PREVIEW_HEADERS = { 'cross-origin-resource-policy': 'cross-origin', 'cross-origin-embedder-policy': 'credentialless' };
+const UPSTREAM_SOCKETS_PER_PREVIEW = 6;
+
+/** http.Agent pools sockets and calls socket-only methods; give a plain Duplex harmless versions of them. */
+function asSocket(stream: Duplex) {
+  const socket = stream as Duplex & Record<string, unknown>;
+
+  for (const method of ['setKeepAlive', 'setNoDelay', 'setTimeout', 'ref', 'unref']) {
+    if (typeof socket[method] !== 'function') {
+      socket[method] = () => socket;
+    }
+  }
+
+  return socket as unknown as import('node:net').Socket;
 }
 
 const TOKEN_TTL_MS = 60_000;
@@ -57,7 +76,6 @@ class HttpError extends Error {
 
 const SANDBOX_ROUTE = /^\/runtime\/sandboxes\/([0-9a-z]+)(\/.*)?$/;
 const CONTROL = '\u0000';
-const KEEPALIVE_MS = 60_000;
 
 export interface ServerLimits {
   maxBodyBytes: number;
@@ -144,6 +162,41 @@ export function createServer(
     }
   };
 
+  // Basic auth credentials ride along on cross-site requests too; only bolt's own pages may write or open sockets.
+  const assertSameOrigin = (req: http.IncomingMessage, { upgrade = false } = {}) => {
+    const origin = req.headers.origin;
+    const write = upgrade || !['GET', 'HEAD'].includes(req.method ?? 'GET');
+
+    if ((origin !== undefined && origin !== options.allowedOrigin) || (write && origin !== options.allowedOrigin)) {
+      throw new HttpError(403, 'Cross-site request refused');
+    }
+  };
+
+  // Certificates are only issued for previews somebody opened (Let's Encrypt limits are per registered domain).
+  const mintedPreviews = new Set<string>();
+  const agents = new Map<string, http.Agent>();
+
+  const agentFor = (target: { id: string; port: number }) => {
+    const key = `${target.id}:${target.port}`;
+    let agent = agents.get(key);
+
+    if (!agent) {
+      agent = new http.Agent({ keepAlive: true, maxSockets: UPSTREAM_SOCKETS_PER_PREVIEW });
+      (agent as unknown as { createConnection: unknown }).createConnection = (
+        _options: unknown,
+        done: (error: Error | null, socket?: import('node:net').Socket) => void,
+      ) => {
+        provider.connect(target.id, target.port).then(
+          (stream) => done(null, asSocket(stream)),
+          (error) => done(error),
+        );
+      };
+      agents.set(key, agent);
+    }
+
+    return agent;
+  };
+
   /** Claims from a link token or the cookie, valid for this host; the owner must still own the sandbox. */
   const previewClaims = (raw: string | undefined, target: { id: string; port: number }) => {
     const claims = raw ? verifyToken(options.proxySecret, raw, now()) : undefined;
@@ -157,10 +210,40 @@ export function createServer(
     return claims;
   };
 
-  const forwardedHeaders = (req: http.IncomingMessage) =>
-    Object.fromEntries(Object.entries(req.headers).filter(([name]) => !HOP_HEADERS.has(name)));
+  /** What the sandboxed app sees: a local Host (dev servers reject unknown ones), no proxy secrets, no bolt cookie. */
+  const forwardedHeaders = (req: http.IncomingMessage, target: { port: number }) => {
+    const headers: http.OutgoingHttpHeaders = Object.fromEntries(
+      Object.entries(req.headers).filter(([name]) => !HOP_HEADERS.has(name)),
+    );
+    const cookies = req.headers.cookie
+      ?.split(';')
+      .map((c) => c.trim())
+      .filter((c) => c && !c.startsWith(`${COOKIE}=`))
+      .join('; ');
+
+    headers.host = `localhost:${target.port}`;
+    headers['x-forwarded-host'] = req.headers.host;
+    headers['x-forwarded-proto'] = 'https';
+
+    if (cookies) {
+      headers.cookie = cookies;
+    } else {
+      delete headers.cookie;
+    }
+
+    return headers;
+  };
+
+  // Previews share the site with bolt.microo.dev; an app must not plant cookies on it.
+  const withoutCookieDomain = (setCookie: string[] | undefined) =>
+    setCookie?.map((cookie) => cookie.replace(/;\s*domain=[^;]*/gi, ''));
 
   async function handlePreview(req: http.IncomingMessage, res: http.ServerResponse, url: URL, target: { id: string; port: number }) {
+    // The bolt page is cross-origin isolated (COEP); the framed preview, errors included, must opt in too.
+    for (const [name, value] of Object.entries(PREVIEW_HEADERS)) {
+      res.setHeader(name, value);
+    }
+
     const cookie = cookieValue(req.headers.cookie, COOKIE);
 
     if (url.pathname.startsWith(AUTH_PREFIX)) {
@@ -180,7 +263,8 @@ export function createServer(
 
       return res
         .writeHead(302, {
-          location: (slash === -1 ? '/' : rest.slice(slash)) + url.search,
+          // One leading slash only: `//evil.com` would leave the preview host.
+          location: `/${slash === -1 ? '' : rest.slice(slash).replace(/^[\\/]+/, '')}${url.search}`,
           'set-cookie': `${COOKIE}=${signToken(options.proxySecret, session)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${COOKIE_TTL_MS / 1000}`,
         })
         .end();
@@ -188,27 +272,26 @@ export function createServer(
 
     previewClaims(cookie, target);
 
-    let upstream: Duplex;
-
-    try {
-      upstream = await provider.connect(target.id, target.port);
-    } catch {
-      throw new HttpError(502, `Nothing is listening on port ${target.port} yet`);
-    }
-
     const proxied = http.request({
       method: req.method,
       path: req.url,
-      headers: forwardedHeaders(req),
-      createConnection: () => upstream as any,
+      headers: forwardedHeaders(req, target),
+      agent: agentFor(target),
     });
     proxied.on('response', (response) => {
-      res.writeHead(response.statusCode ?? 502, { ...response.headers, 'cross-origin-resource-policy': 'cross-origin' });
+      const headers = { ...response.headers, ...PREVIEW_HEADERS };
+      const setCookie = withoutCookieDomain(response.headers['set-cookie']);
+
+      if (setCookie) {
+        headers['set-cookie'] = setCookie;
+      }
+
+      res.writeHead(response.statusCode ?? 502, headers);
       response.pipe(res);
     });
     proxied.on('error', () => {
       if (!res.headersSent) {
-        send(res, 502, { error: `Port ${target.port} closed the connection` });
+        send(res, 502, { error: `Nothing is answering on port ${target.port} yet` });
       } else {
         res.destroy();
       }
@@ -220,7 +303,7 @@ export function createServer(
     previewClaims(cookieValue(req.headers.cookie, COOKIE), target);
 
     const upstream = await provider.connect(target.id, target.port);
-    const headers = Object.entries(forwardedHeaders(req)).flatMap(([name, value]) =>
+    const headers = Object.entries(forwardedHeaders(req, target)).flatMap(([name, value]) =>
       (Array.isArray(value) ? value : [value]).map((v) => `${name}: ${v}`),
     );
     upstream.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers.join('\r\n')}\r\n\r\n`);
@@ -280,12 +363,14 @@ export function createServer(
     if (url.pathname === '/runtime/tls-ask') {
       const host = parsePreviewHost(url.searchParams.get('domain') ?? undefined, options.previewDomain);
 
-      return send(res, host && manager.has(host.id) ? 200 : 404, {});
+      return send(res, host && manager.has(host.id) && mintedPreviews.has(`${host.id}:${host.port}`) ? 200 : 404, {});
     }
 
     if (url.pathname === '/runtime/health') {
       return res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
     }
+
+    assertSameOrigin(req);
 
     if (url.pathname === '/runtime/sandboxes' && req.method === 'POST') {
       const user = userOf(req);
@@ -311,6 +396,7 @@ export function createServer(
         }
 
         const token = signToken(options.proxySecret, { id, owner: user, port, exp: now() + TOKEN_TTL_MS });
+        mintedPreviews.add(`${id}:${port}`);
 
         return send(res, 200, { url: `https://p-${id}-${port}.${options.previewDomain}${AUTH_PREFIX}${token}` });
       }
@@ -370,11 +456,6 @@ export function createServer(
       send(res, 500, { error: 'Internal error' });
     });
   });
-
-  function keepAlive(socket: WebSocket, id: string) {
-    const timer = setInterval(() => manager.touch(id), KEEPALIVE_MS);
-    socket.on('close', () => clearInterval(timer));
-  }
 
   async function onExec(socket: WebSocket, id: string, url: URL) {
     const argv = JSON.parse(url.searchParams.get('argv') ?? 'null');
@@ -490,6 +571,8 @@ export function createServer(
         return;
       }
 
+      assertSameOrigin(req, { upgrade: true });
+
       const { id, rest } = sandboxOf(req, url);
 
       if (rest !== '/exec' && rest !== '/events') {
@@ -503,7 +586,6 @@ export function createServer(
       wss.handleUpgrade(req, socket, head, (ws) => {
         sockets.set(id, (sockets.get(id) ?? 0) + 1);
         ws.on('close', () => sockets.set(id, (sockets.get(id) ?? 1) - 1));
-        keepAlive(ws, id);
 
         if (rest === '/exec') {
           onExec(ws, id, url).catch((error) => {
@@ -557,7 +639,13 @@ export async function main() {
   }
 
   const previewDomain = process.env.RUNTIME_PREVIEW_DOMAIN ?? 'bolt.microo.dev';
-  createServer(manager, (id) => createSandboxOps(provider, id), provider, DEFAULT_LIMITS, { proxySecret, previewDomain }).listen(port, () =>
+  // Previews live under the bolt host (p-….bolt.microo.dev), so the bolt origin follows from the preview domain.
+  const allowedOrigin = process.env.RUNTIME_ALLOWED_ORIGIN ?? `https://${previewDomain}`;
+  createServer(manager, (id) => createSandboxOps(provider, id), provider, DEFAULT_LIMITS, {
+    proxySecret,
+    previewDomain,
+    allowedOrigin,
+  }).listen(port, () =>
     console.log(`[runtime] listening on :${port}`),
   );
 }

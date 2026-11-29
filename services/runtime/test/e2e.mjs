@@ -3,7 +3,11 @@
 import WebSocket from 'ws';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:7070';
-const headers = { 'x-auth-user': 'e2e-smoke', 'x-runtime-proxy-secret': process.env.RUNTIME_PROXY_SECRET ?? '' };
+const headers = {
+  'x-auth-user': 'e2e-smoke',
+  'x-runtime-proxy-secret': process.env.RUNTIME_PROXY_SECRET ?? '',
+  origin: process.env.RUNTIME_ALLOWED_ORIGIN ?? 'https://bolt.microo.dev',
+};
 const step = (name) => console.log(`• ${name}`);
 const fail = (msg) => {
   console.error(`FAIL ${msg}`);

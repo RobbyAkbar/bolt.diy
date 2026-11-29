@@ -43,7 +43,9 @@ class FakeSocket {
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
-function setup({ chatId = 'c1' as string | null, openStatus = 200 } = {}) {
+function setup({ chatId = 'c1' as string | null, openStatus = 200, failNextFs = 0 } = {}) {
+  let fsFailures = failNextFs;
+
   const files = new Map<string, string>([['/home/project/a.ts', 'export {}']]);
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -54,6 +56,11 @@ function setup({ chatId = 'c1' as string | null, openStatus = 200 } = {}) {
       return openStatus === 200
         ? json({ id: 'sb1', workdir: '/home/project', previewDomain: 'bolt.microo.dev' })
         : json({ error: 'All 3 sandboxes are busy. Try again in a few minutes.' }, openStatus);
+    }
+
+    if (url.pathname.startsWith('/runtime/sandboxes/sb1/fs') && fsFailures > 0) {
+      fsFailures--;
+      return json({ error: 'Internal error' }, 500);
     }
 
     if (url.pathname === '/runtime/sandboxes/sb1/fs' && method === 'GET') {
@@ -240,6 +247,31 @@ describe('createRemoteRuntime', () => {
       ['remove_file', '/home/project/old.ts'],
     ]);
     expect(new TextDecoder().decode(events[0].buffer)).toBe('export {}');
+  });
+
+  it('reconnects the events socket and re-opens the sandbox after it drops', async () => {
+    vi.useFakeTimers();
+
+    try {
+      const { runtime, fetchMock } = setup();
+      await runtime.fs.readdir('.');
+      expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(1);
+
+      FakeSocket.all[0].close();
+      await vi.advanceTimersByTimeAsync(1500);
+
+      expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(2);
+      expect(FakeSocket.all.filter((s) => s.url.endsWith('/events'))).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('re-opens a stopped sandbox and retries the call once', async () => {
+    const { runtime, fetchMock } = setup({ failNextFs: 1 });
+
+    expect(await runtime.fs.readdir('.')).toEqual(['src', 'a.ts']);
+    expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(2);
   });
 
   it('surfaces a full service as RuntimeUnavailableError with its message', async () => {

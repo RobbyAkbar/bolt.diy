@@ -1,4 +1,4 @@
-import { resolveRuntimeKind, runtimeKind } from './choice';
+import { checkRemoteRuntime, resolveRuntimeKind, runtimeKind } from './choice';
 import { createRemoteRuntime } from './remote';
 import type { Runtime } from './types';
 import { createWebContainerRuntime } from './webcontainer';
@@ -7,17 +7,19 @@ import { webcontainer } from '~/lib/webcontainer';
 export type * from './types';
 
 async function pickRuntime(): Promise<Runtime> {
+  void checkRemoteRuntime();
+
   const kind = await resolveRuntimeKind();
   runtimeKind.set(kind);
 
   if (kind === 'remote') {
-    // Loaded lazily: useChatHistory imports this module.
-    const { chatId } = await import('~/lib/persistence/useChatHistory');
+    // Loaded lazily: useChatHistory imports this module. The sandbox key is random per project, not the chat id.
+    const { chatMetadata } = await import('~/lib/persistence/useChatHistory');
 
     return createRemoteRuntime({
       baseUrl: '/runtime',
-      chatId: () => chatId.get(),
-      onChatId: (cb) => chatId.subscribe((id) => id && cb(id)),
+      chatId: () => chatMetadata.get()?.runtimeKey,
+      onChatId: (cb) => chatMetadata.subscribe((metadata) => metadata?.runtimeKey && cb(metadata.runtimeKey)),
     });
   }
 

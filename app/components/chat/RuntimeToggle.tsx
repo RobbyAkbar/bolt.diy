@@ -5,6 +5,7 @@ import { IconButton } from '~/components/ui/IconButton';
 import {
   checkRemoteRuntime,
   remoteRuntimeAvailable,
+  remoteRuntimeMissing,
   runtimeKind,
   setRuntimeChoice,
 } from '~/lib/runtime-adapter/choice';
@@ -13,10 +14,25 @@ import {
 export function RuntimeToggle() {
   const available = useStore(remoteRuntimeAvailable);
   const kind = useStore(runtimeKind);
+  const missing = useStore(remoteRuntimeMissing);
 
   useEffect(() => {
     void checkRemoteRuntime();
   }, []);
+
+  if (missing) {
+    // Never switch a Remote project silently: say it is running in the browser until the service is back.
+    return (
+      <IconButton
+        title="This is a Remote project, but the Remote runtime is unreachable from here. It is running in WebContainer for now; reload when the service is back."
+        className="transition-all flex items-center gap-1 bg-bolt-elements-item-backgroundDefault text-bolt-elements-icon-error"
+        onClick={() => window.location.reload()}
+      >
+        <div className="i-ph:cloud-slash text-lg" />
+        <span className="text-xs">Remote unavailable</span>
+      </IconButton>
+    );
+  }
 
   if (!available && kind !== 'remote') {
     return null;

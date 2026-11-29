@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { NEXT_RUNTIME_KEY, resolveRuntimeKind, setRuntimeChoice } from './choice';
+import { NEXT_RUNTIME_KEY, remoteRuntimeMissing, resolveRuntimeKind, setRuntimeChoice } from './choice';
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial));
@@ -59,6 +59,17 @@ describe('resolveRuntimeKind', () => {
         available: async () => false,
       }),
     ).toBe('webcontainer');
+
+    // The user must see that their Remote project is not running remotely right now.
+    expect(remoteRuntimeMissing.get()).toBe(true);
+
+    await resolveRuntimeKind({
+      pathname: '/',
+      storage: memoryStorage(),
+      readChatRuntime: async () => undefined,
+      available,
+    });
+    expect(remoteRuntimeMissing.get()).toBe(false);
   });
 });
 

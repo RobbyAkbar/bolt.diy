@@ -11,6 +11,9 @@ export interface IChatMetadata {
 
   /** Set when the project runs on the Remote runtime instead of WebContainer. */
   runtime?: 'remote';
+
+  /** Random key of this project's Remote sandbox (chat ids are per-browser counters and get reused). */
+  runtimeKey?: string;
 }
 
 const logger = createScopedLogger('ChatHistory');

@@ -52,9 +52,10 @@ vi.mock('./db', () => ({
  * chat that was just created gets a numeric id and is then routed to
  * /chat/<urlId>.
  */
-const records: Record<string, { id: string; urlId: string }> = {
+const records: Record<string, { id: string; urlId: string; metadata?: { runtime?: 'remote'; runtimeKey?: string } }> = {
   'chat-a': { id: '1', urlId: 'chat-a' },
   'chat-b': { id: '2', urlId: 'chat-b' },
+  'chat-r': { id: '4', urlId: 'chat-r', metadata: { runtime: 'remote', runtimeKey: 'key-r' } },
   3: { id: '3', urlId: '3' },
 };
 
@@ -66,6 +67,7 @@ vi.mock('./chatCache', () => ({
       id: record?.id ?? routeId,
       urlId: record?.urlId ?? routeId,
       description: routeId,
+      metadata: record?.metadata,
       messages: [
         { id: `${routeId}-user`, role: 'user', parts: [{ type: 'text', text: 'hi' }] },
         { id: `${routeId}-assistant`, role: 'assistant', parts: [{ type: 'text', text: 'hello' }] },
@@ -261,6 +263,66 @@ describe('useChatHistory chat switching', () => {
    * router picks up. The live chat already owns the in-flight response, so its
    * route handoff must not reload or replace its messages.
    */
+  describe('runtimes are bound to the page', () => {
+    async function render() {
+      const useChatHistory = await importHook();
+      const choice = await import('~/lib/runtime-adapter/choice');
+      const reload = vi.spyOn(choice.page, 'reload').mockImplementation(() => undefined);
+      const hook = renderHook(() => useChatHistory());
+      await waitFor(() => expect(hook.result.current.ready).toBe(true));
+
+      return { ...hook, choice, reload };
+    }
+
+    it('reloads instead of emptying a Remote sandbox when another chat is opened', async () => {
+      const { rerender, choice, reload } = await render();
+      choice.runtimeKind.set('remote');
+      resetWorkbench.mockClear();
+
+      routeId = 'chat-b';
+      rerender();
+
+      await waitFor(() => expect(reload).toHaveBeenCalled());
+      expect(resetWorkbench).not.toHaveBeenCalled();
+      choice.runtimeKind.set('webcontainer');
+    });
+
+    it('reloads when leaving a Remote project for a new chat', async () => {
+      const { rerender, choice, reload } = await render();
+      choice.runtimeKind.set('remote');
+      resetWorkbench.mockClear();
+
+      routeId = undefined;
+      rerender();
+
+      await waitFor(() => expect(reload).toHaveBeenCalled());
+      expect(resetWorkbench).not.toHaveBeenCalled();
+      choice.runtimeKind.set('webcontainer');
+    });
+
+    it('reloads into the Remote runtime when a Remote project is opened from a WebContainer page', async () => {
+      const { rerender, choice, reload } = await render();
+      choice.remoteRuntimeAvailable.set(true);
+
+      routeId = 'chat-r';
+      rerender();
+
+      await waitFor(() => expect(reload).toHaveBeenCalled());
+      choice.remoteRuntimeAvailable.set(false);
+    });
+
+    it('stays put when the Remote runtime is unavailable (no reload loop)', async () => {
+      const { rerender, choice, reload } = await render();
+      choice.remoteRuntimeAvailable.set(false);
+
+      routeId = 'chat-r';
+      rerender();
+
+      await waitFor(() => expect(resetWorkbench).toHaveBeenCalled());
+      expect(reload).not.toHaveBeenCalled();
+    });
+  });
+
   it('stores a new chat as a Remote project when the Remote runtime is active', async () => {
     const useChatHistory = await importHook();
     const { runtimeKind } = await import('~/lib/runtime-adapter/choice');
@@ -277,7 +339,10 @@ describe('useChatHistory chat switching', () => {
       ]);
     });
 
-    expect(vi.mocked(createChatWithNextId).mock.calls.at(-1)?.[4]).toMatchObject({ runtime: 'remote' });
+    expect(vi.mocked(createChatWithNextId).mock.calls.at(-1)?.[4]).toMatchObject({
+      runtime: 'remote',
+      runtimeKey: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
     runtimeKind.set('webcontainer');
   });
 

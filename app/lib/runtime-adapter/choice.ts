@@ -11,6 +11,23 @@ export const runtimeKind = atom<RuntimeKindChoice>('webcontainer');
 /** Whether the runtime service is reachable from this page (only through Caddy, never on 127.0.0.1:5173). */
 export const remoteRuntimeAvailable = atom(false);
 
+/** This project wants the Remote runtime but the service is unreachable, so it fell back to WebContainer. */
+export const remoteRuntimeMissing = atom(false);
+
+/** Indirection so tests can observe reloads. */
+export const page = { reload: () => window.location.reload() };
+
+/**
+ * The runtime is chosen when the page loads. Opening a project that needs the other runtime needs a fresh page,
+ * and so does leaving a Remote project: resetting the workbench in place would empty its persistent sandbox.
+ */
+export function needsFreshPage(targetRuntime: 'remote' | undefined, { leavingProject }: { leavingProject: boolean }) {
+  const remoteNow = runtimeKind.get() === 'remote';
+  const wantRemote = targetRuntime === 'remote' && remoteRuntimeAvailable.get();
+
+  return (remoteNow && leavingProject) || wantRemote !== remoteNow;
+}
+
 let availability: Promise<boolean> | undefined;
 
 export function checkRemoteRuntime(): Promise<boolean> {
@@ -43,7 +60,16 @@ async function writeChatRuntimeToDb(urlId: string, kind: RuntimeKindChoice) {
     throw new Error('Chat not found');
   }
 
-  await updateChatMetadata(db, chat.id, { ...chat.metadata, runtime: kind === 'remote' ? 'remote' : undefined });
+  const metadata = {
+    ...chat.metadata,
+    runtime: kind === 'remote' ? ('remote' as const) : undefined,
+    runtimeKey: chat.metadata?.runtimeKey ?? (kind === 'remote' ? crypto.randomUUID() : undefined),
+  };
+  await updateChatMetadata(db, chat.id, metadata);
+
+  // A save still in flight before the reload must not write the old metadata back.
+  const { chatMetadata } = await import('~/lib/persistence/useChatHistory');
+  chatMetadata.set(metadata);
 }
 
 const storageOrUndefined = () => {
@@ -71,7 +97,10 @@ export async function resolveRuntimeKind({
     ? await readChatRuntime(decodeURIComponent(chatUrlId)).catch(() => undefined)
     : storage?.getItem(NEXT_RUNTIME_KEY);
 
-  return wanted === 'remote' && (await available()) ? 'remote' : 'webcontainer';
+  const remote = wanted === 'remote' && (await available());
+  remoteRuntimeMissing.set(wanted === 'remote' && !remote);
+
+  return remote ? 'remote' : 'webcontainer';
 }
 
 export async function setRuntimeChoice(

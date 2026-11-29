@@ -15,6 +15,7 @@ export class RuntimeUnavailableError extends Error {}
 const WORKDIR = '/home/project';
 const CONTROL = '\u0000';
 const MAX_WATCH_CONTENT_BYTES = 1024 * 1024;
+const MAX_RECONNECT_DELAY_MS = 30_000;
 
 type Options = {
   baseUrl: string;
@@ -58,6 +59,7 @@ export function createRemoteRuntime(options: Options): Runtime {
   const previewUrls = new Map<number, string>();
 
   let sandbox: Promise<Sandbox> | undefined;
+  let reconnectDelay = 1000;
 
   const waitForChatId = () =>
     new Promise<string>((resolve) => {
@@ -104,9 +106,15 @@ export function createRemoteRuntime(options: Options): Runtime {
       throw error;
     }));
 
-  async function call(path: string, init?: RequestInit) {
+  async function call(path: string, init?: RequestInit, retried = false): Promise<Response> {
     const { id } = await open();
     const res = await request(`${options.baseUrl}/sandboxes/${id}${path}`, init);
+
+    // The sandbox was idle-stopped or the service restarted: open it again (starts it) and retry once.
+    if (!retried && res.status >= 500 && res.status !== 503) {
+      sandbox = undefined;
+      return call(path, init, true);
+    }
 
     if (!res.ok) {
       const { error, code } = await errorBody(res);
@@ -165,8 +173,23 @@ export function createRemoteRuntime(options: Options): Runtime {
     );
   }
 
+  function scheduleReopen() {
+    setTimeout(() => {
+      sandbox = undefined;
+      open().catch(scheduleReopen);
+    }, reconnectDelay);
+    reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
+  }
+
   function listen({ id }: Sandbox) {
     const socket = new socketImpl(`${wsBase}/sandboxes/${id}/events`);
+
+    socket.addEventListener('open', () => {
+      reconnectDelay = 1000;
+    });
+
+    // Service restart, idle stop or a network blip: re-open the sandbox (which reconnects events) with backoff.
+    socket.addEventListener('close', scheduleReopen);
 
     socket.addEventListener('message', async (event: MessageEvent) => {
       const message = JSON.parse(String(event.data));
