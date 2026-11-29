@@ -93,9 +93,14 @@ function setup({ chatId = 'c1' as string | null, openStatus = 200, failNextFs = 
 
   const chatListeners = new Set<(id: string) => void>();
 
+  const messages = new EventTarget();
+  const onPreviewError = vi.fn();
+
   const runtime = createRemoteRuntime({
     baseUrl: '/runtime',
     origin: 'https://bolt.microo.dev',
+    messages,
+    onPreviewError,
     chatId: () => currentChatId,
     onChatId: (cb: (id: string) => void) => {
       chatListeners.add(cb);
@@ -109,7 +114,7 @@ function setup({ chatId = 'c1' as string | null, openStatus = 200, failNextFs = 
     chatListeners.forEach((cb) => cb(id));
   };
 
-  return { runtime, fetchMock, setChatId };
+  return { runtime, fetchMock, setChatId, messages, onPreviewError };
 }
 
 const calls = (fetchMock: ReturnType<typeof setup>['fetchMock'], method: string, path: string) =>
@@ -244,17 +249,47 @@ describe('createRemoteRuntime', () => {
     await vi.waitFor(() => expect(port).toHaveBeenCalledWith(5173, 'close', expect.any(String)));
   });
 
-  it('ignores ephemeral ports opened by tooling (each preview costs a TLS certificate)', async () => {
+  it('ignores ephemeral and database ports (each preview costs a TLS certificate)', async () => {
     const { runtime, fetchMock } = setup();
     const port = vi.fn();
     runtime.on('port', port);
     await runtime.fs.readdir('.');
 
-    FakeSocket.all[0].message(JSON.stringify({ type: 'port', port: 38909, state: 'open' }));
+    // Ephemeral tooling ports, and databases/brokers the app talks to: none of them serve a page.
+    for (const p of [38909, 5432, 3306, 1433, 6379, 27017]) {
+      FakeSocket.all[0].message(JSON.stringify({ type: 'port', port: p, state: 'open' }));
+    }
+
     await flush();
 
     expect(port).not.toHaveBeenCalled();
     expect(calls(fetchMock, 'GET', '/runtime/sandboxes/sb1/preview-token')).toHaveLength(0);
+  });
+
+  it('reports errors posted by an open preview, and ignores other senders', async () => {
+    const { runtime, messages, onPreviewError } = setup();
+    runtime.on('port', vi.fn());
+    await runtime.fs.readdir('.');
+    FakeSocket.all[0].message(JSON.stringify({ type: 'port', port: 5173, state: 'open' }));
+    await flush();
+
+    const error = { type: 'bolt-preview-error', kind: 'PREVIEW_UNCAUGHT_EXCEPTION', message: 'boom', stack: 's' };
+    const location = { pathname: '/a', search: '', hash: '' };
+    messages.dispatchEvent(
+      new MessageEvent('message', { origin: 'https://evil.example', data: { ...error, ...location } }),
+    );
+    messages.dispatchEvent(
+      new MessageEvent('message', { origin: 'https://p-sb1-5173.bolt.microo.dev', data: { ...error, ...location } }),
+    );
+
+    expect(onPreviewError).toHaveBeenCalledTimes(1);
+    expect(onPreviewError).toHaveBeenCalledWith({
+      type: 'PREVIEW_UNCAUGHT_EXCEPTION',
+      message: 'boom',
+      stack: 's',
+      port: 5173,
+      ...location,
+    });
   });
 
   it('delivers watch events with file content, honouring excludes', async () => {

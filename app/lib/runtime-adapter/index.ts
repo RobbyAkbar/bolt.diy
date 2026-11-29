@@ -3,6 +3,7 @@ import { createRemoteRuntime } from './remote';
 import type { Runtime } from './types';
 import { createWebContainerRuntime } from './webcontainer';
 import { bootWebContainer } from '~/lib/webcontainer';
+import { reportPreviewError } from '~/utils/previewErrors';
 
 export type * from './types';
 
@@ -20,6 +21,7 @@ async function pickRuntime(): Promise<Runtime> {
       baseUrl: '/runtime',
       chatId: () => chatMetadata.get()?.runtimeKey,
       onChatId: (cb) => chatMetadata.subscribe((metadata) => metadata?.runtimeKey && cb(metadata.runtimeKey)),
+      onPreviewError: (error) => void reportPreviewError(error),
     });
   }
 

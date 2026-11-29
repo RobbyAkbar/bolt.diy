@@ -501,6 +501,11 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       const getContainerPath = (filePath: string) => {
         const workdirPrefix = `${container.workdir}/`;
 
+        // Snapshots can list the workdir itself; stripping its slash would create a stray home/project inside it.
+        if (filePath === container.workdir) {
+          return '';
+        }
+
         if (filePath.startsWith(workdirPrefix)) {
           return filePath.slice(workdirPrefix.length);
         }
@@ -513,7 +518,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       };
 
       for (const [filePath, value] of entries) {
-        if (value?.type === 'folder') {
+        if (value?.type === 'folder' && getContainerPath(filePath)) {
           const relativePath = getContainerPath(filePath);
           await container.fs.mkdir(relativePath, { recursive: true });
           directories.add(relativePath);

@@ -86,6 +86,11 @@ describe('runtime server', () => {
     files.clear();
     session = fakeSession();
     target = nodeHttp.createServer((req, res) => {
+      if (req.url === '/page') {
+        res.setHeader('content-type', 'text/html; charset=utf-8');
+        return res.end(`<!doctype html><html><HEAD><title>t</title></HEAD>${req.headers['accept-encoding']}</html>`);
+      }
+
       res.setHeader('set-cookie', 'app=1; Domain=bolt.microo.dev; Path=/');
       res.end(
         `hello ${req.url} host=${req.headers.host} fwd=${req.headers['x-forwarded-host']} cookie=${req.headers.cookie ?? ''}`,
@@ -486,6 +491,24 @@ describe('runtime server', () => {
       const res = await preview(`/__bolt_auth/${token()}//evil.com/x`);
 
       expect(res.headers.get('location')).toBe('/evil.com/x');
+    });
+
+    it('adds an error reporter to HTML pages so bolt sees preview errors', async () => {
+      const c = await cookie();
+      const page = await preview('/page', { cookie: c, 'sec-fetch-dest': 'document', 'accept-encoding': 'gzip, br' });
+      const html = await page.text();
+
+      // Asked uncompressed so the tag can be inserted; length follows the new body.
+      expect(html).toContain('<HEAD><script src="/__bolt/preview-errors.js"></script><title>');
+      expect(html).toContain('</HEAD>identity');
+      expect(Number(page.headers.get('content-length'))).toBe(Buffer.byteLength(html));
+
+      const script = await preview('/__bolt/preview-errors.js', { cookie: c });
+      expect(script.headers.get('content-type')).toMatch(/javascript/);
+      expect(await script.text()).toContain(JSON.stringify(ORIGIN));
+
+      // Other responses pass through untouched.
+      expect(await (await preview('/x', { cookie: c, 'accept-encoding': 'gzip' })).text()).toContain('hello /x');
     });
 
     it('answers 502 when the sandbox port is not reachable', async () => {
