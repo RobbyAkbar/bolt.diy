@@ -6,7 +6,8 @@ __bolt_prompt() {
   local code=$?
   if [ -n "$__bolt_first_prompt" ]; then
     __bolt_first_prompt=
-    printf '\033]654;interactive\007'
+    # BoltShell waits for `interactive`, then for a `prompt` before it sends the first command.
+    printf '\033]654;interactive\007\033]654;prompt\007'
   else
     printf '\033]654;exit=%s:%s\007\033]654;prompt\007' "$code" "$code"
   fi
