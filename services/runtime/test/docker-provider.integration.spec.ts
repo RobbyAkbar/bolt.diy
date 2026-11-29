@@ -136,6 +136,16 @@ describe.skipIf(!socketPath)('DockerProvider', () => {
     expect(Date.now() - started).toBeLessThan(5000);
   });
 
+  itDocker('kill() also ends processes that left the tree with setsid or a double fork', async () => {
+    const session = await provider.exec(id, ['sh', '-c', 'setsid sleep 301 & (sleep 302 &) ; sleep 100']);
+    await new Promise((r) => setTimeout(r, 500));
+    await session.kill();
+    await session.exit;
+
+    const { code } = await collect(await provider.exec(id, ['sh', '-c', 'pgrep -f "sleep 30[12]"']));
+    expect(code).toBe(1);
+  });
+
   itDocker('stop keeps the project volume; ensure restarts the same sandbox', async () => {
     await collect(await provider.exec(id, ['sh', '-c', 'echo kept > /home/project/x']));
     await provider.stop(id);

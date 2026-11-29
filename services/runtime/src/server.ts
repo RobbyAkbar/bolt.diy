@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { StringDecoder } from 'node:string_decoder';
 import http from 'node:http';
 import type { Duplex } from 'node:stream';
 import { pathToFileURL } from 'node:url';
@@ -33,6 +34,34 @@ const PREVIEW_HEADERS = {
   'cross-origin-embedder-policy': 'credentialless',
 };
 const UPSTREAM_SOCKETS_PER_PREVIEW = 6;
+const ERROR_REPORTER_PATH = '/__bolt/preview-errors.js';
+const ERROR_REPORTER_TAG = `<script src="${ERROR_REPORTER_PATH}"></script>`;
+const MAX_INJECT_BYTES = 5 * 1024 * 1024;
+
+/** Posts uncaught errors of the framed preview to bolt, like WebContainer's forwardPreviewErrors. */
+const errorReporter = (boltOrigin: string) => `(() => {
+  const send = (type, message, stack) => {
+    try {
+      parent.postMessage({ type: 'bolt-preview-error', kind: type, message: String(message), stack: stack || '',
+        pathname: location.pathname, search: location.search, hash: location.hash }, ${JSON.stringify(boltOrigin)});
+    } catch {}
+  };
+  addEventListener('error', (e) => send('PREVIEW_UNCAUGHT_EXCEPTION', e.message, e.error && e.error.stack));
+  addEventListener('unhandledrejection', (e) => {
+    const r = e.reason;
+    send('PREVIEW_UNHANDLED_REJECTION', (r && r.message) || r, r && r.stack);
+  });
+})();
+`;
+
+/** Puts the reporter first in <head> so it sees errors from every later script. */
+export function injectErrorReporter(html: string) {
+  const head = /<head(\s[^>]*)?>/i.exec(html);
+
+  return head
+    ? html.slice(0, head.index + head[0].length) + ERROR_REPORTER_TAG + html.slice(head.index + head[0].length)
+    : ERROR_REPORTER_TAG + html;
+}
 
 /** http.Agent pools sockets and calls socket-only methods; give a plain Duplex harmless versions of them. */
 function asSocket(stream: Duplex) {
@@ -325,10 +354,24 @@ export function createServer(
 
     previewClaims(cookie, target);
 
+    if (url.pathname === ERROR_REPORTER_PATH) {
+      return res
+        .writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' })
+        .end(errorReporter(options.allowedOrigin));
+    }
+
+    // Pages are fetched uncompressed so the error reporter can be added to them.
+    const page = req.method === 'GET' && req.headers['sec-fetch-dest'] === 'document';
+    const upstreamHeaders = forwardedHeaders(req, target);
+
+    if (page) {
+      upstreamHeaders['accept-encoding'] = 'identity';
+    }
+
     const proxied = http.request({
       method: req.method,
       path: req.url,
-      headers: forwardedHeaders(req, target),
+      headers: upstreamHeaders,
       agent: agentFor(target),
     });
     proxied.on('response', (response) => {
@@ -339,8 +382,33 @@ export function createServer(
         headers['set-cookie'] = setCookie;
       }
 
-      res.writeHead(response.statusCode ?? 502, headers);
-      response.pipe(res);
+      const encoding = response.headers['content-encoding'];
+      const html = /^text\/html/i.test(response.headers['content-type'] ?? '');
+
+      if (!page || !html || (encoding && encoding !== 'identity')) {
+        res.writeHead(response.statusCode ?? 502, headers);
+        response.pipe(res);
+
+        return;
+      }
+
+      const chunks: Buffer[] = [];
+      let size = 0;
+      response.on('data', (chunk: Buffer) => {
+        chunks.push(chunk);
+        size += chunk.length;
+      });
+      response.on('error', () => res.destroy());
+      response.on('end', () => {
+        const raw = Buffer.concat(chunks);
+
+        // shortcut: huge pages go out unreported rather than held in memory; stream-inject if that ever matters.
+        const body = size > MAX_INJECT_BYTES ? raw : Buffer.from(injectErrorReporter(raw.toString('utf8')));
+        delete headers['transfer-encoding'];
+        headers['content-length'] = String(body.length);
+        res.writeHead(response.statusCode ?? 502, headers);
+        res.end(body);
+      });
     });
     proxied.on('error', (error) => {
       console.error('[runtime] preview', `${target.id}:${target.port}`, error.message);
@@ -649,7 +717,15 @@ export function createServer(
       return session.kill().catch(ignore);
     }
 
-    session.onData((chunk) => socket.readyState === socket.OPEN && socket.send(Buffer.from(chunk).toString('utf8')));
+    // Output chunks can end mid-character; the decoder carries the partial bytes into the next chunk.
+    const decoder = new StringDecoder('utf8');
+    session.onData((chunk) => {
+      const text = decoder.write(Buffer.from(chunk));
+
+      if (text && socket.readyState === socket.OPEN) {
+        socket.send(text);
+      }
+    });
     early.splice(0).forEach((text) => session!.write(text));
 
     const code = await session.exit.catch(() => -1);

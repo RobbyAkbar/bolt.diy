@@ -8,6 +8,7 @@ import type {
   TerminalSize,
   Unsubscribe,
 } from './types';
+import type { PreviewError } from '~/utils/previewErrors';
 
 /** The runtime service could not give us a sandbox (e.g. all are busy); the message is meant for the user. */
 export class RuntimeUnavailableError extends Error {}
@@ -20,6 +21,9 @@ const MAX_RECONNECT_DELAY_MS = 30_000;
 // Linux hands out ports from 32768 up to tooling (esbuild, inspectors); apps listen below. Each preview costs a cert.
 const FIRST_EPHEMERAL_PORT = 32768;
 
+// Databases, caches and brokers a Remote project runs next to its app; they never serve a page.
+const NON_WEB_PORTS = new Set([22, 25, 1433, 1521, 2181, 3306, 5432, 5672, 6379, 9092, 11211, 27017]);
+
 type Options = {
   baseUrl: string;
   chatId: () => string | undefined;
@@ -27,6 +31,10 @@ type Options = {
   origin?: string;
   fetch?: typeof fetch;
   WebSocket?: typeof WebSocket;
+
+  /** Where previews post their errors (the bolt window); see the runtime service's error reporter. */
+  messages?: Pick<EventTarget, 'addEventListener'>;
+  onPreviewError?: (error: PreviewError) => void;
 };
 
 type Sandbox = { id: string; previewDomain: string };
@@ -60,6 +68,27 @@ export function createRemoteRuntime(options: Options): Runtime {
   const portListeners = new Set<PortListener>();
   const readyListeners = new Set<ReadyListener>();
   const previewUrls = new Map<number, string>();
+
+  const messages = options.messages ?? (typeof window === 'undefined' ? undefined : window);
+  messages?.addEventListener('message', (event) => {
+    const { origin, data } = event as MessageEvent;
+    const port = [...previewUrls].find(([, url]) => new URL(url).origin === origin)?.[0];
+
+    // Only previews this page opened may raise alerts; anything else can post messages too.
+    if (port === undefined || data?.type !== 'bolt-preview-error') {
+      return;
+    }
+
+    options.onPreviewError?.({
+      type: data.kind === 'PREVIEW_UNHANDLED_REJECTION' ? 'PREVIEW_UNHANDLED_REJECTION' : 'PREVIEW_UNCAUGHT_EXCEPTION',
+      message: String(data.message ?? ''),
+      stack: String(data.stack ?? ''),
+      pathname: String(data.pathname ?? ''),
+      search: String(data.search ?? ''),
+      hash: String(data.hash ?? ''),
+      port,
+    });
+  });
 
   let sandbox: Promise<Sandbox> | undefined;
   let reconnectDelay = 1000;
@@ -207,7 +236,7 @@ export function createRemoteRuntime(options: Options): Runtime {
             watcher.callback(watcher.options.includeContent ? await withContent(events) : events);
           }
         }
-      } else if (message.type === 'port' && message.port >= FIRST_EPHEMERAL_PORT) {
+      } else if (message.type === 'port' && (message.port >= FIRST_EPHEMERAL_PORT || NON_WEB_PORTS.has(message.port))) {
         return;
       } else if (message.type === 'port' && message.state === 'open') {
         const res = await call(`/preview-token?port=${message.port}`);
