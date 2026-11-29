@@ -1,6 +1,7 @@
 import { useStore } from '@nanostores/react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useState } from 'react';
+import { DockerDeployDialog } from './DockerDeployDialog';
 import { NetlifyDeploymentLink } from '~/components/chat/NetlifyDeploymentLink.client';
 import { VercelDeploymentLink } from '~/components/chat/VercelDeploymentLink.client';
 import { useGitHubDeploy } from '~/components/deploy/GitHubDeploy.client';
@@ -9,6 +10,7 @@ import { useGitLabDeploy } from '~/components/deploy/GitLabDeploy.client';
 import { GitLabDeploymentDialog } from '~/components/deploy/GitLabDeploymentDialog';
 import { useNetlifyDeploy } from '~/components/deploy/NetlifyDeploy.client';
 import { useVercelDeploy } from '~/components/deploy/VercelDeploy.client';
+import { runtimeKind } from '~/lib/runtime-adapter/choice';
 import { isGitLabConnected } from '~/lib/stores/gitlabConnection';
 import { netlifyConnection } from '~/lib/stores/netlify';
 import { streamingState } from '~/lib/stores/streaming';
@@ -48,6 +50,10 @@ export const DeployButton = ({
   const [gitlabDeploymentFiles, setGitlabDeploymentFiles] = useState<Record<string, string> | null>(null);
   const [githubProjectName, setGithubProjectName] = useState('');
   const [gitlabProjectName, setGitlabProjectName] = useState('');
+
+  // A Remote project can be deployed as a container without a preview (e.g. an API-only backend).
+  const isRemote = useStore(runtimeKind) === 'remote';
+  const [showDockerDialog, setShowDockerDialog] = useState(false);
 
   const handleVercelDeployClick = async () => {
     setIsDeploying(true);
@@ -130,7 +136,7 @@ export const DeployButton = ({
       <div className="flex border border-bolt-elements-borderColor rounded-md overflow-hidden text-sm">
         <DropdownMenu.Root>
           <DropdownMenu.Trigger
-            disabled={isDeploying || !activePreview || isStreaming}
+            disabled={isDeploying || (!activePreview && !isRemote) || isStreaming}
             className="rounded-md items-center justify-center [&:is(:disabled,.disabled)]:cursor-not-allowed [&:is(:disabled,.disabled)]:opacity-60 px-3 py-1.5 text-xs bg-accent-500 text-white hover:text-bolt-elements-item-contentAccent [&:not(:disabled,.disabled)]:hover:bg-bolt-elements-button-primary-backgroundHover outline-accent-500 flex gap-1.7"
           >
             {isDeploying ? `Deploying to ${deployingTo}...` : 'Deploy'}
@@ -236,6 +242,21 @@ export const DeployButton = ({
             </DropdownMenu.Item>
 
             <DropdownMenu.Item
+              className={classNames(
+                'cursor-pointer flex items-center w-full px-4 py-2 text-sm text-bolt-elements-textPrimary hover:bg-bolt-elements-item-backgroundActive gap-2 rounded-md group relative',
+                { 'opacity-60 cursor-not-allowed': isDeploying || !isRemote },
+              )}
+              disabled={isDeploying || !isRemote}
+              title={isRemote ? undefined : 'Switch this project to the Remote runtime to deploy it as a container.'}
+              onClick={() => setShowDockerDialog(true)}
+            >
+              <span className="i-ph:cube w-5 h-5" />
+              <span className="mx-auto">
+                {isRemote ? 'Deploy as container (apps.microo.dev)' : 'Container deploy needs the Remote runtime'}
+              </span>
+            </DropdownMenu.Item>
+
+            <DropdownMenu.Item
               disabled
               className="flex items-center w-full rounded-md px-4 py-2 text-sm text-bolt-elements-textTertiary gap-2 opacity-60 cursor-not-allowed"
             >
@@ -252,6 +273,8 @@ export const DeployButton = ({
           </DropdownMenu.Content>
         </DropdownMenu.Root>
       </div>
+
+      <DockerDeployDialog open={showDockerDialog} onClose={() => setShowDockerDialog(false)} />
 
       {/* GitHub Deployment Dialog */}
       {showGitHubDeploymentDialog && githubDeploymentFiles && (

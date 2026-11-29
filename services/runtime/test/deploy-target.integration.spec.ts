@@ -63,7 +63,12 @@ describe.skipIf(!socketPath)('DeployTarget', () => {
   });
 
   it('keeps the running version when a new one crashes', async () => {
-    const failed = target.deploy({ name, owner: 'tester', context: python('import sys\nprint("boom")\nsys.exit(1)'), env: {} });
+    const failed = target.deploy({
+      name,
+      owner: 'tester',
+      context: python('import sys\nprint("boom")\nsys.exit(1)'),
+      env: {},
+    });
 
     await expect(failed).rejects.toBeInstanceOf(DeployError);
     await expect(failed).rejects.toMatchObject({ logs: expect.stringContaining('boom') });

@@ -52,6 +52,9 @@ export interface Runtime {
   readonly kind: RuntimeKind;
   readonly workdir: string;
   readonly fs: RuntimeFs;
+
+  /** Only on the remote runtime: the backing sandbox (container deploys build from it). */
+  readonly remote?: { sandboxId(): Promise<string> };
   spawn(
     command: string,
     args?: string[],
