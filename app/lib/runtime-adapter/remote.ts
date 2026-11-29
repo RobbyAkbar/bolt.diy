@@ -17,6 +17,9 @@ const CONTROL = '\u0000';
 const MAX_WATCH_CONTENT_BYTES = 1024 * 1024;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 
+// Linux hands out ports from 32768 up to tooling (esbuild, inspectors); apps listen below. Each preview costs a cert.
+const FIRST_EPHEMERAL_PORT = 32768;
+
 type Options = {
   baseUrl: string;
   chatId: () => string | undefined;
@@ -204,6 +207,8 @@ export function createRemoteRuntime(options: Options): Runtime {
             watcher.callback(watcher.options.includeContent ? await withContent(events) : events);
           }
         }
+      } else if (message.type === 'port' && message.port >= FIRST_EPHEMERAL_PORT) {
+        return;
       } else if (message.type === 'port' && message.state === 'open') {
         const res = await call(`/preview-token?port=${message.port}`);
         const { url } = (await res.json()) as { url: string };

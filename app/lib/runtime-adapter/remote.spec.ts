@@ -244,6 +244,19 @@ describe('createRemoteRuntime', () => {
     await vi.waitFor(() => expect(port).toHaveBeenCalledWith(5173, 'close', expect.any(String)));
   });
 
+  it('ignores ephemeral ports opened by tooling (each preview costs a TLS certificate)', async () => {
+    const { runtime, fetchMock } = setup();
+    const port = vi.fn();
+    runtime.on('port', port);
+    await runtime.fs.readdir('.');
+
+    FakeSocket.all[0].message(JSON.stringify({ type: 'port', port: 38909, state: 'open' }));
+    await flush();
+
+    expect(port).not.toHaveBeenCalled();
+    expect(calls(fetchMock, 'GET', '/runtime/sandboxes/sb1/preview-token')).toHaveLength(0);
+  });
+
   it('delivers watch events with file content, honouring excludes', async () => {
     const { runtime } = setup();
     const cb = vi.fn();
