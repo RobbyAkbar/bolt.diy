@@ -33,7 +33,18 @@ systemctl enable --now "$FW.service"
 systemctl restart "$FW.service"
 systemctl enable --now "$FW.timer"
 
+# The runtime service container runs as uid 1000 (`node`) and needs to traverse the 0700 runtime dir to reach
+# the socket (the socket itself is group-accessible via group_add). /run is tmpfs, so re-grant on every creation.
+install -d "/etc/systemd/system/user-runtime-dir@$UID_N.service.d"
+cat > "/etc/systemd/system/user-runtime-dir@$UID_N.service.d/bolt-acl.conf" <<EOF
+[Service]
+ExecStartPost=/usr/bin/setfacl -m u:1000:x $RUNTIME_DIR
+EOF
+systemctl daemon-reload
+
 loginctl enable-linger "$USER_NAME"
+for _ in $(seq 1 30); do [ -d "$RUNTIME_DIR" ] && break; sleep 1; done
+setfacl -m u:1000:x "$RUNTIME_DIR"
 for _ in $(seq 1 30); do [ -S "$RUNTIME_DIR/bus" ] && break; sleep 1; done
 
 as_user() { sudo -u "$USER_NAME" env XDG_RUNTIME_DIR="$RUNTIME_DIR" DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNTIME_DIR/bus" HOME="$(getent passwd "$USER_NAME" | cut -d: -f6)" "$@"; }

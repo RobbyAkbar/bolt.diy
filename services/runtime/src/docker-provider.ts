@@ -129,43 +129,15 @@ export class DockerProvider implements SandboxProvider {
     );
   }
 
-  async connect(id: string, port: number): Promise<Duplex> {
-    const exec = await this.#docker.getContainer(containerName(id)).exec({
-      // Dev servers often bind `localhost` as IPv6 ::1 only (Vite on recent Node); fall back to it when IPv4 refuses.
-      Cmd: [
-        'sh',
-        '-c',
-        'if socat -u /dev/null TCP4:127.0.0.1:"$1",connect-timeout=1 2>/dev/null; then exec socat - TCP4:127.0.0.1:"$1"; else exec socat - TCP6:[::1]:"$1"; fi',
-        '_',
-        String(port),
-      ],
-      AttachStdin: true,
-      AttachStdout: true,
-      AttachStderr: false,
-    });
-    const stream = await exec.start({ hijack: true, stdin: true });
-    const out = new PassThrough();
-    this.#docker.modem.demuxStream(stream, out, new PassThrough());
-
-    const duplex = new Duplex({
-      read() {},
-      write(chunk, _encoding, done) {
-        stream.write(chunk, done);
-      },
-      final(done) {
-        stream.end();
-        done();
-      },
-      destroy(error, done) {
-        stream.destroy();
-        done(error);
-      },
-    });
-    out.on('data', (chunk) => duplex.push(chunk));
-    stream.on('end', () => duplex.push(null));
-    stream.on('error', (error: Error) => duplex.destroy(error));
-
-    return duplex;
+  connect(id: string, port: number): Promise<Duplex> {
+    // Dev servers often bind `localhost` as IPv6 ::1 only (Vite on recent Node); fall back to it when IPv4 refuses.
+    return execDuplex(this.#docker, containerName(id), [
+      'sh',
+      '-c',
+      'if socat -u /dev/null TCP4:127.0.0.1:"$1",connect-timeout=1 2>/dev/null; then exec socat - TCP4:127.0.0.1:"$1"; else exec socat - TCP6:[::1]:"$1"; fi',
+      '_',
+      String(port),
+    ]);
   }
 
   async exec(id: string, argv: string[], opts: ExecOptions = {}): Promise<ExecSession> {
@@ -242,4 +214,37 @@ export class DockerProvider implements SandboxProvider {
       },
     };
   }
+}
+
+/** Runs `cmd` in a container and exposes its stdin/stdout as one stream (a TCP tunnel when `cmd` is socat). */
+export async function execDuplex(docker: Docker, container: string, cmd: string[]): Promise<Duplex> {
+  const exec = await docker.getContainer(container).exec({
+    Cmd: cmd,
+    AttachStdin: true,
+    AttachStdout: true,
+    AttachStderr: false,
+  });
+  const stream = await exec.start({ hijack: true, stdin: true });
+  const out = new PassThrough();
+  docker.modem.demuxStream(stream, out, new PassThrough());
+
+  const duplex = new Duplex({
+    read() {},
+    write(chunk, _encoding, done) {
+      stream.write(chunk, done);
+    },
+    final(done) {
+      stream.end();
+      done();
+    },
+    destroy(error, done) {
+      stream.destroy();
+      done(error);
+    },
+  });
+  out.on('data', (chunk) => duplex.push(chunk));
+  stream.on('end', () => duplex.push(null));
+  stream.on('error', (error: Error) => duplex.destroy(error));
+
+  return duplex;
 }
