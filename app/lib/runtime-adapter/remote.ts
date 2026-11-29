@@ -1,0 +1,277 @@
+import type {
+  Runtime,
+  RuntimeDirent,
+  RuntimeFs,
+  RuntimeProcess,
+  RuntimeWatchEvent,
+  RuntimeWatchOptions,
+  TerminalSize,
+  Unsubscribe,
+} from './types';
+
+/** The runtime service could not give us a sandbox (e.g. all are busy); the message is meant for the user. */
+export class RuntimeUnavailableError extends Error {}
+
+const WORKDIR = '/home/project';
+const CONTROL = '\u0000';
+const MAX_WATCH_CONTENT_BYTES = 1024 * 1024;
+
+type Options = {
+  baseUrl: string;
+  chatId: () => string | undefined;
+  onChatId: (cb: (id: string) => void) => () => void;
+  origin?: string;
+  fetch?: typeof fetch;
+  WebSocket?: typeof WebSocket;
+};
+
+type Sandbox = { id: string; previewDomain: string };
+type PortListener = (port: number, type: 'open' | 'close', url: string) => void;
+type ReadyListener = (port: number, url: string) => void;
+type Watcher = { options: RuntimeWatchOptions; callback: (events: RuntimeWatchEvent[]) => void };
+
+const fsError = (message: string, code?: string) => Object.assign(new Error(message), code ? { code } : {});
+
+type ErrorBody = { error: string; code?: string };
+
+const errorBody = async (res: Response): Promise<ErrorBody> =>
+  ((await res.json().catch(() => undefined)) as ErrorBody | undefined) ?? {
+    error: `Runtime service answered ${res.status}`,
+  };
+
+/** `**​/name` and `name` patterns match a path segment or suffix; enough for bolt's own exclude lists. */
+const excluded = (path: string, patterns: string[] = []) =>
+  patterns.some((pattern) => {
+    const name = pattern.replace(/^\*\*\//, '');
+    return path.split('/').includes(name) || path.endsWith(`/${name}`);
+  });
+
+export function createRemoteRuntime(options: Options): Runtime {
+  const request = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+  const socketImpl = options.WebSocket ?? WebSocket;
+  const origin = options.origin ?? globalThis.location?.origin ?? '';
+  const wsBase = `${origin.replace(/^http/, 'ws')}${options.baseUrl}`;
+
+  const watchers = new Set<Watcher>();
+  const portListeners = new Set<PortListener>();
+  const readyListeners = new Set<ReadyListener>();
+  const previewUrls = new Map<number, string>();
+
+  let sandbox: Promise<Sandbox> | undefined;
+
+  const waitForChatId = () =>
+    new Promise<string>((resolve) => {
+      const current = options.chatId();
+
+      if (current) {
+        resolve(current);
+        return;
+      }
+
+      let done = false;
+
+      const off = options.onChatId((id) => {
+        if (!done) {
+          done = true;
+          queueMicrotask(() => off?.());
+          resolve(id);
+        }
+      });
+    });
+
+  // Opened lazily: a new chat has no id until its first message, and the sandbox is keyed by user + chat.
+  const open = () =>
+    (sandbox ??= (async () => {
+      const chatId = await waitForChatId();
+
+      const res = await request(`${options.baseUrl}/sandboxes`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chatId }),
+      });
+
+      if (!res.ok) {
+        const { error } = await errorBody(res);
+        throw res.status === 503 ? new RuntimeUnavailableError(error) : new Error(error);
+      }
+
+      const opened = (await res.json()) as Sandbox;
+      listen(opened);
+
+      return opened;
+    })().catch((error) => {
+      sandbox = undefined;
+      throw error;
+    }));
+
+  async function call(path: string, init?: RequestInit) {
+    const { id } = await open();
+    const res = await request(`${options.baseUrl}/sandboxes/${id}${path}`, init);
+
+    if (!res.ok) {
+      const { error, code } = await errorBody(res);
+      throw fsError(error, code);
+    }
+
+    return res;
+  }
+
+  const fsPath = (endpoint: string, path: string) => `${endpoint}?path=${encodeURIComponent(path)}`;
+
+  const post = (endpoint: string, body: unknown) =>
+    call(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+  const fs = {
+    readFile: async (path: string, encoding?: string) => {
+      const bytes = new Uint8Array(await (await call(fsPath('/fs', path))).arrayBuffer());
+      return encoding ? new TextDecoder().decode(bytes) : bytes;
+    },
+    writeFile: async (path: string, data: string | Uint8Array) => {
+      await call(fsPath('/fs', path), { method: 'PUT', body: data as BodyInit });
+    },
+    mkdir: async (path: string, opts?: { recursive?: boolean }) => {
+      await post('/fs/mkdir', { path, recursive: Boolean(opts?.recursive) });
+    },
+    readdir: async (path: string, opts?: { withFileTypes?: boolean }) => {
+      const entries = (await (await call(fsPath('/fs/dir', path))).json()) as { name: string; type: 'file' | 'dir' }[];
+
+      return opts?.withFileTypes
+        ? entries.map((entry): RuntimeDirent => ({
+            name: entry.name,
+            isFile: () => entry.type === 'file',
+            isDirectory: () => entry.type === 'dir',
+          }))
+        : entries.map((entry) => entry.name);
+    },
+    rm: async (path: string, opts?: { recursive?: boolean; force?: boolean }) => {
+      await post('/fs/rm', { path, recursive: Boolean(opts?.recursive), force: Boolean(opts?.force) });
+    },
+  } as RuntimeFs;
+
+  async function withContent(events: RuntimeWatchEvent[]) {
+    return Promise.all(
+      events.map(async (event) => {
+        if (event.type !== 'add_file' && event.type !== 'change') {
+          return event;
+        }
+
+        try {
+          const buffer = (await fs.readFile(event.path)) as Uint8Array;
+          return buffer.byteLength <= MAX_WATCH_CONTENT_BYTES ? { ...event, buffer } : event;
+        } catch {
+          return event; // deleted again before we could read it
+        }
+      }),
+    );
+  }
+
+  function listen({ id }: Sandbox) {
+    const socket = new socketImpl(`${wsBase}/sandboxes/${id}/events`);
+
+    socket.addEventListener('message', async (event: MessageEvent) => {
+      const message = JSON.parse(String(event.data));
+
+      if (message.type === 'watch') {
+        for (const watcher of watchers) {
+          const events = (message.events as RuntimeWatchEvent[]).filter(
+            (e) => !excluded(e.path, watcher.options.exclude),
+          );
+
+          if (events.length) {
+            watcher.callback(watcher.options.includeContent ? await withContent(events) : events);
+          }
+        }
+      } else if (message.type === 'port' && message.state === 'open') {
+        const res = await call(`/preview-token?port=${message.port}`);
+        const { url } = (await res.json()) as { url: string };
+        previewUrls.set(message.port, url);
+        portListeners.forEach((listener) => listener(message.port, 'open', url));
+        readyListeners.forEach((listener) => listener(message.port, url));
+      } else if (message.type === 'port' && message.state === 'close') {
+        portListeners.forEach((listener) => listener(message.port, 'close', previewUrls.get(message.port) ?? ''));
+      }
+    });
+  }
+
+  async function run(argv: string[], terminal?: TerminalSize): Promise<RuntimeProcess> {
+    const { id } = await open();
+    const size = terminal ? `&tty=1&cols=${terminal.cols}&rows=${terminal.rows}` : '';
+
+    const socket = new socketImpl(
+      `${wsBase}/sandboxes/${id}/exec?argv=${encodeURIComponent(JSON.stringify(argv))}${size}`,
+    );
+
+    const control = (message: unknown) => socket.readyState === 1 && socket.send(CONTROL + JSON.stringify(message));
+
+    let resolveExit!: (code: number) => void;
+
+    const exit = new Promise<number>((resolve) => (resolveExit = resolve));
+
+    let finished = false;
+
+    const output = new ReadableStream<string>({
+      start(controller) {
+        const finish = (code: number) => {
+          if (!finished) {
+            finished = true;
+            resolveExit(code);
+            controller.close();
+          }
+        };
+
+        socket.addEventListener('message', (event: MessageEvent) => {
+          const text = String(event.data);
+
+          if (text.startsWith(CONTROL)) {
+            const message = JSON.parse(text.slice(1));
+
+            if (message.type === 'exit') {
+              finish(message.code);
+            }
+
+            return;
+          }
+
+          if (!finished) {
+            controller.enqueue(text);
+          }
+        });
+        socket.addEventListener('close', () => finish(-1));
+      },
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      socket.addEventListener('open', () => resolve());
+      socket.addEventListener('error', () => reject(new Error('Could not reach the remote runtime')));
+    });
+
+    return {
+      output,
+      input: new WritableStream<string>({ write: (chunk) => socket.send(chunk) }),
+      exit,
+      resize: ({ cols, rows }) => control({ type: 'resize', cols, rows }),
+      kill: () => control({ type: 'kill' }),
+    };
+  }
+
+  return {
+    kind: 'remote',
+    workdir: WORKDIR,
+    fs,
+    spawn: (command, args = [], opts) => run([command, ...args], opts?.terminal),
+    spawnShell: (opts) => run(['bash', '-i'], opts?.terminal ?? { cols: 80, rows: 24 }),
+    exec: (command) => run(['bash', '-lc', command]),
+    watchPaths: (watchOptions, callback): Unsubscribe => {
+      const watcher = { options: watchOptions, callback };
+      watchers.add(watcher);
+
+      return () => watchers.delete(watcher);
+    },
+    on: ((event: 'port' | 'server-ready', listener: PortListener & ReadyListener) => {
+      const set = event === 'port' ? portListeners : readyListeners;
+      set.add(listener);
+
+      return () => set.delete(listener);
+    }) as Runtime['on'],
+  };
+}

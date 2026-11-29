@@ -1,0 +1,252 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createRemoteRuntime, RuntimeUnavailableError } from './remote';
+
+class FakeSocket {
+  static all: FakeSocket[] = [];
+  readyState = 0;
+  sent: string[] = [];
+  listeners: Record<string, ((event: any) => void)[]> = {};
+
+  constructor(readonly url: string) {
+    FakeSocket.all.push(this);
+    queueMicrotask(() => this.emit('open', {}));
+  }
+
+  addEventListener(type: string, cb: (event: any) => void) {
+    (this.listeners[type] ??= []).push(cb);
+  }
+
+  send(data: string) {
+    this.sent.push(data);
+  }
+
+  close() {
+    this.emit('close', {});
+  }
+
+  emit(type: string, event: any) {
+    if (type === 'open') {
+      this.readyState = 1;
+    }
+
+    if (type === 'close') {
+      this.readyState = 3;
+    }
+
+    (this.listeners[type] ?? []).forEach((cb) => cb(event));
+  }
+
+  message(data: string) {
+    this.emit('message', { data });
+  }
+}
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+function setup({ chatId = 'c1' as string | null, openStatus = 200 } = {}) {
+  const files = new Map<string, string>([['/home/project/a.ts', 'export {}']]);
+
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'https://bolt.microo.dev');
+    const method = init?.method ?? 'GET';
+
+    if (url.pathname === '/runtime/sandboxes' && method === 'POST') {
+      return openStatus === 200
+        ? json({ id: 'sb1', workdir: '/home/project', previewDomain: 'bolt.microo.dev' })
+        : json({ error: 'All 3 sandboxes are busy. Try again in a few minutes.' }, openStatus);
+    }
+
+    if (url.pathname === '/runtime/sandboxes/sb1/fs' && method === 'GET') {
+      const content = files.get(url.searchParams.get('path')!);
+
+      return content === undefined
+        ? json({ error: 'No such file or directory', code: 'ENOENT' }, 404)
+        : new Response(content);
+    }
+
+    if (url.pathname === '/runtime/sandboxes/sb1/fs' && method === 'PUT') {
+      return new Response(null, { status: 204 });
+    }
+
+    if (url.pathname === '/runtime/sandboxes/sb1/fs/dir') {
+      return json([
+        { name: 'src', type: 'dir' },
+        { name: 'a.ts', type: 'file' },
+      ]);
+    }
+
+    if (url.pathname === '/runtime/sandboxes/sb1/preview-token') {
+      return json({ url: `https://p-sb1-${url.searchParams.get('port')}.bolt.microo.dev/?__bolt_token=t` });
+    }
+
+    return new Response(null, { status: 204 });
+  });
+
+  let currentChatId: string | undefined = chatId ?? undefined;
+
+  const chatListeners = new Set<(id: string) => void>();
+
+  const runtime = createRemoteRuntime({
+    baseUrl: '/runtime',
+    origin: 'https://bolt.microo.dev',
+    chatId: () => currentChatId,
+    onChatId: (cb: (id: string) => void) => {
+      chatListeners.add(cb);
+      return () => chatListeners.delete(cb);
+    },
+    fetch: fetchMock as typeof fetch,
+    WebSocket: FakeSocket as unknown as typeof WebSocket,
+  });
+  const setChatId = (id: string) => {
+    currentChatId = id;
+    chatListeners.forEach((cb) => cb(id));
+  };
+
+  return { runtime, fetchMock, setChatId };
+}
+
+const calls = (fetchMock: ReturnType<typeof setup>['fetchMock'], method: string, path: string) =>
+  fetchMock.mock.calls.filter(
+    ([input, init]) => (init?.method ?? 'GET') === method && new URL(String(input), 'https://x').pathname === path,
+  );
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+describe('createRemoteRuntime', () => {
+  beforeEach(() => {
+    FakeSocket.all = [];
+  });
+
+  it('describes itself as the remote Linux runtime', () => {
+    const { runtime } = setup();
+
+    expect(runtime.kind).toBe('remote');
+    expect(runtime.workdir).toBe('/home/project');
+  });
+
+  it('maps fs calls onto the runtime service HTTP API', async () => {
+    const { runtime, fetchMock } = setup();
+
+    await runtime.fs.writeFile('src/a.ts', 'x');
+
+    const [input, init] = calls(fetchMock, 'PUT', '/runtime/sandboxes/sb1/fs')[0];
+    expect(String(input)).toBe('/runtime/sandboxes/sb1/fs?path=src%2Fa.ts');
+    expect(init?.body).toBe('x');
+
+    expect(await runtime.fs.readFile('/home/project/a.ts', 'utf-8')).toBe('export {}');
+    expect(new TextDecoder().decode(await runtime.fs.readFile('/home/project/a.ts'))).toBe('export {}');
+    await expect(runtime.fs.readFile('nope')).rejects.toMatchObject({ code: 'ENOENT' });
+
+    const entries = await runtime.fs.readdir('.', { withFileTypes: true });
+    expect(entries.map((e) => [e.name, e.isDirectory(), e.isFile()])).toEqual([
+      ['src', true, false],
+      ['a.ts', false, true],
+    ]);
+    expect(await runtime.fs.readdir('.')).toEqual(['src', 'a.ts']);
+  });
+
+  it('waits for a chat id before opening the sandbox, and opens it once', async () => {
+    const { runtime, fetchMock, setChatId } = setup({ chatId: null });
+
+    runtime.watchPaths({ include: ['/home/project/**'] }, () => undefined);
+
+    const write = runtime.fs.writeFile('a.ts', 'x');
+    await flush();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    setChatId('c1');
+    await write;
+    await runtime.fs.writeFile('b.ts', 'y');
+
+    const opens = calls(fetchMock, 'POST', '/runtime/sandboxes');
+    expect(opens).toHaveLength(1);
+    expect(JSON.parse(String(opens[0][1]?.body))).toEqual({ chatId: 'c1' });
+    expect(FakeSocket.all.map((s) => s.url)).toEqual(['wss://bolt.microo.dev/runtime/sandboxes/sb1/events']);
+  });
+
+  it('runs exec through a WebSocket and reports output and exit code', async () => {
+    const { runtime } = setup();
+    const process = await runtime.exec('npm test');
+    const socket = FakeSocket.all.at(-1)!;
+
+    expect(socket.url).toBe(
+      `wss://bolt.microo.dev/runtime/sandboxes/sb1/exec?argv=${encodeURIComponent('["bash","-lc","npm test"]')}`,
+    );
+
+    const reader = process.output.getReader();
+    socket.message('ok\n');
+    expect((await reader.read()).value).toBe('ok\n');
+
+    process.resize({ cols: 100, rows: 30 });
+    expect(socket.sent).toContain('\u0000{"type":"resize","cols":100,"rows":30}');
+
+    await process.input.getWriter().write('y\n');
+    expect(socket.sent).toContain('y\n');
+
+    socket.message('\u0000{"type":"exit","code":3}');
+    expect(await process.exit).toBe(3);
+    expect((await reader.read()).done).toBe(true);
+  });
+
+  it('starts an interactive bash with a terminal size for shells', async () => {
+    const { runtime } = setup();
+    await runtime.spawnShell({ terminal: { cols: 80, rows: 24 } });
+
+    expect(FakeSocket.all.at(-1)!.url).toBe(
+      `wss://bolt.microo.dev/runtime/sandboxes/sb1/exec?argv=${encodeURIComponent('["bash","-i"]')}&tty=1&cols=80&rows=24`,
+    );
+  });
+
+  it('turns port events into preview URLs', async () => {
+    const { runtime } = setup();
+    const port = vi.fn();
+    const ready = vi.fn();
+    runtime.on('port', port);
+    runtime.on('server-ready', ready);
+    await runtime.fs.readdir('.');
+
+    FakeSocket.all[0].message(JSON.stringify({ type: 'port', port: 5173, state: 'open' }));
+    await vi.waitFor(() =>
+      expect(port).toHaveBeenCalledWith(5173, 'open', 'https://p-sb1-5173.bolt.microo.dev/?__bolt_token=t'),
+    );
+    expect(ready).toHaveBeenCalledWith(5173, 'https://p-sb1-5173.bolt.microo.dev/?__bolt_token=t');
+
+    FakeSocket.all[0].message(JSON.stringify({ type: 'port', port: 5173, state: 'close' }));
+    await vi.waitFor(() => expect(port).toHaveBeenCalledWith(5173, 'close', expect.any(String)));
+  });
+
+  it('delivers watch events with file content, honouring excludes', async () => {
+    const { runtime } = setup();
+    const cb = vi.fn();
+    runtime.watchPaths({ include: ['/home/project/**'], exclude: ['**/package-lock.json'], includeContent: true }, cb);
+    await runtime.fs.readdir('.');
+
+    FakeSocket.all[0].message(
+      JSON.stringify({
+        type: 'watch',
+        events: [
+          { type: 'add_file', path: '/home/project/a.ts' },
+          { type: 'change', path: '/home/project/package-lock.json' },
+          { type: 'remove_file', path: '/home/project/old.ts' },
+        ],
+      }),
+    );
+
+    await vi.waitFor(() => expect(cb).toHaveBeenCalled());
+
+    const [events] = cb.mock.calls[0];
+    expect(events.map((e: { type: string; path: string }) => [e.type, e.path])).toEqual([
+      ['add_file', '/home/project/a.ts'],
+      ['remove_file', '/home/project/old.ts'],
+    ]);
+    expect(new TextDecoder().decode(events[0].buffer)).toBe('export {}');
+  });
+
+  it('surfaces a full service as RuntimeUnavailableError with its message', async () => {
+    const { runtime } = setup({ openStatus: 503 });
+
+    await expect(runtime.fs.readdir('.')).rejects.toThrow(
+      new RuntimeUnavailableError('All 3 sandboxes are busy. Try again in a few minutes.'),
+    );
+  });
+});
