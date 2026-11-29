@@ -174,6 +174,24 @@ describe('useChatHistory chat switching', () => {
     await waitFor(() => expect(getCachedSnapshot).toHaveBeenCalledWith({}, '1'));
   });
 
+  it('publishes the project metadata before restoring files (the Remote sandbox key comes from it)', async () => {
+    const files = { '/home/project/a.txt': { type: 'file' as const, content: 'x', isBinary: false } };
+    vi.mocked(getCachedSnapshot).mockResolvedValueOnce({ chatIndex: 'chat-r-assistant', files });
+    routeId = 'chat-r';
+
+    const useChatHistory = await importHook();
+    const { chatMetadata } = await import('./useChatHistory');
+    const keysSeenByWrites: (string | undefined)[] = [];
+    writeFile.mockImplementationOnce(async () => {
+      keysSeenByWrites.push(chatMetadata.get()?.runtimeKey);
+    });
+
+    const { result } = renderHook(() => useChatHistory());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    expect(keysSeenByWrites).toEqual(['key-r']);
+  });
+
   it('restores snapshot files and detects install and startup commands once per chat opening', async () => {
     const manifest = JSON.stringify({ scripts: { dev: 'vite' } });
 
