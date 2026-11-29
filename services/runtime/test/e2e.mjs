@@ -1,4 +1,5 @@
-// End-to-end check against a running runtime service: real sandbox, pip install, a Flask server, port event.
+// End-to-end check against a running runtime service: real sandbox, pip install, a Flask server, port event,
+// then a container deploy of it to https://e2e-flask.<apps domain> (set E2E_SKIP_DEPLOY=1 to skip).
 // Usage: RUNTIME_PROXY_SECRET=… node services/runtime/test/e2e.mjs [http://127.0.0.1:7070]
 import WebSocket from 'ws';
 
@@ -77,6 +78,29 @@ await Promise.race([portOpen, new Promise((_, reject) => setTimeout(() => reject
 step('list directory');
 const entries = await (await api('GET', `/runtime/sandboxes/${id}/fs/dir?path=.`)).json();
 if (!entries.some((e) => e.name === 'app.py' && e.type === 'file')) fail(`app.py missing from ${JSON.stringify(entries)}`);
+
+if (!process.env.E2E_SKIP_DEPLOY) {
+  const appsDomain = process.env.RUNTIME_APPS_DOMAIN ?? 'apps.microo.dev';
+  const appUrl = `https://e2e-flask.${appsDomain}/`;
+
+  step('deploy as a container');
+  await api('PUT', `/runtime/sandboxes/${id}/fs?path=requirements.txt`, 'flask\n');
+  const deployed = await fetch(`${base}/runtime/sandboxes/${id}/deploy`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ name: 'e2e-flask' }),
+  });
+  if (!deployed.ok) fail(`deploy → ${deployed.status} ${await deployed.text()}`);
+
+  step(`fetch ${appUrl} (public, real certificate)`);
+  const page = await fetch(appUrl).catch((e) => fail(`${appUrl}: ${e.cause?.message ?? e.message}`));
+  if (page.status !== 200 || (await page.text()) !== 'hi') fail(`${appUrl} → ${page.status}`);
+
+  step('remove the deployment');
+  await api('DELETE', '/runtime/deployments/e2e-flask');
+  const gone = await fetch(appUrl).catch(() => ({ status: 'no-connection' }));
+  if (gone.status !== 404) fail(`${appUrl} after removal → ${gone.status}`);
+}
 
 step('stop server and sandbox');
 server.ws.close();
