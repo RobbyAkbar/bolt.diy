@@ -131,7 +131,14 @@ export class DockerProvider implements SandboxProvider {
 
   async connect(id: string, port: number): Promise<Duplex> {
     const exec = await this.#docker.getContainer(containerName(id)).exec({
-      Cmd: ['socat', '-', `TCP:127.0.0.1:${port}`],
+      // Dev servers often bind `localhost` as IPv6 ::1 only (Vite on recent Node); fall back to it when IPv4 refuses.
+      Cmd: [
+        'sh',
+        '-c',
+        'if socat -u /dev/null TCP4:127.0.0.1:"$1",connect-timeout=1 2>/dev/null; then exec socat - TCP4:127.0.0.1:"$1"; else exec socat - TCP6:[::1]:"$1"; fi',
+        '_',
+        String(port),
+      ],
       AttachStdin: true,
       AttachStdout: true,
       AttachStderr: false,

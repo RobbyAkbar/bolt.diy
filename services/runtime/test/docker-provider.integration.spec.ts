@@ -113,6 +113,19 @@ describe.skipIf(!socketPath)('DockerProvider', () => {
     await server.kill();
   });
 
+  itDocker('connect() also reaches servers that only listen on ::1 (Vite binds localhost that way)', async () => {
+    const server = await provider.exec(id, ['python3', '-m', 'http.server', '8126', '--bind', '::1']);
+    await new Promise((r) => setTimeout(r, 1500));
+
+    const stream = await provider.connect(id, 8126);
+    let response = '';
+    stream.on('data', (chunk: Buffer) => (response += chunk.toString('utf8')));
+    stream.write('GET / HTTP/1.0\r\n\r\n');
+    await until(() => response.includes('HTTP/1.0 200'), 5000);
+    stream.destroy();
+    await server.kill();
+  });
+
   itDocker('kill() ends a running process quickly', async () => {
     const session = await provider.exec(id, ['sleep', '100']);
     const started = Date.now();
