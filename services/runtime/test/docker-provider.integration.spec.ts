@@ -43,6 +43,8 @@ describe.skipIf(!socketPath)('DockerProvider', () => {
     expect(info.HostConfig.Memory).toBe(1536 * 1024 * 1024);
     expect(info.HostConfig.PidsLimit).toBe(512);
     expect(info.HostConfig.Privileged).toBe(false);
+    // An init process reaps exited shells and tools; `sleep` as PID 1 would leave zombies behind.
+    expect(info.HostConfig.Init).toBe(true);
     expect(info.Mounts.map((m) => [m.Type, m.Name, m.Destination])).toEqual([
       ['volume', `bolt-sb-${id}-home`, '/home/project'],
     ]);

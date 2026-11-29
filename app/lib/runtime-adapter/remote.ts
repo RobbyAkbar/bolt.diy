@@ -216,7 +216,7 @@ export function createRemoteRuntime(options: Options): Runtime {
     });
   }
 
-  async function run(argv: string[], terminal?: TerminalSize): Promise<RuntimeProcess> {
+  async function run(argv: string[], terminal?: TerminalSize, interactiveShell = false): Promise<RuntimeProcess> {
     const { id } = await open();
     const size = terminal ? `&tty=1&cols=${terminal.cols}&rows=${terminal.rows}` : '';
 
@@ -231,6 +231,13 @@ export function createRemoteRuntime(options: Options): Runtime {
     const exit = new Promise<number>((resolve) => (resolveExit = resolve));
 
     let finished = false;
+
+    /*
+     * BoltShell sends Ctrl-C before each command and then waits for a prompt it may already have buffered.
+     * jsh shrugs that off; bash's readline throws away the typed-ahead characters (`npm` became `pm`).
+     * At an idle prompt Ctrl-C does nothing useful, so it is not forwarded there.
+     */
+    let idleAtPrompt = false;
 
     const output = new ReadableStream<string>({
       start(controller) {
@@ -255,6 +262,10 @@ export function createRemoteRuntime(options: Options): Runtime {
             return;
           }
 
+          if (interactiveShell && /\x1b\]654;(?:prompt|interactive)\x07/.test(text)) {
+            idleAtPrompt = true;
+          }
+
           if (!finished) {
             controller.enqueue(text);
           }
@@ -270,7 +281,19 @@ export function createRemoteRuntime(options: Options): Runtime {
 
     return {
       output,
-      input: new WritableStream<string>({ write: (chunk) => socket.send(chunk) }),
+      input: new WritableStream<string>({
+        write: (chunk) => {
+          if (interactiveShell && idleAtPrompt && chunk === '\x03') {
+            return;
+          }
+
+          if (/[\r\n]/.test(chunk)) {
+            idleAtPrompt = false;
+          }
+
+          socket.send(chunk);
+        },
+      }),
       exit,
       resize: ({ cols, rows }) => control({ type: 'resize', cols, rows }),
       kill: () => control({ type: 'kill' }),
@@ -282,7 +305,7 @@ export function createRemoteRuntime(options: Options): Runtime {
     workdir: WORKDIR,
     fs,
     spawn: (command, args = [], opts) => run([command, ...args], opts?.terminal),
-    spawnShell: (opts) => run(['bash', '-i'], opts?.terminal ?? { cols: 80, rows: 24 }),
+    spawnShell: (opts) => run(['bash', '-i'], opts?.terminal ?? { cols: 80, rows: 24 }, true),
     exec: (command) => run(['bash', '-lc', command]),
     watchPaths: (watchOptions, callback): Unsubscribe => {
       const watcher = { options: watchOptions, callback };
