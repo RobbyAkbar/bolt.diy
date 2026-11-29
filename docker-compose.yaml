@@ -105,7 +105,11 @@ services:
     build:
       context: services/runtime
     environment:
-      - RUNTIME_DOCKER_SOCKET=/sandbox/docker.sock
+      # Sandboxes are reached only through runtime-docker-guard, never the daemon socket itself.
+      - RUNTIME_DOCKER_SOCKET=/guard/docker.sock
+      # kata = a microVM per sandbox (services/runtime/host/kata/setup-kata-host.sh); empty = runc.
+      - RUNTIME_OCI_RUNTIME=${RUNTIME_OCI_RUNTIME:-}
+      - RUNTIME_SANDBOX_DNS=${RUNTIME_SANDBOX_DNS:-}
       - PORT=7070
       - RUNTIME_PREVIEW_DOMAIN=${RUNTIME_PREVIEW_DOMAIN:-bolt.microo.dev}
       # Deployed apps run on a second rootless daemon (`setup-sandbox-host.sh bolt-deploy`, /etc/bolt-deploy.env).
@@ -119,22 +123,53 @@ services:
     volumes:
       # Never let Docker create the path: at boot it may not exist yet, and a directory there breaks the
       # rootless daemon. The container just restarts until the socket appears.
-      - type: bind
-        source: '${RUNTIME_DOCKER_SOCKET_HOST:-/run/user/997/docker.sock}'
-        target: /sandbox/docker.sock
-        bind:
-          create_host_path: false
+      - runtime-guard:/guard
       - type: bind
         source: '${RUNTIME_DEPLOY_DOCKER_SOCKET_HOST:-/run/user/995/docker.sock}'
         target: /deploy/docker.sock
         bind:
           create_host_path: false
     group_add:
-      - '${RUNTIME_DOCKER_GID:-300987}'
       - '${RUNTIME_DEPLOY_DOCKER_GID:-400987}'
+    depends_on:
+      - runtime-docker-guard
     ports:
       # Loopback only until Caddy fronts it (phase 2b): identity is trusted from X-Auth-User.
       - '127.0.0.1:7070:7070'
     restart: unless-stopped
     profiles:
       - production
+
+  # Docker API proxy that only allows what sandboxes need (services/runtime/src/socket-guard.ts): no privileged
+  # containers, host mounts, builds or other runtimes. For the Kata daemon the raw socket would be host root.
+  runtime-docker-guard:
+    image: bolt-runtime:production
+    command: ['node', 'dist/socket-guard.js']
+    environment:
+      - GUARD_UPSTREAM_SOCKET=/sandbox/docker.sock
+      - GUARD_LISTEN_SOCKET=/guard/docker.sock
+      - RUNTIME_OCI_RUNTIME=${RUNTIME_OCI_RUNTIME:-}
+    volumes:
+      # Never let Docker create the path: at boot it may not exist yet, and a directory there breaks the
+      # rootless daemon. The container just restarts until the socket appears.
+      - type: bind
+        source: '${RUNTIME_DOCKER_SOCKET_HOST:-/run/user/997/docker.sock}'
+        target: /sandbox/docker.sock
+        bind:
+          create_host_path: false
+      - runtime-guard:/guard
+    group_add:
+      - '${RUNTIME_DOCKER_GID:-300987}'
+    network_mode: none
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    profiles:
+      - production
+
+volumes:
+  # Holds runtime-docker-guard's socket, shared with the runtime service only.
+  runtime-guard:
