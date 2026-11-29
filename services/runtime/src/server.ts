@@ -2,7 +2,10 @@ import { timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import type { Duplex } from 'node:stream';
 import { pathToFileURL } from 'node:url';
+import Docker from 'dockerode';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { DeployRequestError, createDeployService, type DeployService } from './deploy-service.js';
+import { DeployTarget } from './deploy-target.js';
 import { DockerProvider } from './docker-provider.js';
 import { CapacityError, NotFoundError, SandboxManager } from './manager.js';
 import { resolveProjectPath } from './parse.js';
@@ -19,6 +22,10 @@ export interface ServerOptions {
   /** The bolt origin. Browsers always send Origin on WebSockets and writes; anything else is cross-site. */
   allowedOrigin: string;
   now?: () => number;
+
+  /** Public apps at `<name>.<appsDomain>`; both unset means deploying is off. */
+  appsDomain?: string;
+  deploy?: Pick<DeployService, 'deploy' | 'list' | 'remove' | 'exists' | 'connect'>;
 }
 
 const PREVIEW_HEADERS = { 'cross-origin-resource-policy': 'cross-origin', 'cross-origin-embedder-policy': 'credentialless' };
@@ -75,6 +82,7 @@ class HttpError extends Error {
 }
 
 const SANDBOX_ROUTE = /^\/runtime\/sandboxes\/([0-9a-z]+)(\/.*)?$/;
+const DEPLOYMENT_ROUTE = /^\/runtime\/deployments\/([a-z0-9-]+)$/;
 const CONTROL = '\u0000';
 
 export interface ServerLimits {
@@ -176,8 +184,7 @@ export function createServer(
   const mintedPreviews = new Set<string>();
   const agents = new Map<string, http.Agent>();
 
-  const agentFor = (target: { id: string; port: number }) => {
-    const key = `${target.id}:${target.port}`;
+  const pooledAgent = (key: string, connect: () => Promise<Duplex>) => {
     let agent = agents.get(key);
 
     if (!agent) {
@@ -186,7 +193,7 @@ export function createServer(
         _options: unknown,
         done: (error: Error | null, socket?: import('node:net').Socket) => void,
       ) => {
-        provider.connect(target.id, target.port).then(
+        connect().then(
           (stream) => done(null, asSocket(stream)),
           (error) => done(error),
         );
@@ -195,6 +202,40 @@ export function createServer(
     }
 
     return agent;
+  };
+  const agentFor = (target: { id: string; port: number }) =>
+    pooledAgent(`${target.id}:${target.port}`, () => provider.connect(target.id, target.port));
+
+  const deployOf = () => {
+    if (!options.deploy || !options.appsDomain) {
+      throw new HttpError(503, 'Deploying is not configured');
+    }
+
+    return options.deploy;
+  };
+
+  /** The app name for `<name>.<appsDomain>`, if deploying is on. */
+  const appHost = (host: string | undefined) => {
+    const match = /^([a-z0-9-]+)\.(.+?)(?::\d+)?$/.exec(host?.toLowerCase() ?? '');
+
+    return options.deploy && match && match[2] === options.appsDomain ? match[1] : undefined;
+  };
+
+  // Pooled tunnels point at one container; a new version (or removal) must not reuse them.
+  const dropApp = (name: string) => {
+    agents.get(`app:${name}`)?.destroy();
+    agents.delete(`app:${name}`);
+  };
+
+  /** Public apps see their real Host; only the service's own headers are removed. */
+  const appHeaders = (req: http.IncomingMessage) => {
+    const headers: http.OutgoingHttpHeaders = Object.fromEntries(
+      Object.entries(req.headers).filter(([name]) => !HOP_HEADERS.has(name)),
+    );
+    headers['x-forwarded-host'] = req.headers.host;
+    headers['x-forwarded-proto'] = 'https';
+
+    return headers;
   };
 
   /** Claims from a link token or the cookie, valid for this host; the owner must still own the sandbox. */
@@ -301,11 +342,42 @@ export function createServer(
     req.pipe(proxied);
   }
 
-  async function upgradePreview(req: http.IncomingMessage, socket: Duplex, head: Buffer, url: URL, target: { id: string; port: number }) {
-    previewClaims(cookieValue(req.headers.cookie, COOKIE), target);
+  function handleApp(req: http.IncomingMessage, res: http.ServerResponse, name: string) {
+    const proxied = http.request({
+      method: req.method,
+      path: req.url,
+      headers: appHeaders(req),
+      agent: pooledAgent(`app:${name}`, () => deployOf().connect(name)),
+    });
+    proxied.on('response', (response) => {
+      const headers = { ...response.headers };
+      // Apps share microo.dev with bolt; they must not set cookies for the parent domain.
+      const setCookie = withoutCookieDomain(response.headers['set-cookie']);
 
-    const upstream = await provider.connect(target.id, target.port);
-    const headers = Object.entries(forwardedHeaders(req, target)).flatMap(([name, value]) =>
+      if (setCookie) {
+        headers['set-cookie'] = setCookie;
+      }
+
+      res.writeHead(response.statusCode ?? 502, headers);
+      response.pipe(res);
+    });
+    proxied.on('error', (error) => {
+      if (res.headersSent) {
+        return res.destroy();
+      }
+
+      if (error.message.startsWith('no app')) {
+        return res.writeHead(404, { 'content-type': 'text/plain' }).end(`No app named ${name}`);
+      }
+
+      console.error('[runtime] app', name, error.message);
+      res.writeHead(502, { 'content-type': 'text/plain' }).end(`${name} is not answering`);
+    });
+    req.pipe(proxied);
+  }
+
+  function tunnelUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, upstream: Duplex, forwarded: http.OutgoingHttpHeaders) {
+    const headers = Object.entries(forwarded).flatMap(([name, value]) =>
       (Array.isArray(value) ? value : [value]).map((v) => `${name}: ${v}`),
     );
     upstream.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers.join('\r\n')}\r\n\r\n`);
@@ -313,6 +385,11 @@ export function createServer(
     upstream.on('error', () => socket.destroy());
     socket.on('error', () => upstream.destroy());
     socket.pipe(upstream).pipe(socket);
+  }
+
+  async function upgradePreview(req: http.IncomingMessage, socket: Duplex, head: Buffer, url: URL, target: { id: string; port: number }) {
+    previewClaims(cookieValue(req.headers.cookie, COOKIE), target);
+    tunnelUpgrade(req, socket, head, await provider.connect(target.id, target.port), forwardedHeaders(req, target));
   }
 
   const wss = new WebSocketServer({ noServer: true });
@@ -356,6 +433,12 @@ export function createServer(
     const url = new URL(req.url ?? '/', 'http://runtime');
     assertProxied(req, url);
 
+    const app = appHost(req.headers.host);
+
+    if (app) {
+      return handleApp(req, res, app);
+    }
+
     const target = parsePreviewHost(req.headers.host, options.previewDomain);
 
     if (target) {
@@ -363,6 +446,12 @@ export function createServer(
     }
 
     if (url.pathname === '/runtime/tls-ask') {
+      const askedApp = appHost(url.searchParams.get('domain') ?? undefined);
+
+      if (askedApp) {
+        return send(res, (await deployOf().exists(askedApp)) ? 200 : 404, {});
+      }
+
       const host = parsePreviewHost(url.searchParams.get('domain') ?? undefined, options.previewDomain);
 
       return send(res, host && manager.has(host.id) && mintedPreviews.has(`${host.id}:${host.port}`) ? 200 : 404, {});
@@ -385,6 +474,19 @@ export function createServer(
       return send(res, 200, { ...(await manager.open(user, chatId)), previewDomain: options.previewDomain });
     }
 
+    if (url.pathname === '/runtime/deployments' && req.method === 'GET') {
+      return send(res, 200, await deployOf().list(userOf(req)));
+    }
+
+    const deployment = DEPLOYMENT_ROUTE.exec(url.pathname);
+
+    if (deployment && req.method === 'DELETE') {
+      await deployOf().remove(userOf(req), deployment[1]);
+      dropApp(deployment[1]);
+
+      return send(res, 204);
+    }
+
     const { user, id, rest } = sandboxOf(req, url);
     const ops = opsFor(id);
     const route = `${req.method} ${rest}`;
@@ -401,6 +503,13 @@ export function createServer(
         mintedPreviews.add(`${id}:${port}`);
 
         return send(res, 200, { url: `https://p-${id}-${port}.${options.previewDomain}${AUTH_PREFIX}${token}` });
+      }
+      case 'POST /deploy': {
+        const { name } = await json(req);
+        const result = await deployOf().deploy(user, id, typeof name === 'string' ? name : '');
+        dropApp(result.name);
+
+        return send(res, 200, result);
       }
       case 'DELETE ':
         await manager.stop(user, id);
@@ -436,6 +545,10 @@ export function createServer(
     handle(req, res).catch((error) => {
       if (error instanceof HttpError) {
         return send(res, error.status, { error: error.message, ...(error.code ? { code: error.code } : {}) });
+      }
+
+      if (error instanceof DeployRequestError) {
+        return send(res, error.status, { error: error.message, ...(error.logs !== undefined ? { logs: error.logs } : {}) });
       }
 
       if (error instanceof CapacityError) {
@@ -566,6 +679,16 @@ export function createServer(
     try {
       assertProxied(req, url);
 
+      const app = appHost(req.headers.host);
+
+      if (app) {
+        deployOf()
+          .connect(app)
+          .then((upstream) => tunnelUpgrade(req, socket, head, upstream, appHeaders(req)))
+          .catch((error) => refuseUpgrade(socket, error.message?.startsWith('no app') ? new HttpError(404, 'No such app') : error));
+        return;
+      }
+
       const target = parsePreviewHost(req.headers.host, options.previewDomain);
 
       if (target) {
@@ -643,10 +766,25 @@ export async function main() {
   const previewDomain = process.env.RUNTIME_PREVIEW_DOMAIN ?? 'bolt.microo.dev';
   // Previews live under the bolt host (p-….bolt.microo.dev), so the bolt origin follows from the preview domain.
   const allowedOrigin = process.env.RUNTIME_ALLOWED_ORIGIN ?? `https://${previewDomain}`;
+  const deploySocket = process.env.RUNTIME_DEPLOY_DOCKER_SOCKET;
+  let deploy: DeployService | undefined;
+
+  if (deploySocket) {
+    const target = new DeployTarget(new Docker({ socketPath: deploySocket }));
+    target.ensureEdge().catch((error) => console.error('[runtime] deploy edge', error));
+    deploy = createDeployService(
+      target,
+      { exec: (id, argv, opts) => provider.exec(id, argv, opts), ops: (id) => createSandboxOps(provider, id) },
+      { appsDomain: process.env.RUNTIME_APPS_DOMAIN ?? 'apps.microo.dev' },
+    );
+  }
+
   createServer(manager, (id) => createSandboxOps(provider, id), provider, DEFAULT_LIMITS, {
     proxySecret,
     previewDomain,
     allowedOrigin,
+    appsDomain: deploy ? (process.env.RUNTIME_APPS_DOMAIN ?? 'apps.microo.dev') : undefined,
+    deploy,
   }).listen(port, () =>
     console.log(`[runtime] listening on :${port}`),
   );

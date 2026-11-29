@@ -445,3 +445,118 @@ describe('runtime server', () => {
     });
   });
 });
+
+describe('deploy routes and app hosts', () => {
+  let server: ReturnType<typeof createServer>;
+  let app: nodeHttp.Server;
+  let base: string;
+  const deploy = {
+    deploy: vi.fn(async (_user: string, _id: string, name: string) => ({ url: `https://${name}.apps.microo.dev`, name, port: 80 })),
+    list: vi.fn(async () => [{ name: 'todo', url: 'https://todo.apps.microo.dev', port: 80, createdAt: 1, running: true }]),
+    remove: vi.fn(async () => undefined),
+    exists: vi.fn(async (name: string) => name === 'todo'),
+    connect: vi.fn(async (name: string) => {
+      if (name !== 'todo') {
+        throw new Error(`no app ${name}`);
+      }
+
+      return net.connect((app.address() as AddressInfo).port, '127.0.0.1');
+    }),
+  };
+  const manager = {
+    get: vi.fn((owner: string, id: string) => (owner === 'robby' && id === 'sb1' ? { id } : undefined)),
+    has: vi.fn(() => true),
+    touch: vi.fn(),
+  };
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    app = nodeHttp.createServer((req, res) => {
+      res.setHeader('set-cookie', 'sid=1; Domain=microo.dev; Path=/');
+      res.end(`app host=${req.headers.host} fwd=${req.headers['x-forwarded-host']} secret=${req.headers['x-runtime-proxy-secret'] ?? ''}`);
+    });
+    await new Promise<void>((r) => app.listen(0, '127.0.0.1', r));
+    server = createServer(manager as any, () => ({}) as any, {} as any, undefined, {
+      proxySecret: SECRET,
+      previewDomain: 'bolt.microo.dev',
+      allowedOrigin: ORIGIN,
+      appsDomain: 'apps.microo.dev',
+      deploy,
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    base = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterEach(async () => {
+    server.closeAllConnections();
+    app.closeAllConnections();
+    await new Promise((r) => server.close(r));
+    await new Promise((r) => app.close(r));
+  });
+
+  const call = (path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) =>
+    new Promise<{ status: number; headers: nodeHttp.IncomingHttpHeaders; body: string }>((resolve, reject) => {
+      const [hostname, port] = base.split(':');
+      const req = nodeHttp.request(
+        { hostname, port: Number(port), path, method: init.method ?? 'GET', headers: { 'x-runtime-proxy-secret': SECRET, ...init.headers } },
+        (res) => {
+          let body = '';
+          res.on('data', (c) => (body += c));
+          res.on('end', () => resolve({ status: res.statusCode!, headers: res.headers, body }));
+        },
+      );
+      req.on('error', reject);
+      req.end(init.body);
+    });
+  const bolt = { origin: ORIGIN, 'x-auth-user': 'robby' };
+
+  it('deploys from an owned sandbox only with login and the bolt origin', async () => {
+    const body = JSON.stringify({ name: 'todo' });
+
+    expect((await call('/runtime/sandboxes/sb1/deploy', { method: 'POST', headers: { 'x-auth-user': 'robby' }, body })).status).toBe(403);
+    expect((await call('/runtime/sandboxes/sb1/deploy', { method: 'POST', headers: { origin: ORIGIN }, body })).status).toBe(401);
+    expect((await call('/runtime/sandboxes/sb1/deploy', { method: 'POST', headers: { ...bolt, 'x-auth-user': 'erik' }, body })).status).toBe(404);
+
+    const ok = await call('/runtime/sandboxes/sb1/deploy', { method: 'POST', headers: bolt, body });
+    expect(ok.status).toBe(200);
+    expect(JSON.parse(ok.body)).toEqual({ url: 'https://todo.apps.microo.dev', name: 'todo', port: 80 });
+    expect(deploy.deploy).toHaveBeenCalledWith('robby', 'sb1', 'todo');
+  });
+
+  it('passes deploy failures through with their status and logs', async () => {
+    const { DeployRequestError } = await import('../src/deploy-service.js');
+    deploy.deploy.mockRejectedValueOnce(new DeployRequestError(422, 'Build failed', 'npm ERR!'));
+
+    const res = await call('/runtime/sandboxes/sb1/deploy', { method: 'POST', headers: bolt, body: '{"name":"todo"}' });
+    expect(res.status).toBe(422);
+    expect(JSON.parse(res.body)).toEqual({ error: 'Build failed', logs: 'npm ERR!' });
+  });
+
+  it('lists and removes the user’s deployments', async () => {
+    expect(JSON.parse((await call('/runtime/deployments', { headers: bolt })).body)).toHaveLength(1);
+    expect(deploy.list).toHaveBeenCalledWith('robby');
+    expect((await call('/runtime/deployments/todo', { method: 'DELETE', headers: bolt })).status).toBe(204);
+    expect(deploy.remove).toHaveBeenCalledWith('robby', 'todo');
+    expect((await call('/runtime/deployments/todo', { method: 'DELETE', headers: { 'x-auth-user': 'robby' } })).status).toBe(403);
+  });
+
+  it('proxies a public app host with its real Host and without the proxy secret or parent-domain cookies', async () => {
+    const res = await call('/', { headers: { host: 'todo.apps.microo.dev' } });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toBe('app host=todo.apps.microo.dev fwd=todo.apps.microo.dev secret=');
+    expect(res.headers['set-cookie']).toEqual(['sid=1; Path=/']);
+    expect(deploy.connect).toHaveBeenCalledWith('todo');
+  });
+
+  it('404s unknown app hosts and answers the TLS hook only for existing apps', async () => {
+    expect((await call('/', { headers: { host: 'nope.apps.microo.dev' } })).status).toBe(404);
+    expect((await call('/runtime/tls-ask?domain=todo.apps.microo.dev')).status).toBe(200);
+    expect((await call('/runtime/tls-ask?domain=nope.apps.microo.dev')).status).toBe(404);
+    expect((await call('/runtime/tls-ask?domain=todo.evil.dev')).status).toBe(404);
+  });
+
+  it('still requires the proxy secret for app hosts', async () => {
+    expect((await call('/', { headers: { host: 'todo.apps.microo.dev', 'x-runtime-proxy-secret': 'wrong' } })).status).toBe(403);
+  });
+});
