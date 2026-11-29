@@ -26,6 +26,8 @@ blocked() {
 host_ip=$(hostname -I | cut -d' ' -f1)
 ts_ip=$(ip -4 -o addr show tailscale0 2>/dev/null | awk '{print $4}' | cut -d/ -f1)
 blocked "http://169.254.169.254/"
+# Azure wireserver: a public address, so the private-range rules alone do not cover it.
+blocked "http://168.63.129.16/"
 for ip in "$host_ip" 10.0.2.2 172.17.0.1 ${ts_ip:+"$ts_ip"}; do blocked "http://$ip:22/"; done
 
 if sudo -u "$U" docker -H unix:///var/run/docker.sock ps >/dev/null 2>&1; then
