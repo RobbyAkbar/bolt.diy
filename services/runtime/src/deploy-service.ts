@@ -57,7 +57,10 @@ export function createDeployService(
 
   async function deploy(user: string, sandboxId: string, name: string) {
     if (!APP_NAME.test(name) || RESERVED.has(name)) {
-      throw new DeployRequestError(400, 'Use 3-40 lowercase letters, digits or dashes (not at the ends), and not a reserved name');
+      throw new DeployRequestError(
+        400,
+        'Use 3-40 lowercase letters, digits or dashes (not at the ends), and not a reserved name',
+      );
     }
 
     if (inFlight.has(name)) {
@@ -105,7 +108,10 @@ export function createDeployService(
         dockerfile = generated.dockerfile;
       }
 
-      const env = { ...parseDotenv((await text(ops, '.env')) ?? ''), ...parseDotenv((await text(ops, '.env.local')) ?? '') };
+      const env = {
+        ...parseDotenv((await text(ops, '.env')) ?? ''),
+        ...parseDotenv((await text(ops, '.env.local')) ?? ''),
+      };
 
       // shortcut: tar output is buffered without backpressure (bounded by the target's 200 MiB limit).
       const session = await sandbox.exec(sandboxId, ['sh', '-c', TAR, dockerfile]);
@@ -133,7 +139,13 @@ export function createDeployService(
   async function list(user: string) {
     return (await target.list())
       .filter((a) => a.owner === user)
-      .map((a) => ({ name: a.name, url: `https://${a.name}.${opts.appsDomain}`, port: a.port, createdAt: a.createdAt, running: a.running }));
+      .map((a) => ({
+        name: a.name,
+        url: `https://${a.name}.${opts.appsDomain}`,
+        port: a.port,
+        createdAt: a.createdAt,
+        running: a.running,
+      }));
   }
 
   async function remove(user: string, name: string) {

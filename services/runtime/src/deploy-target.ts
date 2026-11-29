@@ -190,7 +190,14 @@ export class DeployTarget {
     }
 
     const images = await this.#docker.listImages({ filters: { label: [`bolt.app=${name}`] } });
-    await Promise.all(images.map((i) => this.#docker.getImage(i.Id).remove({ force: true }).catch(() => undefined)));
+    await Promise.all(
+      images.map((i) =>
+        this.#docker
+          .getImage(i.Id)
+          .remove({ force: true })
+          .catch(() => undefined),
+      ),
+    );
   }
 
   async connect(name: string): Promise<Duplex> {
@@ -330,7 +337,7 @@ export class DeployTarget {
       // Non-TTY logs are multiplexed: 8-byte header (stream, 0, 0, 0, size BE32) per frame.
       let text = '';
 
-      for (let i = 0; i + 8 <= raw.length; ) {
+      for (let i = 0; i + 8 <= raw.length;) {
         const size = raw.readUInt32BE(i + 4);
         text += raw.subarray(i + 8, i + 8 + size).toString('utf8');
         i += 8 + size;

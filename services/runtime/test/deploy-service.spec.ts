@@ -2,7 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { DeployError, type AppInfo } from '../src/deploy-target.js';
 import { DeployRequestError, createDeployService, parseDotenv } from '../src/deploy-service.js';
 
-const app = (name: string, owner: string): AppInfo => ({ name, owner, port: 80, image: 'i', createdAt: 1, running: true });
+const app = (name: string, owner: string): AppInfo => ({
+  name,
+  owner,
+  port: 80,
+  image: 'i',
+  createdAt: 1,
+  running: true,
+});
 
 function setup(opts: { apps?: AppInfo[]; files?: Record<string, string>; deploy?: () => Promise<AppInfo> } = {}) {
   const files = opts.files ?? { 'index.html': '<h1>hi</h1>' };
@@ -36,13 +43,23 @@ function setup(opts: { apps?: AppInfo[]; files?: Record<string, string>; deploy?
   return { service, target, exec };
 }
 
-const status = (promise: Promise<unknown>) => promise.then(() => 0, (e: DeployRequestError) => e.status);
+const status = (promise: Promise<unknown>) =>
+  promise.then(
+    () => 0,
+    (e: DeployRequestError) => e.status,
+  );
 
 describe('deploy service', () => {
   it('deploys a static project with a default Dockerfile, excluding secrets from the context', async () => {
-    const { service, target, exec } = setup({ files: { 'index.html': 'x', '.env': 'API_KEY="s3cret"\n# note\nexport MODE=prod' } });
+    const { service, target, exec } = setup({
+      files: { 'index.html': 'x', '.env': 'API_KEY="s3cret"\n# note\nexport MODE=prod' },
+    });
 
-    expect(await service.deploy('robby', 'sb1', 'todo')).toEqual({ url: 'https://todo.apps.microo.dev', name: 'todo', port: 80 });
+    expect(await service.deploy('robby', 'sb1', 'todo')).toEqual({
+      url: 'https://todo.apps.microo.dev',
+      name: 'todo',
+      port: 80,
+    });
 
     const argv = (exec.mock.calls[0] as unknown as [string, string[]])[1];
     expect(argv.join(' ')).toContain('--exclude=node_modules --exclude=.git --exclude=.env');
@@ -101,7 +118,10 @@ describe('deploy service', () => {
       },
     });
 
-    await expect(service.deploy('robby', 'sb1', 'todo')).rejects.toMatchObject({ status: 422, logs: 'npm ERR! missing script' });
+    await expect(service.deploy('robby', 'sb1', 'todo')).rejects.toMatchObject({
+      status: 422,
+      logs: 'npm ERR! missing script',
+    });
   });
 
   it('lists and removes only the user’s own apps', async () => {
