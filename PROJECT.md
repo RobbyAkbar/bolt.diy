@@ -1,6 +1,6 @@
-# bolt.diy architecture
+# RakIT architecture
 
-bolt.diy is a browser-based AI development workspace. The web application coordinates chat, model requests, project files, and integrations; generated application code runs in a WebContainer in the user's browser.
+RakIT (based on bolt.diy) is a browser-based AI development workspace. The web application coordinates chat, model requests, project files, and integrations; generated application code runs in a WebContainer in the user's browser.
 
 ## System overview
 

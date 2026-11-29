@@ -45,11 +45,11 @@ const MARKETPLACE_URL = 'https://github.com/dustinwloring1988/bolt-marketplace';
 const CATEGORIES = pluginCategorySchema.options;
 
 const buttonClass =
-  'inline-flex appearance-none items-center justify-center gap-2 rounded-lg border border-bolt-elements-borderColor bg-transparent px-3 py-2 text-sm font-medium text-bolt-elements-textPrimary transition-colors hover:bg-bolt-elements-background-depth-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex appearance-none items-center justify-center gap-2 rounded-lg border border-bolt-elements-borderColor bg-transparent px-3 py-2 text-sm font-medium text-bolt-elements-textPrimary transition-colors hover:bg-bolt-elements-background-depth-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 disabled:cursor-not-allowed disabled:opacity-50';
 const primaryButtonClass =
-  'inline-flex appearance-none items-center justify-center gap-2 rounded-lg border border-purple-500 bg-purple-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-purple-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex appearance-none items-center justify-center gap-2 rounded-lg border border-accent-500 bg-accent-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 disabled:cursor-not-allowed disabled:opacity-50';
 const inputClass =
-  'w-full rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 py-2 text-sm text-bolt-elements-textPrimary outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-500/20';
+  'w-full rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 py-2 text-sm text-bolt-elements-textPrimary outline-none focus:border-accent-500 focus:ring-2 focus:ring-accent-500/20';
 
 function ErrorMessage({ message }: { message: string }) {
   return (
@@ -81,13 +81,13 @@ function PluginCard({
   const manifest = plugin.manifest;
 
   return (
-    <article className="flex min-h-[220px] flex-col rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-4 transition-colors hover:border-purple-500/50">
+    <article className="flex min-h-[220px] flex-col rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-4 transition-colors hover:border-accent-500/50">
       <button
         type="button"
         onClick={onOpen}
-        className="flex flex-1 appearance-none items-start gap-3 border-0 bg-transparent text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+        className="flex flex-1 appearance-none items-start gap-3 border-0 bg-transparent text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
       >
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-purple-500/20 bg-purple-500/10 text-purple-400">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-accent-500/20 bg-accent-500/10 text-accent-400">
           <Blocks className="h-5 w-5" />
         </span>
         <span className="min-w-0">
@@ -151,7 +151,7 @@ export default function PluginTab() {
     id: 'boltdiy.text-utilities',
     name: 'Text Utilities',
     description: 'Count and transform text with deterministic tools.',
-    publisher: 'Bolt.diy',
+    publisher: 'RakIT',
     license: 'MIT',
     category: 'Productivity',
     version: '1.0.0',
@@ -370,10 +370,10 @@ export default function PluginTab() {
         <>
           <header className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-purple-400">Extensions</p>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent-400">Extensions</p>
               <h2 className="mt-1 text-2xl font-semibold text-bolt-elements-textPrimary">Plugin Marketplace</h2>
               <p className="mt-1 max-w-2xl text-sm text-bolt-elements-textSecondary">
-                Discover and manage reviewed plugins from the Bolt marketplace.
+                Discover and manage reviewed plugins from the RakIT marketplace.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -424,7 +424,7 @@ export default function PluginTab() {
               >
                 {label}
                 {id === 'updates' && updates.length > 0 ? (
-                  <span className="ml-2 rounded-full bg-purple-500/20 px-1.5 py-0.5 text-xs text-purple-300">
+                  <span className="ml-2 rounded-full bg-accent-500/20 px-1.5 py-0.5 text-xs text-accent-300">
                     {updates.length}
                   </span>
                 ) : null}
@@ -708,13 +708,13 @@ function PluginDetails({
       <button
         type="button"
         onClick={onBack}
-        className="inline-flex appearance-none items-center gap-1 rounded-md border-0 bg-transparent px-2 py-1 text-sm font-medium text-bolt-elements-textSecondary transition-colors hover:text-bolt-elements-textPrimary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+        className="inline-flex appearance-none items-center gap-1 rounded-md border-0 bg-transparent px-2 py-1 text-sm font-medium text-bolt-elements-textSecondary transition-colors hover:text-bolt-elements-textPrimary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
       >
         <ChevronLeft className="h-4 w-4" /> {installed ? 'Installed Plugins' : 'Marketplace'}
       </button>
       <header className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-5">
         <div className="flex gap-4">
-          <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-purple-500/10 text-purple-400">
+          <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-accent-500/10 text-accent-400">
             <Blocks className="h-7 w-7" />
           </span>
           <div>
@@ -735,7 +735,7 @@ function PluginDetails({
                 disabled={busy}
                 aria-label={`${installed.enabled ? 'Disable' : 'Enable'} ${manifest.name}`}
                 onChange={(event) => onEnabled(event.target.checked)}
-                className="h-4 w-4 accent-purple-500"
+                className="h-4 w-4 accent-accent-500"
               />
             </label>
             <button type="button" onClick={onUninstall} disabled={busy} className={buttonClass}>
@@ -755,7 +755,7 @@ function PluginDetails({
             onClick={() => setDetailTab(tab)}
             aria-current={detailTab === tab ? 'page' : undefined}
             className={classNames(
-              'appearance-none rounded-lg border px-3 py-1.5 text-sm font-medium capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500',
+              'appearance-none rounded-lg border px-3 py-1.5 text-sm font-medium capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500',
               detailTab === tab
                 ? 'border-bolt-elements-borderColorActive bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent'
                 : 'border-bolt-elements-borderColor bg-transparent text-bolt-elements-textSecondary hover:border-bolt-elements-borderColorActive hover:text-bolt-elements-textPrimary',
@@ -875,7 +875,7 @@ function PluginDetails({
                     disabled={busy}
                     aria-label={`Enable ${tool} tool`}
                     onChange={(event) => onToolEnabled(tool, event.target.checked)}
-                    className="h-4 w-4 accent-purple-500"
+                    className="h-4 w-4 accent-accent-500"
                   />
                 </label>
               );
@@ -951,10 +951,10 @@ function DeveloperWizard({
     <div className="space-y-5">
       <header className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-purple-400">Extensions</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent-400">Extensions</p>
           <h2 className="mt-1 text-2xl font-semibold text-bolt-elements-textPrimary">Develop Plugin</h2>
           <p className="mt-1 text-sm text-bolt-elements-textSecondary">
-            Create a validated draft for a supported Bolt adapter.
+            Create a validated draft for a supported RakIT adapter.
           </p>
         </div>
         <button type="button" onClick={onCancel} className={buttonClass}>
@@ -969,7 +969,7 @@ function DeveloperWizard({
             className={classNames(
               'rounded-lg border px-3 py-2 text-xs',
               step === index
-                ? 'border-purple-500/50 bg-purple-500/10 text-purple-300'
+                ? 'border-accent-500/50 bg-accent-500/10 text-accent-300'
                 : 'border-bolt-elements-borderColor text-bolt-elements-textSecondary',
             )}
           >
@@ -1087,7 +1087,7 @@ function DeveloperWizard({
                     )
                   }
                 />{' '}
-                <Wrench className="h-4 w-4 text-purple-400" />
+                <Wrench className="h-4 w-4 text-accent-400" />
                 <span className="capitalize">
                   {tool === 'count' ? 'Count words, characters, and lines' : 'Transform text'}
                 </span>

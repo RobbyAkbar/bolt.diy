@@ -225,7 +225,7 @@ export default function GitLabTab() {
       </motion.div>
 
       <p className="text-sm text-bolt-elements-textSecondary">
-        Connect your GitLab account to access projects and manage your repositories directly from bolt.diy
+        Connect your GitLab account to access projects and manage your repositories directly from RakIT
       </p>
 
       {/* Connection Card */}

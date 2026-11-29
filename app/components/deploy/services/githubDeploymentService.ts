@@ -247,7 +247,7 @@ export class GitHubDeploymentService implements DeploymentService<GitHubReposito
     const { data: newCommit } = await octokit.git.createCommit({
       owner: connection.user.login,
       repo: repoName,
-      message: `Deploy from Bolt.diy`,
+      message: `Deploy from RakIT`,
       tree: newTree.sha,
       parents: [latestCommitSha],
     });

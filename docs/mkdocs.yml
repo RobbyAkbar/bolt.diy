@@ -1,13 +1,20 @@
-site_name: bolt.diy Docs
+site_name: RakIT Docs
+site_description: Documentation for RakIT, a service of the Agentic AI Factory platform (based on bolt.diy)
+# Built into public/docs by the Dockerfile and served by the app itself, so keep links as plain .html files.
+use_directory_urls: false
 site_dir: ../site
 theme:
   name: material
   palette:
     - scheme: default
+      primary: deep orange
+      accent: orange
       toggle:
         icon: material/toggle-switch-off-outline
         name: Switch to dark mode
     - scheme: slate
+      primary: deep orange
+      accent: orange
       toggle:
         icon: material/toggle-switch
         name: Switch to light mode
@@ -29,27 +36,19 @@ theme:
     # - content.code.annotate
   icon:
     repo: fontawesome/brands/github
-  # logo: assets/logo.png
-  # favicon: assets/logo.png
-repo_name: bolt.diy
-repo_url: https://github.com/stackblitz-labs/bolt.diy
+  logo: assets/logo.svg
+  favicon: assets/favicon.svg
+repo_name: RakIT
+repo_url: https://github.com/RobbyAkbar/bolt.diy
 edit_uri: ''
+copyright: RakIT by Agentic AI Factory, based on bolt.diy (MIT License)
 
 extra:
   generator: false
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/stackblitz-labs/bolt.diy
-      name: bolt.diy
-    - icon: fontawesome/brands/discourse
-      link: https://thinktank.ottomator.ai/
-      name: bolt.diy Discourse
-    - icon: fontawesome/brands/x-twitter
-      link: https://x.com/bolt_diy
-      name: bolt.diy on X
-    - icon: fontawesome/brands/bluesky
-      link: https://bsky.app/profile/bolt.diy
-      name: bolt.diy on Bluesky
+      link: https://github.com/RobbyAkbar/bolt.diy
+      name: RakIT on GitHub
 
 extra_javascript:
   - javascripts/theme-sync.js

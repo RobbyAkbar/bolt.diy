@@ -144,7 +144,7 @@ describe('agent provider recovery', () => {
                 controller.enqueue({ type: 'tool-call', toolCallId: 'plan', toolName: 'agent_plan', input: '{}' });
                 finish(controller, true);
               } else {
-                expect(params.prompt[0].content).toContain('Bolt can validate and recover that call.');
+                expect(params.prompt[0].content).toContain('RakIT can validate and recover that call.');
                 controller.enqueue({ type: 'text-start', id: 'plan-json' });
                 controller.enqueue({
                   type: 'text-delta',

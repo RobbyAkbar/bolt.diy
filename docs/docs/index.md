@@ -1,8 +1,8 @@
-# Welcome to bolt.diy
+# Welcome to RakIT
 
-bolt.diy is an open-source AI developer workspace for building web applications in the browser. Choose a model provider for each prompt, work with project files in the integrated editor and terminal, and preview the running app. The application supports 22+ cloud and local providers. OpenRouter, Anthropic, OpenAI, and Google are enabled by default; enable and configure other providers under **Settings → Providers**.
+RakIT (*Rancang · Analisis · Kode · Integrasi · Terbit*, Rapid Agentic Kit for IT) is a service of the Agentic AI Factory platform: an AI developer workspace for building web applications in the browser. Choose a model provider for each prompt, work with project files in the integrated editor and terminal, and preview the running app. The application supports 22+ cloud and local providers. OpenRouter, Anthropic, OpenAI, and Google are enabled by default; enable and configure other providers under **Settings → Providers**.
 
-For the current feature summary and command reference, see the [repository README](https://github.com/stackblitz-labs/bolt.diy#bolt-diy). For setup troubleshooting, see the [FAQ](FAQ.md).
+For the current feature summary and command reference, see the [repository README](https://github.com/RobbyAkbar/bolt.diy/blob/dev/README.md#rakit). For setup troubleshooting, see the [FAQ](FAQ.md).
 
 ## Features
 
@@ -25,13 +25,13 @@ For the current feature summary and command reference, see the [repository READM
 - pnpm **9.15.9 or later**
 - Docker, if you plan to use the container setup
 
-The supported Node.js and pnpm versions are defined in [`package.json`](https://github.com/stackblitz-labs/bolt.diy/blob/main/package.json).
+The supported Node.js and pnpm versions are defined in [`package.json`](https://github.com/RobbyAkbar/bolt.diy/blob/dev/package.json).
 
 ### Clone and install
 
 ```bash
-git clone https://github.com/stackblitz-labs/bolt.diy.git
-cd bolt.diy
+git clone https://github.com/RobbyAkbar/bolt.diy.git rakit
+cd rakit
 pnpm install
 ```
 
@@ -52,7 +52,7 @@ LMSTUDIO_API_BASE_URL=http://127.0.0.1:1234
 
 In the app, enable a provider under **Settings → Providers**. Select it in the chat composer, choose **Edit API Key**, enter the key, and save. Keys entered in the UI are stored in JavaScript-accessible browser cookies and sent to the application server with requests; protect browser access and use HTTPS for remote deployments. A key status indicator means a key is set, not that the provider has validated it.
 
-For OpenRouter's free router, select **OpenRouter** as the provider and **Free Models Router** (`openrouter/free`) as the model. Model availability and rate limits are controlled by OpenRouter. For Ollama or LM Studio running on the host while bolt.diy runs in Docker, use a host-reachable endpoint such as `host.docker.internal`; `127.0.0.1` inside the container refers to the container itself.
+For OpenRouter's free router, select **OpenRouter** as the provider and **Free Models Router** (`openrouter/free`) as the model. Model availability and rate limits are controlled by OpenRouter. For Ollama or LM Studio running on the host while RakIT runs in Docker, use a host-reachable endpoint such as `host.docker.internal`; `127.0.0.1` inside the container refers to the container itself.
 
 Never commit `.env.local` or `.env` files. Docker Compose uses `.env` for variable substitution and passes both `.env` and `.env.local` to the container. After configuring `.env.local`, run `./scripts/setup-env.sh` or copy it to `.env`; repeat this after changing `.env.local`.
 
@@ -72,13 +72,13 @@ Configure the environment files as described above, then run:
 docker compose --profile development up
 ```
 
-For production image builds, use `pnpm run dockerbuild:prod` and `docker compose --profile production up`. See the repository [Docker Compose configuration](https://github.com/stackblitz-labs/bolt.diy/blob/main/docker-compose.yaml) for the available services and ports.
+For production image builds, use `pnpm run dockerbuild:prod` and `docker compose --profile production up`. See the repository [Docker Compose configuration](https://github.com/RobbyAkbar/bolt.diy/blob/dev/docker-compose.yaml) for the available services and ports.
 
 ## Working with projects
 
-Describe the framework or stack you want in your first prompt. When a matching starter is available, bolt.diy can import it and then continue implementing your request. A starter is only a starting point: review the generated files and check that the app runs in the preview.
+Describe the framework or stack you want in your first prompt. When a matching starter is available, RakIT can import it and then continue implementing your request. A starter is only a starting point: review the generated files and check that the app runs in the preview.
 
-You can select configured MCP tools from the attachment menu beside the prompt composer. To use Supabase, connect the service and select a project in the chat interface before asking bolt.diy to work with it.
+You can select configured MCP tools from the attachment menu beside the prompt composer. To use Supabase, connect the service and select a project in the chat interface before asking RakIT to work with it.
 
 Project import, push, and deployment options depend on the service connection and project compatibility. Manage service connections under **Settings → Integrations → Connectors**. Use the in-app deployment flow for provider-specific instructions and status.
 
@@ -103,11 +103,11 @@ Common commands from the repository root:
 | `pnpm run dockerbuild:prod` | Build the production Docker image |
 | `pnpm run deploy` | Build and deploy to Cloudflare Workers |
 
-For contribution steps, see the [Contributing Guide](CONTRIBUTING.md). For the full set of scripts, consult [`package.json`](https://github.com/stackblitz-labs/bolt.diy/blob/main/package.json).
+For contribution steps, see the [Contributing Guide](CONTRIBUTING.md). For the full set of scripts, consult [`package.json`](https://github.com/RobbyAkbar/bolt.diy/blob/dev/package.json).
 
 ## Support
 
 - [FAQ and troubleshooting](FAQ.md)
-- [GitHub issues](https://github.com/stackblitz-labs/bolt.diy/issues)
-- [bolt.diy community](https://thinktank.ottomator.ai/c/bolt-diy/17)
-- [Repository README](https://github.com/stackblitz-labs/bolt.diy#bolt-diy)
+- [GitHub issues](https://github.com/RobbyAkbar/bolt.diy/issues)
+- [Upstream project: bolt.diy](https://github.com/stackblitz-labs/bolt.diy) (RakIT is based on it; not affiliated with StackBlitz)
+- [Repository README](https://github.com/RobbyAkbar/bolt.diy/blob/dev/README.md#rakit)
