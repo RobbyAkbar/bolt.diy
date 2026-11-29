@@ -107,6 +107,9 @@ services:
     environment:
       - RUNTIME_DOCKER_SOCKET=/sandbox/docker.sock
       - PORT=7070
+      # Shared with Caddy, which adds it to every request it forwards; the service refuses requests without it.
+      - RUNTIME_PROXY_SECRET=${RUNTIME_PROXY_SECRET:?set RUNTIME_PROXY_SECRET in .env}
+      - RUNTIME_PREVIEW_DOMAIN=${RUNTIME_PREVIEW_DOMAIN:-bolt.microo.dev}
     volumes:
       # Never let Docker create the path: at boot it may not exist yet, and a directory there breaks the
       # rootless daemon. The container just restarts until the socket appears.
