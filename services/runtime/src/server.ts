@@ -289,7 +289,9 @@ export function createServer(
       res.writeHead(response.statusCode ?? 502, headers);
       response.pipe(res);
     });
-    proxied.on('error', () => {
+    proxied.on('error', (error) => {
+      console.error('[runtime] preview', `${target.id}:${target.port}`, error.message);
+
       if (!res.headersSent) {
         send(res, 502, { error: `Nothing is answering on port ${target.port} yet` });
       } else {
