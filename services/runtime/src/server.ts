@@ -21,7 +21,7 @@ export interface ServerOptions {
   previewDomain: string;
 
   /** The bolt origin. Browsers always send Origin on WebSockets and writes; anything else is cross-site. */
-  /** Pages allowed to write and open sockets (bolt.microo.dev and rakit.microo.dev during the rename). */
+  /** Pages allowed to write and open sockets (defaults to the app host the preview domain hangs off). */
   allowedOrigins: string[];
   now?: () => number;
 
@@ -315,7 +315,7 @@ export function createServer(
     return headers;
   };
 
-  // Previews share the site with bolt.microo.dev; an app must not plant cookies on it.
+  // Previews share the site with rakit.microo.dev; an app must not plant cookies on it.
   const withoutCookieDomain = (setCookie: string[] | undefined) =>
     setCookie?.map((cookie) => cookie.replace(/;\s*domain=[^;]*/gi, ''));
 
@@ -848,7 +848,9 @@ export async function main() {
   }
 
   const ociRuntime = process.env.RUNTIME_OCI_RUNTIME || undefined;
-  const dns = process.env.RUNTIME_SANDBOX_DNS?.split(',').map((ns) => ns.trim()).filter(Boolean);
+  const dns = process.env.RUNTIME_SANDBOX_DNS?.split(',')
+    .map((ns) => ns.trim())
+    .filter(Boolean);
   const provider = new DockerProvider(socketPath, { ociRuntime, dns });
   console.log(`[runtime] sandboxes run on ${ociRuntime ?? 'the daemon default runtime (runc)'}`);
   const manager = new SandboxManager(provider, {
@@ -875,8 +877,8 @@ export async function main() {
     throw new Error('RUNTIME_PROXY_SECRET (at least 32 characters) is required');
   }
 
-  const previewDomain = process.env.RUNTIME_PREVIEW_DOMAIN ?? 'bolt.microo.dev';
-  // Previews live under the bolt host (p-….bolt.microo.dev), so the bolt origin follows from the preview domain.
+  const previewDomain = process.env.RUNTIME_PREVIEW_DOMAIN ?? 'rakit.microo.dev';
+  // Previews live under the app host (p-….rakit.microo.dev), so the app origin follows from the preview domain.
   // Comma-separated; defaults to the bolt host that the preview domain hangs off.
   const allowedOrigins = (process.env.RUNTIME_ALLOWED_ORIGIN ?? `https://${previewDomain}`)
     .split(',')

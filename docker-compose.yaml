@@ -123,9 +123,7 @@ services:
       - RUNTIME_OCI_RUNTIME=${RUNTIME_OCI_RUNTIME:-}
       - RUNTIME_SANDBOX_DNS=${RUNTIME_SANDBOX_DNS:-}
       - PORT=7070
-      - RUNTIME_PREVIEW_DOMAIN=${RUNTIME_PREVIEW_DOMAIN:-bolt.microo.dev}
-      # Comma-separated pages allowed to drive the runtime (both hosts while bolt.microo.dev moves to rakit.microo.dev).
-      - RUNTIME_ALLOWED_ORIGIN=${RUNTIME_ALLOWED_ORIGIN:-https://bolt.microo.dev,https://rakit.microo.dev}
+      - RUNTIME_PREVIEW_DOMAIN=${RUNTIME_PREVIEW_DOMAIN:-rakit.microo.dev}
       # Deployed apps run on a second rootless daemon (`setup-sandbox-host.sh bolt-deploy`, /etc/bolt-deploy.env).
       - RUNTIME_DEPLOY_DOCKER_SOCKET=/deploy/docker.sock
       - RUNTIME_APPS_DOMAIN=${RUNTIME_APPS_DOMAIN:-apps.microo.dev}
