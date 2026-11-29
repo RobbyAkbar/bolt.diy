@@ -54,6 +54,8 @@ export class DockerProvider implements SandboxProvider {
           Memory: spec.memoryBytes,
           PidsLimit: spec.pidsLimit,
           Privileged: false,
+          // Reaps exited shells and tools; `sleep` as PID 1 would leave zombies behind.
+          Init: true,
           Mounts: [{ Type: 'volume', Source: volumeName(spec.id), Target: WORKDIR }],
           NetworkMode: networkName(spec.id),
         },

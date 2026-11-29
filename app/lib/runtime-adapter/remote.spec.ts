@@ -204,6 +204,28 @@ describe('createRemoteRuntime', () => {
     );
   });
 
+  it("does not send Ctrl-C to an idle interactive bash (it would eat the next command's first characters)", async () => {
+    const { runtime } = setup();
+    const shell = await runtime.spawnShell({ terminal: { cols: 80, rows: 24 } });
+    const socket = FakeSocket.all.at(-1)!;
+    const input = shell.input.getWriter();
+    const reader = shell.output.getReader();
+
+    socket.message('\u001b]654;interactive\u0007');
+    await reader.read();
+    await input.write('\u0003');
+    expect(socket.sent).not.toContain('\u0003');
+
+    await input.write('npm run dev\n');
+    await input.write('\u0003');
+    expect(socket.sent).toEqual(['npm run dev\n', '\u0003']);
+
+    socket.message('\u001b]654;exit=130:130\u0007\u001b]654;prompt\u0007');
+    await reader.read();
+    await input.write('\u0003');
+    expect(socket.sent).toEqual(['npm run dev\n', '\u0003']);
+  });
+
   it('turns port events into preview URLs', async () => {
     const { runtime } = setup();
     const port = vi.fn();
