@@ -19,8 +19,11 @@ RUNTIME_DIR=/run/user/$UID_N
 # Firewall first, so the daemon never runs without it.
 install -m 0755 "$HERE/bolt-sandbox-firewall.sh" /usr/local/sbin/bolt-sandbox-firewall
 sed "s/@UID@/$UID_N/g" "$HERE/bolt-sandbox-firewall.service" > /etc/systemd/system/bolt-sandbox-firewall.service
+install -m 0644 "$HERE/bolt-sandbox-firewall.timer" /etc/systemd/system/bolt-sandbox-firewall.timer
 systemctl daemon-reload
 systemctl enable --now bolt-sandbox-firewall.service
+systemctl restart bolt-sandbox-firewall.service
+systemctl enable --now bolt-sandbox-firewall.timer
 
 loginctl enable-linger "$USER_NAME"
 for _ in $(seq 1 30); do [ -S "$RUNTIME_DIR/bus" ] && break; sleep 1; done
