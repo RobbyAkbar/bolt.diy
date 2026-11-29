@@ -1,5 +1,5 @@
 [Unit]
-Description=Re-apply the bolt sandbox egress firewall (backstop against firewall reloads)
+Description=Re-apply the @USER@ egress firewall (backstop against firewall reloads)
 
 [Timer]
 OnBootSec=30s
