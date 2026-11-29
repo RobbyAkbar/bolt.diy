@@ -344,7 +344,7 @@ export class BoltShell {
       }
 
       recordTerminalCommand({
-        terminalName: 'Bolt Terminal',
+        terminalName: 'RakIT Terminal',
         command,
         output: resp.output,
         exitCode: resp.exitCode,

@@ -153,7 +153,7 @@ export const TerminalTabs = memo(() => {
           <div className="flex items-center bg-bolt-elements-background-depth-2 border-y border-bolt-elements-borderColor gap-1.5 min-h-[34px] p-2">
             {Array.from({ length: terminalCount + 1 }, (_, index) => {
               const isActive = activeTerminal === index;
-              const terminalName = index === 0 ? 'Bolt Terminal' : `Terminal ${index}`;
+              const terminalName = index === 0 ? 'RakIT Terminal' : `Terminal ${index}`;
 
               return (
                 <React.Fragment key={index}>
@@ -173,7 +173,7 @@ export const TerminalTabs = memo(() => {
                         onClick={() => setActiveTerminal(index)}
                       >
                         <div className="i-ph:terminal-window-duotone text-lg" />
-                        Bolt Terminal
+                        RakIT Terminal
                       </button>
                       <TerminalContextMenu
                         terminalName={terminalName}

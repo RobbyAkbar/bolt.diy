@@ -19,7 +19,7 @@ export const AvatarDropdown = ({ onSelectTab, onOpenDocs }: AvatarDropdownProps)
         <motion.button
           type="button"
           aria-label={`Open profile menu for ${profile?.username || 'Guest User'}`}
-          className="flex h-12 w-full min-w-0 items-center justify-start gap-3 rounded-lg bg-transparent px-2 text-left transition-colors hover:bg-bolt-elements-background-depth-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+          className="flex h-12 w-full min-w-0 items-center justify-start gap-3 rounded-lg bg-transparent px-2 text-left transition-colors hover:bg-bolt-elements-background-depth-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
           whileHover={{ scale: 1.02 }}
           whileTap={{ scale: 0.98 }}
         >
@@ -78,15 +78,15 @@ export const AvatarDropdown = ({ onSelectTab, onOpenDocs }: AvatarDropdownProps)
             className={classNames(
               'flex items-center gap-2 px-4 py-2.5',
               'text-sm text-gray-700 dark:text-gray-200',
-              'hover:bg-purple-50 dark:hover:bg-purple-500/10',
-              'hover:text-purple-500 dark:hover:text-purple-400',
+              'hover:bg-accent-50 dark:hover:bg-accent-500/10',
+              'hover:text-accent-500 dark:hover:text-accent-400',
               'cursor-pointer transition-all duration-200',
               'outline-none',
               'group',
             )}
             onClick={() => onSelectTab('profile')}
           >
-            <div className="i-ph:user-circle w-4 h-4 text-gray-400 group-hover:text-purple-500 dark:group-hover:text-purple-400 transition-colors" />
+            <div className="i-ph:user-circle w-4 h-4 text-gray-400 group-hover:text-accent-500 dark:group-hover:text-accent-400 transition-colors" />
             Edit Profile
           </DropdownMenu.Item>
 
@@ -94,15 +94,15 @@ export const AvatarDropdown = ({ onSelectTab, onOpenDocs }: AvatarDropdownProps)
             className={classNames(
               'flex items-center gap-2 px-4 py-2.5',
               'text-sm text-gray-700 dark:text-gray-200',
-              'hover:bg-purple-50 dark:hover:bg-purple-500/10',
-              'hover:text-purple-500 dark:hover:text-purple-400',
+              'hover:bg-accent-50 dark:hover:bg-accent-500/10',
+              'hover:text-accent-500 dark:hover:text-accent-400',
               'cursor-pointer transition-all duration-200',
               'outline-none',
               'group',
             )}
             onClick={() => onSelectTab('settings')}
           >
-            <div className="i-ph:gear-six w-4 h-4 text-gray-400 group-hover:text-purple-500 dark:group-hover:text-purple-400 transition-colors" />
+            <div className="i-ph:gear-six w-4 h-4 text-gray-400 group-hover:text-accent-500 dark:group-hover:text-accent-400 transition-colors" />
             Settings
           </DropdownMenu.Item>
 
@@ -112,17 +112,17 @@ export const AvatarDropdown = ({ onSelectTab, onOpenDocs }: AvatarDropdownProps)
             className={classNames(
               'flex items-center gap-2 px-4 py-2.5',
               'text-sm text-gray-700 dark:text-gray-200',
-              'hover:bg-purple-50 dark:hover:bg-purple-500/10',
-              'hover:text-purple-500 dark:hover:text-purple-400',
+              'hover:bg-accent-50 dark:hover:bg-accent-500/10',
+              'hover:text-accent-500 dark:hover:text-accent-400',
               'cursor-pointer transition-all duration-200',
               'outline-none',
               'group',
             )}
             onClick={() =>
-              window.open('https://github.com/stackblitz-labs/bolt.diy/issues/new?template=bug_report.yml', '_blank')
+              window.open('https://github.com/RobbyAkbar/bolt.diy/issues/new?template=bug_report.yml', '_blank')
             }
           >
-            <div className="i-ph:bug w-4 h-4 text-gray-400 group-hover:text-purple-500 dark:group-hover:text-purple-400 transition-colors" />
+            <div className="i-ph:bug w-4 h-4 text-gray-400 group-hover:text-accent-500 dark:group-hover:text-accent-400 transition-colors" />
             Report Bug
           </DropdownMenu.Item>
 
@@ -130,8 +130,8 @@ export const AvatarDropdown = ({ onSelectTab, onOpenDocs }: AvatarDropdownProps)
             className={classNames(
               'flex items-center gap-2 px-4 py-2.5',
               'text-sm text-gray-700 dark:text-gray-200',
-              'hover:bg-purple-50 dark:hover:bg-purple-500/10',
-              'hover:text-purple-500 dark:hover:text-purple-400',
+              'hover:bg-accent-50 dark:hover:bg-accent-500/10',
+              'hover:text-accent-500 dark:hover:text-accent-400',
               'cursor-pointer transition-all duration-200',
               'outline-none',
               'group',
@@ -145,7 +145,7 @@ export const AvatarDropdown = ({ onSelectTab, onOpenDocs }: AvatarDropdownProps)
               }
             }}
           >
-            <div className="i-ph:download w-4 h-4 text-gray-400 group-hover:text-purple-500 dark:group-hover:text-purple-400 transition-colors" />
+            <div className="i-ph:download w-4 h-4 text-gray-400 group-hover:text-accent-500 dark:group-hover:text-accent-400 transition-colors" />
             Download Debug Log
           </DropdownMenu.Item>
 
@@ -153,16 +153,32 @@ export const AvatarDropdown = ({ onSelectTab, onOpenDocs }: AvatarDropdownProps)
             className={classNames(
               'flex items-center gap-2 px-4 py-2.5',
               'text-sm text-gray-700 dark:text-gray-200',
-              'hover:bg-purple-50 dark:hover:bg-purple-500/10',
-              'hover:text-purple-500 dark:hover:text-purple-400',
+              'hover:bg-accent-50 dark:hover:bg-accent-500/10',
+              'hover:text-accent-500 dark:hover:text-accent-400',
               'cursor-pointer transition-all duration-200',
               'outline-none',
               'group',
             )}
             onClick={onOpenDocs}
           >
-            <div className="i-ph:question w-4 h-4 text-gray-400 group-hover:text-purple-500 dark:group-hover:text-purple-400 transition-colors" />
+            <div className="i-ph:question w-4 h-4 text-gray-400 group-hover:text-accent-500 dark:group-hover:text-accent-400 transition-colors" />
             Help & Documentation
+          </DropdownMenu.Item>
+
+          <DropdownMenu.Item
+            className={classNames(
+              'flex items-center gap-2 px-4 py-2.5',
+              'text-sm text-gray-700 dark:text-gray-200',
+              'hover:bg-accent-50 dark:hover:bg-accent-500/10',
+              'hover:text-accent-500 dark:hover:text-accent-400',
+              'cursor-pointer transition-all duration-200',
+              'outline-none',
+              'group',
+            )}
+            onClick={() => window.open('/LICENSE.txt', '_blank', 'noopener')}
+          >
+            <div className="i-ph:scroll w-4 h-4 text-gray-400 group-hover:text-accent-500 dark:group-hover:text-accent-400 transition-colors" />
+            Open Source Licenses
           </DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>

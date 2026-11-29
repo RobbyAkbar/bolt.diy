@@ -1,14 +1,14 @@
-# bolt.diy
+# RakIT
 
-[![bolt.diy: AI-Powered Full-Stack Web Development in the Browser](./public/social_preview_index(1).jpg)](https://bolt.diy)
+![RakIT: Rapid Agentic Kit for IT](./public/social_preview_index.jpg)
 
-Welcome to **bolt.diy**, the open-source AI developer workspace that lets you select your preferred LLM for every prompt. Build full-stack web applications in the browser with support for 22+ model providers (OpenAI, Anthropic, Gemini, Groq, xAI, DeepSeek, Ollama, LM Studio, and more), or extend it with any provider supported by the Vercel AI SDK. OpenRouter, Anthropic, OpenAI, and Google are enabled by default; enable and configure other providers in Settings.
+**RakIT** (*Rancang · Analisis · Kode · Integrasi · Terbit*, Rapid Agentic Kit for IT) is a service of the **Agentic AI Factory** platform: an AI developer workspace that lets you select your preferred LLM for every prompt. Build full-stack web applications in the browser with support for 22+ model providers (OpenAI, Anthropic, Gemini, Groq, xAI, DeepSeek, Ollama, LM Studio, and more), or extend it with any provider supported by the Vercel AI SDK. OpenRouter, Anthropic, OpenAI, and Google are enabled by default; enable and configure other providers in Settings.
 
-[Documentation](https://stackblitz-labs.github.io/bolt.diy/) | [FAQ & Troubleshooting](FAQ.md)
+[Upstream documentation (bolt.diy)](https://stackblitz-labs.github.io/bolt.diy/) | [FAQ & Troubleshooting](FAQ.md)
 
 ---
 
-bolt.diy was originally started by [Cole Medin](https://www.youtube.com/@ColeMedin) but has quickly grown into a massive community effort to build the BEST open source AI coding assistant!
+RakIT is based on [bolt.diy](https://github.com/stackblitz-labs/bolt.diy) (MIT License), which was originally started by [Cole Medin](https://www.youtube.com/@ColeMedin) and grew into a large community project. RakIT is not affiliated with or endorsed by StackBlitz.
 
 ---
 
@@ -35,8 +35,8 @@ bolt.diy was originally started by [Cole Medin](https://www.youtube.com/@ColeMed
 ### 1. Clone & Install
 
 ```bash
-git clone https://github.com/stackblitz-labs/bolt.diy.git
-cd bolt.diy
+git clone https://github.com/RobbyAkbar/bolt.diy.git rakit
+cd rakit
 pnpm install
 ```
 
@@ -48,7 +48,6 @@ pnpm run dev
 
 Open [http://localhost:5173](http://localhost:5173) in your browser.
 
-> **Pre-built Desktop Binaries**: Prefer a standalone app? Download binaries for Windows, macOS, and Linux from our [Latest Releases](https://github.com/stackblitz-labs/bolt.diy/releases/latest).
 
 ---
 
@@ -77,9 +76,8 @@ Open [http://localhost:5173](http://localhost:5173) in your browser.
 
 ## Desktop App (Electron)
 
-bolt.diy is also available as a cross-platform desktop application:
+RakIT can also be built as a cross-platform desktop application:
 
-- **Download**: Grab pre-built installers from [Latest Releases](https://github.com/stackblitz-labs/bolt.diy/releases/latest).
 - **Build from Source**: Select the target for your host platform:
   ```bash
   pnpm electron:build:win   # Windows
@@ -169,4 +167,4 @@ Replace only the placeholders you need and remove or comment out the rest. To us
 
 ## Licensing
 
-bolt.diy is open-source under the MIT License. It utilizes the [WebContainers API](https://webcontainers.io/enterprise), which has specific commercial licensing terms for enterprise deployment.
+RakIT is distributed under the MIT License; see [LICENSE](LICENSE), which keeps the original bolt.diy copyright notice as the license requires. It utilizes the [WebContainers API](https://webcontainers.io/enterprise), which has specific commercial licensing terms for enterprise deployment.
