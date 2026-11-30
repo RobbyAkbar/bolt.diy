@@ -336,10 +336,11 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
                 const commands = await detectProjectCommands(files);
 
                 /*
-                 * The chat's own stored runtime wins over the global atom, which may not be resolved yet.
-                 * Remote projects with a run.json are started by the Run button; their files persist on the sandbox volume.
+                 * Remote chats always store runtime: 'remote'; WebContainer chats store none. Remote projects with a
+                 * run.json are started by the Run button, and their files persist on the per-chat sandbox volume
+                 * (services/runtime/src/docker-provider.ts Mounts), so skipping the auto-install is safe.
                  */
-                const isRemote = (storedMessages.metadata?.runtime ?? runtimeKind.get()) === 'remote';
+                const isRemote = storedMessages.metadata?.runtime === 'remote';
                 const hasRunConfig = files.some((file) => file.path === '.rakit/run.json');
 
                 if ((commands.setupCommand || commands.startCommand) && !(isRemote && hasRunConfig)) {
