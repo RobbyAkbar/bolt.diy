@@ -227,6 +227,43 @@ describe('useChatHistory chat switching', () => {
     expect(writeFile).toHaveBeenCalledTimes(2);
   });
 
+  it('does not auto-start a Remote project that has .rakit/run.json', async () => {
+    const files = {
+      '/home/project/package.json': {
+        type: 'file' as const,
+        content: JSON.stringify({ scripts: { dev: 'vite' } }),
+        isBinary: false,
+      },
+      '/home/project/.rakit/run.json': { type: 'file' as const, content: '{}', isBinary: false },
+    };
+    vi.mocked(getCachedSnapshot).mockResolvedValueOnce({ chatIndex: 'chat-r-assistant', files });
+    routeId = 'chat-r';
+
+    const useChatHistory = await importHook();
+    const { result } = renderHook(() => useChatHistory());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    expect(result.current.restoredProject).toBeUndefined();
+  });
+
+  it('still auto-starts a WebContainer project that has .rakit/run.json', async () => {
+    const files = {
+      '/home/project/package.json': {
+        type: 'file' as const,
+        content: JSON.stringify({ scripts: { dev: 'vite' } }),
+        isBinary: false,
+      },
+      '/home/project/.rakit/run.json': { type: 'file' as const, content: '{}', isBinary: false },
+    };
+    vi.mocked(getCachedSnapshot).mockResolvedValueOnce({ chatIndex: 'chat-a-assistant', files });
+
+    const useChatHistory = await importHook();
+    const { result } = renderHook(() => useChatHistory());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    expect(result.current.restoredProject).toMatchObject({ startCommand: 'npm run dev' });
+  });
+
   it('should not reset the workbench when only the query string changes', async () => {
     const useChatHistory = await importHook();
     const { rerender } = renderHook(() => useChatHistory());
