@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { PassThrough, Transform, type Duplex } from 'node:stream';
 import type Docker from 'dockerode';
 import tar from 'tar-stream';
+import { openBuildSession } from './buildkit-session.js';
 import { createTraceDecoder } from './buildkit-trace.js';
 import { execDuplex } from './docker-provider.js';
 
@@ -468,16 +469,25 @@ export class DeployTarget {
 
     const lines: string[] = [];
     let stream: NodeJS.ReadableStream;
+    let session: { id: string; close(): void } | undefined;
 
     try {
-      // BuildKit (version 2): Dockerfiles commonly use RUN --mount (secrets, caches), which the classic builder rejects.
+      // BuildKit: Dockerfiles commonly use RUN --mount (secrets, caches), which the classic builder rejects.
+      session = await openBuildSession(this.#docker);
+
+      /*
+       * `version` is the number 2, not '2': dockerode opens its own session for '2', and that one is dropped by the
+       * daemon's health check during a slow upload. The API sees `version=2` either way.
+       */
       stream = await this.#docker.buildImage(context.pipe(limited), {
         t: tag,
         labels,
         forcerm: true,
-        version: '2',
-      } as Docker.ImageBuildOptions);
+        version: 2,
+        session: session.id,
+      } as unknown as Docker.ImageBuildOptions);
     } catch (error) {
+      session?.close();
       throw error instanceof DeployError ? error : new DeployError(`Build failed: ${(error as Error).message}`, '');
     }
 
@@ -495,7 +505,9 @@ export class DeployTarget {
           }
         },
       ),
-    ).catch((error: Error) => [{ error: error.message }]);
+    )
+      .catch((error: Error) => [{ error: error.message }])
+      .finally(() => session?.close());
     const failure = result.find((r) => r.error);
 
     if (failure) {
