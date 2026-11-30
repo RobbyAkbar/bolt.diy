@@ -459,10 +459,15 @@ export class DeployTarget {
 
   async #build(tag: string, context: NodeJS.ReadableStream, labels: Record<string, string>) {
     let size = 0;
+    const tooLarge = new DeployError(
+      'The build context is larger than 200 MiB. Leave build output and dependencies out with .dockerignore ' +
+        '(for example bin/, obj/, dist/, target/).',
+      '',
+    );
     const limited = new Transform({
       transform(chunk, _encoding, done) {
         size += chunk.length;
-        done(size > MAX_CONTEXT_BYTES ? new DeployError('The project is larger than 200 MiB', '') : null, chunk);
+        done(size > MAX_CONTEXT_BYTES ? tooLarge : null, chunk);
       },
     });
     context.on('error', (error) => limited.destroy(error));
@@ -509,6 +514,11 @@ export class DeployTarget {
       .catch((error: Error) => [{ error: error.message }])
       .finally(() => session?.close());
     const failure = result.find((r) => r.error);
+
+    // The daemon only sees the upload break off ("aborted"); the reason is ours.
+    if (size > MAX_CONTEXT_BYTES) {
+      throw tooLarge;
+    }
 
     if (failure) {
       throw new DeployError(`Build failed: ${failure.error}`, tail(lines.join('') + '\n' + failure.error));
