@@ -6,6 +6,7 @@ import { Panel, type PanelImperativeHandle } from 'react-resizable-panels';
 import { RunLogTerminal } from './RunLogTerminal';
 import { Terminal, type TerminalRef } from './Terminal';
 import { TerminalManager } from './TerminalManager';
+import { useRunLogTarget } from './useRunLogTarget';
 import { IconButton } from '~/components/ui/IconButton';
 import { runtimeKind } from '~/lib/runtime-adapter/choice';
 import {
@@ -40,13 +41,13 @@ export const TerminalTabs = memo(() => {
 
   const kind = useStore(runtimeKind);
   const runStatus = useStore(workbenchStore.run.status);
-  const logTarget = useStore(workbenchStore.run.logTarget);
   const showRun = kind === 'remote' && runStatus?.config === 'ok';
-  const runTargets = [...(runStatus?.processes.map((p) => p.name) ?? []), ...(runStatus?.setup ? ['setup'] : [])];
-  const failed = runStatus?.processes.find((p) => ['failed', 'exited', 'blocked'].includes(p.state));
 
-  const runTarget =
-    logTarget && runTargets.includes(logTarget) ? logTarget : (failed?.name ?? runStatus?.processes[0]?.name);
+  const {
+    targets: runTargets,
+    target: runTarget,
+    pick,
+  } = useRunLogTarget(showRun, runStatus, () => setActiveTerminal(RUN_TAB));
 
   const [selectedTerminal, setActiveTerminal] = useState(0);
   const activeTerminal = selectedTerminal === RUN_TAB && !showRun ? 0 : selectedTerminal;
@@ -90,13 +91,6 @@ export const TerminalTabs = memo(() => {
     },
     [activeTerminal, terminalCount],
   );
-
-  // The header status dots set logTarget from outside; show its log.
-  useEffect(() => {
-    if (logTarget) {
-      setActiveTerminal(RUN_TAB);
-    }
-  }, [logTarget]);
 
   useEffect(() => {
     return () => {
@@ -304,7 +298,7 @@ export const TerminalTabs = memo(() => {
                         ? 'bg-bolt-elements-terminals-buttonBackground text-bolt-elements-textPrimary'
                         : 'bg-bolt-elements-background-depth-2 text-bolt-elements-textSecondary hover:bg-bolt-elements-terminals-buttonBackground',
                     )}
-                    onClick={() => workbenchStore.run.logTarget.set(name)}
+                    onClick={() => pick(name)}
                   >
                     {name}
                   </button>
