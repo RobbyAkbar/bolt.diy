@@ -12,7 +12,7 @@ export function createWebContainerRuntime(wc: WebContainer): Runtime {
     spawnShell: (options) => wc.spawn('/bin/jsh', ['--osc'], options ?? {}),
     exec: (command) => wc.spawn('/bin/jsh', ['-c', command]),
     watchPaths: (options, callback) => wc.internal.watchPaths(options, callback),
-    on: ((event: 'port' | 'server-ready', listener: (...args: any[]) => void) =>
-      wc.on(event as 'port', listener)) as Runtime['on'],
+    on: ((event: 'port' | 'server-ready' | 'run-status', listener: (...args: any[]) => void) =>
+      event === 'run-status' ? () => undefined : wc.on(event as 'port', listener)) as Runtime['on'],
   };
 }

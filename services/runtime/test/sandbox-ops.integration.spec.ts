@@ -1,12 +1,11 @@
 import { afterAll, beforeAll, describe, expect } from 'vitest';
-import { DockerProvider } from '../src/docker-provider.js';
 import { createSandboxOps } from '../src/sandbox-ops.js';
-import { IMAGE, buildSandboxImage, itDocker, socketPath, until } from './helpers.js';
+import { IMAGE, buildSandboxImage, itDocker, socketPath, testProvider, until } from './helpers.js';
 
 const id = `o${Date.now().toString(36)}`;
 
 describe.skipIf(!socketPath)('sandboxOps', () => {
-  const provider = new DockerProvider(socketPath!);
+  const provider = testProvider();
   const ops = createSandboxOps(provider, id);
 
   beforeAll(async () => {
@@ -76,7 +75,7 @@ describe.skipIf(!socketPath)('sandboxOps', () => {
 });
 
 describe.skipIf(!socketPath)('sandboxOps limits', () => {
-  const provider = new DockerProvider(socketPath!);
+  const provider = testProvider();
   const lid = `l${Date.now().toString(36)}`;
   const ops = createSandboxOps(provider, lid, { maxReadBytes: 1024 });
 

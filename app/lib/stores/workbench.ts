@@ -6,6 +6,7 @@ import { atom, map, type MapStore, type ReadableAtom, type WritableAtom } from '
 import { EditorStore } from './editor';
 import { FilesStore, type FileMap } from './files';
 import { PreviewsStore } from './previews';
+import { RunStore } from './run';
 import { TerminalStore } from './terminal';
 import type { EditorDocument, ScrollPosition } from '~/components/editor/codemirror/CodeMirrorEditor';
 import { description } from '~/lib/persistence';
@@ -55,6 +56,7 @@ export class WorkbenchStore {
 
   showWorkbench: WritableAtom<boolean> = import.meta.hot?.data.showWorkbench ?? atom(true);
   projectGeneration: WritableAtom<number> = import.meta.hot?.data.projectGeneration ?? atom(0);
+  run = new RunStore(runtime, this.projectGeneration, this.#previewsStore.preferredPort);
   currentView: WritableAtom<WorkbenchViewType> = import.meta.hot?.data.currentView ?? atom('code');
   userSelectedView: WritableAtom<WorkbenchViewType | undefined> =
     import.meta.hot?.data.userSelectedView ?? atom<WorkbenchViewType | undefined>(undefined);
@@ -166,6 +168,10 @@ export class WorkbenchStore {
         return;
       }
     }
+  }
+
+  get preferredPort() {
+    return this.#previewsStore.preferredPort;
   }
 
   get previews() {

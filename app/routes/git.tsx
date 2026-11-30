@@ -8,7 +8,7 @@ import BackgroundRays from '~/components/ui/BackgroundRays';
 
 export const meta: MetaFunction = () => {
   return [
-    { title: 'Bolt' },
+    { title: 'RakIT' },
     { name: 'description', content: 'Build and run full-stack web apps with AI, right in your browser' },
   ];
 };

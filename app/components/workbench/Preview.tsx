@@ -7,6 +7,7 @@ import { PortDropdown } from './PortDropdown';
 import { ScreenshotSelector } from './ScreenshotSelector';
 import { IconButton } from '~/components/ui/IconButton';
 import { ExpoQrModal } from '~/components/workbench/ExpoQrModal';
+import { applyPreferredPort } from '~/lib/stores/previews';
 import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
 import { workbenchStore } from '~/lib/stores/workbench';
 
@@ -64,6 +65,7 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
   const [isFullscreen, setIsFullscreen] = useState(false);
   const hasSelectedPreview = useRef(false);
   const previews = useStore(workbenchStore.previews);
+  const preferredPort = useStore(workbenchStore.preferredPort);
   const activePreview = previews[activePreviewIndex];
   const [displayPath, setDisplayPath] = useState('/');
   const [iframeUrl, setIframeUrl] = useState<string | undefined>();
@@ -128,6 +130,19 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
       setActivePreviewIndex(minPortIndex);
     }
   }, [previews, findMinPortIndex]);
+
+  // Select the Run preview port once each time it appears; later list changes keep the user's manual pick.
+  const appliedPort = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    const r = applyPreferredPort(previews, preferredPort, appliedPort.current);
+    appliedPort.current = r.applied;
+
+    if (r.index !== undefined) {
+      hasSelectedPreview.current = true;
+      setActivePreviewIndex(r.index);
+    }
+  }, [previews, preferredPort]);
 
   const reloadPreview = () => {
     if (iframeRef.current) {
@@ -991,7 +1006,7 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
                         <span className="text-xs text-bolt-elements-textTertiary">Show Device Frame</span>
                         <button
                           className={`w-10 h-5 rounded-full transition-colors duration-200 ${
-                            showDeviceFrame ? 'bg-[#6D28D9]' : 'bg-gray-300 dark:bg-gray-700'
+                            showDeviceFrame ? 'bg-[#D9500C]' : 'bg-gray-300 dark:bg-gray-700'
                           } relative`}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -1009,7 +1024,7 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
                         <span className="text-xs text-bolt-elements-textTertiary">Landscape Mode</span>
                         <button
                           className={`w-10 h-5 rounded-full transition-colors duration-200 ${
-                            isLandscape ? 'bg-[#6D28D9]' : 'bg-gray-300 dark:bg-gray-700'
+                            isLandscape ? 'bg-[#D9500C]' : 'bg-gray-300 dark:bg-gray-700'
                           } relative`}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -1028,7 +1043,7 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
                   {WINDOW_SIZES.map((size) => (
                     <button
                       key={size.name}
-                      className="w-full px-4 py-3.5 text-left text-[#111827] dark:text-gray-300 text-sm whitespace-nowrap flex items-center gap-3 group hover:bg-[#F5EEFF] dark:hover:bg-gray-900 bg-white dark:bg-black"
+                      className="w-full px-4 py-3.5 text-left text-[#111827] dark:text-gray-300 text-sm whitespace-nowrap flex items-center gap-3 group hover:bg-[#FFF6ED] dark:hover:bg-gray-900 bg-white dark:bg-black"
                       onClick={() => {
                         setSelectedWindowSize(size);
                         setIsWindowSizeDropdownOpen(false);
@@ -1036,13 +1051,13 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
                       }}
                     >
                       <div
-                        className={`${size.icon} w-5 h-5 text-[#6B7280] dark:text-gray-400 group-hover:text-[#6D28D9] dark:group-hover:text-[#6D28D9] transition-colors duration-200`}
+                        className={`${size.icon} w-5 h-5 text-[#6B7280] dark:text-gray-400 group-hover:text-[#D9500C] dark:group-hover:text-[#D9500C] transition-colors duration-200`}
                       />
                       <div className="flex-grow flex flex-col">
-                        <span className="font-medium group-hover:text-[#6D28D9] dark:group-hover:text-[#6D28D9] transition-colors duration-200">
+                        <span className="font-medium group-hover:text-[#D9500C] dark:group-hover:text-[#D9500C] transition-colors duration-200">
                           {size.name}
                         </span>
-                        <span className="text-xs text-[#6B7280] dark:text-gray-400 group-hover:text-[#6D28D9] dark:group-hover:text-[#6D28D9] transition-colors duration-200">
+                        <span className="text-xs text-[#6B7280] dark:text-gray-400 group-hover:text-[#D9500C] dark:group-hover:text-[#D9500C] transition-colors duration-200">
                           {isLandscape && (size.frameType === 'mobile' || size.frameType === 'tablet')
                             ? `${size.height} × ${size.width}`
                             : `${size.width} × ${size.height}`}
@@ -1050,7 +1065,7 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
                         </span>
                       </div>
                       {selectedWindowSize.name === size.name && (
-                        <div className="text-[#6D28D9] dark:text-[#6D28D9]">
+                        <div className="text-[#D9500C] dark:text-[#D9500C]">
                           <svg
                             xmlns="http://www.w3.org/2000/svg"
                             width="16"

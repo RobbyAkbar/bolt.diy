@@ -1,6 +1,6 @@
 # Contribution Guidelines
 
-Welcome! This guide provides all the details you need to contribute effectively to the project. Thank you for helping us make **bolt.diy** a better tool for developers worldwide. 💡
+Welcome! This guide provides all the details you need to contribute effectively to the project. Thank you for helping us make **RakIT** a better tool for developers worldwide. 💡
 
 ---
 
@@ -28,7 +28,7 @@ This project is governed by our **Code of Conduct**. By participating, you agree
 
 ### 1️⃣ Reporting Bugs or Feature Requests
 
-- Check the [issue tracker](https://github.com/stackblitz-labs/bolt.diy/issues) to avoid duplicates.
+- Check the [issue tracker](https://github.com/RobbyAkbar/bolt.diy/issues) to avoid duplicates.
 - Use issue templates (if available).
 - Provide detailed, relevant information and steps to reproduce bugs.
 
@@ -81,8 +81,8 @@ Interested in maintaining and growing the project? Fill out our [Contributor App
 - Prerequisites: Node.js and pnpm versions listed under [`engines` in package.json](package.json).
 - Clone the repository:
   ```bash
-  git clone https://github.com/stackblitz-labs/bolt.diy.git
-  cd bolt.diy
+  git clone https://github.com/RobbyAkbar/bolt.diy.git rakit
+  cd rakit
   ```
 - Install dependencies:
   ```bash

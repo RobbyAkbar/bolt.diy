@@ -1,3 +1,4 @@
+import { StringDecoder } from 'node:string_decoder';
 import {
   parseInotifyLine,
   parseListeningPorts,
@@ -18,6 +19,8 @@ export type SandboxOps = {
   readdir(path: string): Promise<{ name: string; type: 'file' | 'dir' }[]>;
   watch(cb: (events: WatchEvent[]) => void): () => void;
   watchPorts(cb: (port: number, state: 'open' | 'close') => void): () => void;
+  runStatus(): Promise<unknown | undefined>;
+  watchRun(cb: (status: unknown) => void, intervalMs?: number): () => void;
 };
 
 class FsError extends Error {
@@ -58,6 +61,17 @@ export function createSandboxOps(
     return out;
   }
 
+  // undefined = no usable status (runner missing, failing, or garbled); never throws.
+  async function runStatus(): Promise<unknown | undefined> {
+    try {
+      const out = (await run(['rakit-run', 'status', '--json'])).toString('utf8').trim();
+
+      return JSON.parse(out.split('\n').at(-1)!);
+    } catch {
+      return undefined;
+    }
+  }
+
   return {
     // Bounded: a symlink to /dev/zero (or a huge file) must not grow the service's memory without limit.
     readFile: async (p) => {
@@ -95,6 +109,7 @@ export function createSandboxOps(
       let pending: WatchEvent[] = [];
       let timer: NodeJS.Timeout | undefined;
       let partial = '';
+      const decoder = new StringDecoder('utf8');
 
       const session = provider.exec(id, [
         'inotifywait',
@@ -120,7 +135,7 @@ export function createSandboxOps(
           }
 
           s.onData((chunk) => {
-            const lines = (partial + Buffer.from(chunk).toString('utf8')).split('\n');
+            const lines = (partial + decoder.write(Buffer.from(chunk))).split('\n');
             partial = lines.pop() ?? '';
 
             for (const line of lines) {
@@ -178,6 +193,38 @@ export function createSandboxOps(
       };
 
       const interval = setInterval(poll, 1000);
+      void poll();
+
+      return () => clearInterval(interval);
+    },
+
+    runStatus,
+
+    watchRun: (cb, intervalMs = 2000) => {
+      let last: string | undefined;
+      let busy = false;
+
+      const poll = async () => {
+        if (busy) {
+          return;
+        }
+
+        busy = true;
+
+        try {
+          const status = await runStatus();
+          const key = status === undefined ? undefined : JSON.stringify(status);
+
+          if (key !== undefined && key !== last) {
+            last = key;
+            cb(status);
+          }
+        } finally {
+          busy = false;
+        }
+      };
+
+      const interval = setInterval(poll, intervalMs);
       void poll();
 
       return () => clearInterval(interval);

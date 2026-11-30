@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, describe, expect } from 'vitest';
-import { DockerProvider } from '../src/docker-provider.js';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ExecSession, SandboxSpec } from '../src/provider.js';
-import { IMAGE, buildSandboxImage, docker, itDocker, socketPath, until } from './helpers.js';
+import { IMAGE, buildSandboxImage, docker, itDocker, ociRuntime, sandboxDns, socketPath, testProvider, until } from './helpers.js';
+import { readFileSync } from 'node:fs';
 
 const id = `t${Date.now().toString(36)}`;
 const spec: SandboxSpec = {
@@ -24,7 +24,7 @@ async function collect(session: ExecSession) {
 }
 
 describe.skipIf(!socketPath)('DockerProvider', () => {
-  const provider = new DockerProvider(socketPath!);
+  const provider = testProvider();
 
   beforeAll(async () => {
     await buildSandboxImage();
@@ -45,9 +45,47 @@ describe.skipIf(!socketPath)('DockerProvider', () => {
     expect(info.HostConfig.Privileged).toBe(false);
     // An init process reaps exited shells and tools; `sleep` as PID 1 would leave zombies behind.
     expect(info.HostConfig.Init).toBe(true);
+    expect(info.HostConfig.Runtime).toBe(ociRuntime ?? 'runc');
+    expect(info.HostConfig.SecurityOpt).toContain('no-new-privileges');
+    expect(info.HostConfig.CapDrop).toEqual(expect.arrayContaining(['NET_RAW', 'MKNOD', 'AUDIT_WRITE']));
     expect(info.Mounts.map((m) => [m.Type, m.Name, m.Destination])).toEqual([
       ['volume', `bolt-sb-${id}-home`, '/home/project'],
     ]);
+  });
+
+  itDocker('dev tooling still works with the reduced capability set', async () => {
+    // apt and pip chown files and switch users; that must keep working after the cap drop.
+    const { out, code } = await collect(
+      await provider.exec(id, ['sh', '-c', 'touch /tmp/c && chown nobody /tmp/c && su -s /bin/sh nobody -c id']),
+    );
+
+    expect(code).toBe(0);
+    expect(out()).toContain('nobody');
+  });
+
+  it.skipIf(!socketPath || ociRuntime !== 'kata')('runs on its own kernel under Kata', async () => {
+    const { out } = await collect(await provider.exec(id, ['uname', '-r']));
+    const hostKernel = readFileSync('/proc/sys/kernel/osrelease', 'utf8').trim();
+
+    expect(out().trim()).not.toBe(hostKernel);
+
+    const kvm = await collect(await provider.exec(id, ['sh', '-c', 'test -e /dev/kvm']));
+    expect(kvm.code).not.toBe(0);
+  });
+
+  itDocker('resolves public names (package registries)', async () => {
+    const { out, code } = await collect(await provider.exec(id, ['getent', 'ahostsv4', 'registry.npmjs.org']));
+
+    expect(code).toBe(0);
+    expect(out()).toMatch(/\d+\.\d+\.\d+\.\d+/);
+  });
+
+  it.runIf(Boolean(socketPath && sandboxDns))('uses only the configured resolvers, without host search domains', async () => {
+    const { out } = await collect(await provider.exec(id, ['cat', '/etc/resolv.conf']));
+
+    expect(out()).not.toContain('127.0.0.11');
+    expect(out()).not.toContain('search');
+    sandboxDns!.forEach((ns) => expect(out()).toContain(`nameserver ${ns}`));
   });
 
   itDocker('exec merges stdout and stderr and reports the exit code', async () => {
@@ -136,6 +174,16 @@ describe.skipIf(!socketPath)('DockerProvider', () => {
     expect(Date.now() - started).toBeLessThan(5000);
   });
 
+  itDocker('kill() also ends processes that left the tree with setsid or a double fork', async () => {
+    const session = await provider.exec(id, ['sh', '-c', 'setsid sleep 301 & (sleep 302 &) ; sleep 100']);
+    await new Promise((r) => setTimeout(r, 500));
+    await session.kill();
+    await session.exit;
+
+    const { code } = await collect(await provider.exec(id, ['sh', '-c', 'pgrep -f "sleep 30[12]"']));
+    expect(code).toBe(1);
+  });
+
   itDocker('stop keeps the project volume; ensure restarts the same sandbox', async () => {
     await collect(await provider.exec(id, ['sh', '-c', 'echo kept > /home/project/x']));
     await provider.stop(id);
@@ -154,7 +202,7 @@ describe.skipIf(!socketPath)('DockerProvider', () => {
 });
 
 describe.skipIf(!socketPath)('DockerProvider isolation between sandboxes', () => {
-  const provider = new DockerProvider(socketPath!);
+  const provider = testProvider();
   const a = `ia${Date.now().toString(36)}`;
   const b = `ib${Date.now().toString(36)}`;
   const base = { owner: 'x', chatId: 'c', image: IMAGE, cpus: 1, memoryBytes: 256 * 1024 * 1024, pidsLimit: 128 };

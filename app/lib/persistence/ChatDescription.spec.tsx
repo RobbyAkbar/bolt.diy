@@ -9,14 +9,14 @@ describe('ChatDescription', () => {
 
     const { unmount } = render(<ChatDescription />);
 
-    expect(document.title).toBe('Todo app · Bolt');
+    expect(document.title).toBe('Todo app · RakIT');
 
     fireEvent.click(screen.getByRole('button', { name: 'Rename chat' }));
     expect(screen.getByRole('textbox', { name: 'Chat title' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Save title' })).toBeTruthy();
 
     act(() => description.set(undefined));
-    expect(document.title).toBe('Bolt');
+    expect(document.title).toBe('RakIT');
 
     unmount();
   });

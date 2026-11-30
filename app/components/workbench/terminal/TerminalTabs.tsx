@@ -3,9 +3,12 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import type { Terminal as XTerm } from '@xterm/xterm';
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Panel, type PanelImperativeHandle } from 'react-resizable-panels';
+import { RunLogTerminal } from './RunLogTerminal';
 import { Terminal, type TerminalRef } from './Terminal';
 import { TerminalManager } from './TerminalManager';
+import { useRunLogTarget } from './useRunLogTarget';
 import { IconButton } from '~/components/ui/IconButton';
+import { runtimeKind } from '~/lib/runtime-adapter/choice';
 import {
   addTerminalContext,
   terminalCommandHistory,
@@ -20,6 +23,9 @@ import { createScopedLogger } from '~/utils/logger';
 const logger = createScopedLogger('Terminal');
 
 const MAX_TERMINALS = 3;
+
+/** Pseudo terminal index of the fixed Run log tab. */
+const RUN_TAB = -1;
 export const DEFAULT_TERMINAL_SIZE = 25;
 
 const MINIMIZED_TERMINAL_SIZE = '34px';
@@ -33,7 +39,18 @@ export const TerminalTabs = memo(() => {
   const terminalRefs = useRef<Map<number, TerminalRef>>(new Map());
   const terminalPanelRef = useRef<PanelImperativeHandle>(null);
 
-  const [activeTerminal, setActiveTerminal] = useState(0);
+  const kind = useStore(runtimeKind);
+  const runStatus = useStore(workbenchStore.run.status);
+  const showRun = kind === 'remote' && runStatus?.config === 'ok';
+
+  const {
+    targets: runTargets,
+    target: runTarget,
+    pick,
+  } = useRunLogTarget(showRun, runStatus, () => setActiveTerminal(RUN_TAB));
+
+  const [selectedTerminal, setActiveTerminal] = useState(0);
+  const activeTerminal = selectedTerminal === RUN_TAB && !showRun ? 0 : selectedTerminal;
   const [terminalCount, setTerminalCount] = useState(0);
   const [isMinimized, setIsMinimized] = useState(!showTerminal);
 
@@ -153,7 +170,7 @@ export const TerminalTabs = memo(() => {
           <div className="flex items-center bg-bolt-elements-background-depth-2 border-y border-bolt-elements-borderColor gap-1.5 min-h-[34px] p-2">
             {Array.from({ length: terminalCount + 1 }, (_, index) => {
               const isActive = activeTerminal === index;
-              const terminalName = index === 0 ? 'Bolt Terminal' : `Terminal ${index}`;
+              const terminalName = index === 0 ? 'RakIT Terminal' : `Terminal ${index}`;
 
               return (
                 <React.Fragment key={index}>
@@ -173,13 +190,28 @@ export const TerminalTabs = memo(() => {
                         onClick={() => setActiveTerminal(index)}
                       >
                         <div className="i-ph:terminal-window-duotone text-lg" />
-                        Bolt Terminal
+                        RakIT Terminal
                       </button>
                       <TerminalContextMenu
                         terminalName={terminalName}
                         getTerminal={() => terminalRefs.current.get(index)?.getTerminal()}
                         commands={commandHistory}
                       />
+                      {showRun && (
+                        <button
+                          type="button"
+                          className={classNames(
+                            'flex items-center text-sm cursor-pointer gap-1.5 px-3 py-2 h-full whitespace-nowrap rounded-full',
+                            activeTerminal === RUN_TAB
+                              ? 'bg-bolt-elements-terminals-buttonBackground text-bolt-elements-textPrimary'
+                              : 'bg-bolt-elements-background-depth-2 text-bolt-elements-textSecondary hover:bg-bolt-elements-terminals-buttonBackground',
+                          )}
+                          onClick={() => setActiveTerminal(RUN_TAB)}
+                        >
+                          <div className="i-ph:play-duotone text-lg" />
+                          Run
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <React.Fragment>
@@ -252,6 +284,29 @@ export const TerminalTabs = memo(() => {
               }}
             />
           </div>
+          {showRun && activeTerminal === RUN_TAB && (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex gap-1.5 px-2 py-1" role="group" aria-label="Process log">
+                {runTargets.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    aria-pressed={name === runTarget}
+                    className={classNames(
+                      'text-xs cursor-pointer px-2.5 py-1 whitespace-nowrap rounded-full',
+                      name === runTarget
+                        ? 'bg-bolt-elements-terminals-buttonBackground text-bolt-elements-textPrimary'
+                        : 'bg-bolt-elements-background-depth-2 text-bolt-elements-textSecondary hover:bg-bolt-elements-terminals-buttonBackground',
+                    )}
+                    onClick={() => pick(name)}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+              <div className="min-h-0 flex-1">{runTarget && <RunLogTerminal name={runTarget} />}</div>
+            </div>
+          )}
           {Array.from({ length: terminalCount + 1 }, (_, index) => {
             const isActive = activeTerminal === index;
 

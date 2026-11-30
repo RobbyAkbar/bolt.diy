@@ -20,6 +20,14 @@ describe('getProjectToolNames', () => {
   });
 });
 
+describe('project_run availability', () => {
+  it('is offered only on the remote runtime', () => {
+    expect(getProjectToolNames(true, 'webcontainer')).not.toContain('project_run');
+    expect(getProjectToolNames(true)).not.toContain('project_run');
+    expect(getProjectToolNames(true, 'remote')).toContain('project_run');
+  });
+});
+
 describe('project tool input validation', () => {
   it('publishes the numbered edit arguments as required top-level schema fields', async () => {
     const schema = await asSchema(projectToolDefinitions.project_replace_lines.inputSchema).jsonSchema;

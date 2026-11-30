@@ -43,10 +43,18 @@ class FakeSocket {
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
-function setup({ chatId = 'c1' as string | null, openStatus = 200, failNextFs = 0 } = {}) {
+function setup({
+  chatId = 'c1' as string | null,
+  openStatus = 200,
+  failNextFs = 0,
+  visibility = () => 'visible' as DocumentVisibilityState,
+} = {}) {
   let fsFailures = failNextFs;
 
-  const files = new Map<string, string>([['/home/project/a.ts', 'export {}']]);
+  const files = new Map<string, string>([
+    ['/home/project/a.ts', 'export {}'],
+    ['/home/project/big.dll', 'x'.repeat(1024 * 1024 + 1)],
+  ]);
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'https://bolt.microo.dev');
@@ -93,9 +101,14 @@ function setup({ chatId = 'c1' as string | null, openStatus = 200, failNextFs = 
 
   const chatListeners = new Set<(id: string) => void>();
 
+  const messages = new EventTarget();
+  const onPreviewError = vi.fn();
+
   const runtime = createRemoteRuntime({
     baseUrl: '/runtime',
     origin: 'https://bolt.microo.dev',
+    messages,
+    onPreviewError,
     chatId: () => currentChatId,
     onChatId: (cb: (id: string) => void) => {
       chatListeners.add(cb);
@@ -103,13 +116,14 @@ function setup({ chatId = 'c1' as string | null, openStatus = 200, failNextFs = 
     },
     fetch: fetchMock as typeof fetch,
     WebSocket: FakeSocket as unknown as typeof WebSocket,
+    visibility,
   });
   const setChatId = (id: string) => {
     currentChatId = id;
     chatListeners.forEach((cb) => cb(id));
   };
 
-  return { runtime, fetchMock, setChatId };
+  return { runtime, fetchMock, setChatId, messages, onPreviewError };
 }
 
 const calls = (fetchMock: ReturnType<typeof setup>['fetchMock'], method: string, path: string) =>
@@ -244,17 +258,47 @@ describe('createRemoteRuntime', () => {
     await vi.waitFor(() => expect(port).toHaveBeenCalledWith(5173, 'close', expect.any(String)));
   });
 
-  it('ignores ephemeral ports opened by tooling (each preview costs a TLS certificate)', async () => {
+  it('ignores ephemeral and database ports (each preview costs a TLS certificate)', async () => {
     const { runtime, fetchMock } = setup();
     const port = vi.fn();
     runtime.on('port', port);
     await runtime.fs.readdir('.');
 
-    FakeSocket.all[0].message(JSON.stringify({ type: 'port', port: 38909, state: 'open' }));
+    // Ephemeral tooling ports, and databases/brokers the app talks to: none of them serve a page.
+    for (const p of [38909, 5432, 3306, 1433, 6379, 27017]) {
+      FakeSocket.all[0].message(JSON.stringify({ type: 'port', port: p, state: 'open' }));
+    }
+
     await flush();
 
     expect(port).not.toHaveBeenCalled();
     expect(calls(fetchMock, 'GET', '/runtime/sandboxes/sb1/preview-token')).toHaveLength(0);
+  });
+
+  it('reports errors posted by an open preview, and ignores other senders', async () => {
+    const { runtime, messages, onPreviewError } = setup();
+    runtime.on('port', vi.fn());
+    await runtime.fs.readdir('.');
+    FakeSocket.all[0].message(JSON.stringify({ type: 'port', port: 5173, state: 'open' }));
+    await flush();
+
+    const error = { type: 'bolt-preview-error', kind: 'PREVIEW_UNCAUGHT_EXCEPTION', message: 'boom', stack: 's' };
+    const location = { pathname: '/a', search: '', hash: '' };
+    messages.dispatchEvent(
+      new MessageEvent('message', { origin: 'https://evil.example', data: { ...error, ...location } }),
+    );
+    messages.dispatchEvent(
+      new MessageEvent('message', { origin: 'https://p-sb1-5173.bolt.microo.dev', data: { ...error, ...location } }),
+    );
+
+    expect(onPreviewError).toHaveBeenCalledTimes(1);
+    expect(onPreviewError).toHaveBeenCalledWith({
+      type: 'PREVIEW_UNCAUGHT_EXCEPTION',
+      message: 'boom',
+      stack: 's',
+      port: 5173,
+      ...location,
+    });
   });
 
   it('delivers watch events with file content, honouring excludes', async () => {
@@ -270,6 +314,7 @@ describe('createRemoteRuntime', () => {
           { type: 'add_file', path: '/home/project/a.ts' },
           { type: 'change', path: '/home/project/package-lock.json' },
           { type: 'remove_file', path: '/home/project/old.ts' },
+          { type: 'add_file', path: '/home/project/big.dll' },
         ],
       }),
     );
@@ -280,8 +325,12 @@ describe('createRemoteRuntime', () => {
     expect(events.map((e: { type: string; path: string }) => [e.type, e.path])).toEqual([
       ['add_file', '/home/project/a.ts'],
       ['remove_file', '/home/project/old.ts'],
+      ['add_file', '/home/project/big.dll'],
     ]);
     expect(new TextDecoder().decode(events[0].buffer)).toBe('export {}');
+
+    // Too large to send along: flagged, so it is not mistaken for an empty file.
+    expect(events[2]).toEqual({ type: 'add_file', path: '/home/project/big.dll', contentOmitted: true });
   });
 
   it('reconnects the events socket and re-opens the sandbox after it drops', async () => {
@@ -300,6 +349,98 @@ describe('createRemoteRuntime', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe('run status and heartbeat', () => {
+    const run = (status: unknown) => JSON.stringify({ type: 'run', status });
+
+    it('forwards run messages to run-status listeners', async () => {
+      const { runtime } = setup();
+      const listener = vi.fn();
+      const off = runtime.on('run-status', listener);
+      await runtime.fs.readdir('.');
+
+      FakeSocket.all[0].message(run({ state: 'running' }));
+      expect(listener).toHaveBeenCalledWith({ state: 'running' });
+
+      off();
+      FakeSocket.all[0].message(run({ state: 'stopped' }));
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+
+    it('replays the last run status to a late listener, also after a reconnect', async () => {
+      vi.useFakeTimers();
+
+      try {
+        const { runtime } = setup();
+        await runtime.fs.readdir('.');
+        FakeSocket.all[0].message(run({ state: 'running' }));
+
+        const late = vi.fn();
+        runtime.on('run-status', late);
+        expect(late).toHaveBeenCalledWith({ state: 'running' });
+
+        FakeSocket.all[0].close();
+        await vi.advanceTimersByTimeAsync(1500);
+
+        const afterReconnect = vi.fn();
+        runtime.on('run-status', afterReconnect);
+        expect(afterReconnect).toHaveBeenCalledWith({ state: 'running' });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('sends a ping every 4 minutes while visible', async () => {
+      vi.useFakeTimers();
+
+      try {
+        const { runtime } = setup();
+        await runtime.fs.readdir('.');
+
+        const socket = FakeSocket.all[0];
+
+        await vi.advanceTimersByTimeAsync(239_000);
+        expect(socket.sent).toEqual([]);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(socket.sent).toEqual([JSON.stringify({ type: 'ping' })]);
+        await vi.advanceTimersByTimeAsync(240_000);
+        expect(socket.sent).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('sends no ping while hidden', async () => {
+      vi.useFakeTimers();
+
+      try {
+        const { runtime } = setup({ visibility: () => 'hidden' });
+        await runtime.fs.readdir('.');
+
+        await vi.advanceTimersByTimeAsync(600_000);
+        expect(FakeSocket.all[0].sent).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('stops pinging after the events socket closes', async () => {
+      vi.useFakeTimers();
+
+      try {
+        const { runtime } = setup();
+        await runtime.fs.readdir('.');
+
+        const socket = FakeSocket.all[0];
+        socket.close();
+
+        await vi.advanceTimersByTimeAsync(239_000); // the closed socket must stay silent
+        expect(socket.sent).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('re-opens a stopped sandbox and retries the call once', async () => {

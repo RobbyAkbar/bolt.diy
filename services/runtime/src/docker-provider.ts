@@ -10,18 +10,34 @@ const PID_DIR = '/tmp/.bolt-exec';
 // and removes the record when the command finishes on its own.
 const WRAPPER = `mkdir -p ${PID_DIR} && echo $$ > ${PID_DIR}/"$0"; "$@"; c=$?; rm -f ${PID_DIR}/"$0"; exit $c`;
 const EXIT_WAIT_MS = 10_000;
-const KILL_TREE = `t(){ for c in $(pgrep -P "$1"); do t "$c"; done; kill -9 "$1" 2>/dev/null; }; t "$(cat ${PID_DIR}/"$0")"; rm -f ${PID_DIR}/"$0"`;
+const EXEC_TAG = 'BOLT_EXEC';
+
+// The tree walk misses processes that left it (setsid, double fork), so also kill everything still carrying the
+// exec's tag in its environment. shortcut: a process that clears its environment escapes; container stop catches it.
+const KILL_TREE = `t(){ for c in $(pgrep -P "$1"); do t "$c"; done; kill -9 "$1" 2>/dev/null; }; t "$(cat ${PID_DIR}/"$0")"; for p in /proc/[0-9]*; do tr '\\0' '\\n' < $p/environ 2>/dev/null | grep -qx "${EXEC_TAG}=$0" && kill -9 \${p#/proc/} 2>/dev/null; done; rm -f ${PID_DIR}/"$0"`;
 
 const containerName = (id: string) => `bolt-sb-${id}`;
 const volumeName = (id: string) => `bolt-sb-${id}-home`;
 const networkName = containerName;
 const isNotFound = (error: any) => error?.statusCode === 404;
 
+// Not needed by dev tooling (apt/pip/npm still chown and switch users); raw sockets, device nodes and audit are.
+const CAP_DROP = ['NET_RAW', 'MKNOD', 'AUDIT_WRITE', 'SETFCAP', 'SYS_CHROOT'];
+
 export class DockerProvider implements SandboxProvider {
   #docker: Docker;
+  #ociRuntime?: string;
+  #dns?: string[];
 
-  constructor(socketPath: string) {
+  /**
+   * `ociRuntime`: e.g. `kata` for a microVM per sandbox; unset = the daemon's default (runc).
+   * `dns`: resolvers written to the sandbox's resolv.conf. Kata guests cannot reach Docker's embedded DNS
+   * (127.0.0.11 lives in the host-side namespace), and this also keeps host search domains out.
+   */
+  constructor(socketPath: string, opts: { ociRuntime?: string; dns?: string[] } = {}) {
     this.#docker = new Docker({ socketPath });
+    this.#ociRuntime = opts.ociRuntime;
+    this.#dns = opts.dns?.length ? opts.dns : undefined;
   }
 
   async ensure(spec: SandboxSpec) {
@@ -58,6 +74,9 @@ export class DockerProvider implements SandboxProvider {
           Memory: spec.memoryBytes,
           PidsLimit: spec.pidsLimit,
           Privileged: false,
+          SecurityOpt: ['no-new-privileges'],
+          CapDrop: CAP_DROP,
+          ...(this.#ociRuntime ? { Runtime: this.#ociRuntime } : {}),
           // Reaps exited shells and tools; `sleep` as PID 1 would leave zombies behind.
           Init: true,
           Mounts: [{ Type: 'volume', Source: volumeName(spec.id), Target: WORKDIR }],
@@ -69,6 +88,22 @@ export class DockerProvider implements SandboxProvider {
 
     if (!running) {
       await container.start();
+      await this.#writeResolvConf(spec.id);
+    }
+  }
+
+  // Docker leaves an edited resolv.conf alone from then on, so this survives restarts too.
+  async #writeResolvConf(id: string) {
+    if (!this.#dns) {
+      return;
+    }
+
+    const content = `${this.#dns.map((ns) => `nameserver ${ns}`).join('\n')}\noptions ndots:0\n`;
+    const session = await this.exec(id, ['sh', '-c', 'printf %s "$1" > /etc/resolv.conf', '_', content]);
+    session.onData(() => undefined);
+
+    if ((await session.exit) !== 0) {
+      throw new Error(`Could not set the sandbox resolvers for ${id}`);
     }
   }
 
@@ -156,7 +191,7 @@ export class DockerProvider implements SandboxProvider {
       AttachStderr: true,
       Tty: tty,
       WorkingDir: opts.cwd ?? WORKDIR,
-      Env: Object.entries(opts.env ?? {}).map(([k, v]) => `${k}=${v}`),
+      Env: [...Object.entries(opts.env ?? {}).map(([k, v]) => `${k}=${v}`), `${EXEC_TAG}=${token}`],
       ...(tty && opts.cols && opts.rows ? { ConsoleSize: [opts.rows, opts.cols] } : {}),
     });
     const stream = await exec.start({ hijack: true, stdin: Boolean(opts.stdin), Tty: tty });

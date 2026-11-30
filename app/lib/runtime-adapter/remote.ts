@@ -8,6 +8,8 @@ import type {
   TerminalSize,
   Unsubscribe,
 } from './types';
+import { NON_WEB_PORTS } from '~/lib/run/types';
+import type { PreviewError } from '~/utils/previewErrors';
 
 /** The runtime service could not give us a sandbox (e.g. all are busy); the message is meant for the user. */
 export class RuntimeUnavailableError extends Error {}
@@ -17,8 +19,13 @@ const CONTROL = '\u0000';
 const MAX_WATCH_CONTENT_BYTES = 1024 * 1024;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 
+// Below the runtime's idle timeout; a visible tab keeps its sandbox alive.
+const HEARTBEAT_MS = 240_000;
+
 // Linux hands out ports from 32768 up to tooling (esbuild, inspectors); apps listen below. Each preview costs a cert.
 const FIRST_EPHEMERAL_PORT = 32768;
+
+// Databases, caches and brokers a Remote project runs next to its app; they never serve a page.
 
 type Options = {
   baseUrl: string;
@@ -27,6 +34,11 @@ type Options = {
   origin?: string;
   fetch?: typeof fetch;
   WebSocket?: typeof WebSocket;
+  visibility?: () => DocumentVisibilityState;
+
+  /** Where previews post their errors (the bolt window); see the runtime service's error reporter. */
+  messages?: Pick<EventTarget, 'addEventListener'>;
+  onPreviewError?: (error: PreviewError) => void;
 };
 
 type Sandbox = { id: string; previewDomain: string };
@@ -60,6 +72,33 @@ export function createRemoteRuntime(options: Options): Runtime {
   const portListeners = new Set<PortListener>();
   const readyListeners = new Set<ReadyListener>();
   const previewUrls = new Map<number, string>();
+  const runListeners = new Set<(status: unknown) => void>();
+
+  let lastRunStatus: { value: unknown } | undefined;
+
+  const visibility =
+    options.visibility ?? (() => (typeof document === 'undefined' ? 'hidden' : document.visibilityState));
+
+  const messages = options.messages ?? (typeof window === 'undefined' ? undefined : window);
+  messages?.addEventListener('message', (event) => {
+    const { origin, data } = event as MessageEvent;
+    const port = [...previewUrls].find(([, url]) => new URL(url).origin === origin)?.[0];
+
+    // Only previews this page opened may raise alerts; anything else can post messages too.
+    if (port === undefined || data?.type !== 'bolt-preview-error') {
+      return;
+    }
+
+    options.onPreviewError?.({
+      type: data.kind === 'PREVIEW_UNHANDLED_REJECTION' ? 'PREVIEW_UNHANDLED_REJECTION' : 'PREVIEW_UNCAUGHT_EXCEPTION',
+      message: String(data.message ?? ''),
+      stack: String(data.stack ?? ''),
+      pathname: String(data.pathname ?? ''),
+      search: String(data.search ?? ''),
+      hash: String(data.hash ?? ''),
+      port,
+    });
+  });
 
   let sandbox: Promise<Sandbox> | undefined;
   let reconnectDelay = 1000;
@@ -168,7 +207,9 @@ export function createRemoteRuntime(options: Options): Runtime {
 
         try {
           const buffer = (await fs.readFile(event.path)) as Uint8Array;
-          return buffer.byteLength <= MAX_WATCH_CONTENT_BYTES ? { ...event, buffer } : event;
+          return buffer.byteLength <= MAX_WATCH_CONTENT_BYTES
+            ? { ...event, buffer }
+            : { ...event, contentOmitted: true as const };
         } catch {
           return event; // deleted again before we could read it
         }
@@ -187,17 +228,32 @@ export function createRemoteRuntime(options: Options): Runtime {
   function listen({ id }: Sandbox) {
     const socket = new socketImpl(`${wsBase}/sandboxes/${id}/events`);
 
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+
     socket.addEventListener('open', () => {
       reconnectDelay = 1000;
+      heartbeat = setInterval(() => {
+        if (socket.readyState === 1 && visibility() === 'visible') {
+          socket.send(JSON.stringify({ type: 'ping' }));
+        }
+      }, HEARTBEAT_MS);
     });
 
+    socket.addEventListener('error', () => clearInterval(heartbeat));
+
     // Service restart, idle stop or a network blip: re-open the sandbox (which reconnects events) with backoff.
-    socket.addEventListener('close', scheduleReopen);
+    socket.addEventListener('close', () => {
+      clearInterval(heartbeat);
+      scheduleReopen();
+    });
 
     socket.addEventListener('message', async (event: MessageEvent) => {
       const message = JSON.parse(String(event.data));
 
-      if (message.type === 'watch') {
+      if (message.type === 'run') {
+        lastRunStatus = { value: message.status };
+        runListeners.forEach((listener) => listener(message.status));
+      } else if (message.type === 'watch') {
         for (const watcher of watchers) {
           const events = (message.events as RuntimeWatchEvent[]).filter(
             (e) => !excluded(e.path, watcher.options.exclude),
@@ -207,7 +263,7 @@ export function createRemoteRuntime(options: Options): Runtime {
             watcher.callback(watcher.options.includeContent ? await withContent(events) : events);
           }
         }
-      } else if (message.type === 'port' && message.port >= FIRST_EPHEMERAL_PORT) {
+      } else if (message.type === 'port' && (message.port >= FIRST_EPHEMERAL_PORT || NON_WEB_PORTS.has(message.port))) {
         return;
       } else if (message.type === 'port' && message.state === 'open') {
         const res = await call(`/preview-token?port=${message.port}`);
@@ -319,7 +375,18 @@ export function createRemoteRuntime(options: Options): Runtime {
 
       return () => watchers.delete(watcher);
     },
-    on: ((event: 'port' | 'server-ready', listener: PortListener & ReadyListener) => {
+    on: ((event: 'port' | 'server-ready' | 'run-status', listener: PortListener & ReadyListener) => {
+      if (event === 'run-status') {
+        const runListener = listener as unknown as (status: unknown) => void;
+        runListeners.add(runListener);
+
+        if (lastRunStatus) {
+          runListener(lastRunStatus.value);
+        }
+
+        return () => runListeners.delete(runListener);
+      }
+
       const set = event === 'port' ? portListeners : readyListeners;
       set.add(listener);
 

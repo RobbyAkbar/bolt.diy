@@ -1,3 +1,11 @@
+# ---- docs stage ----
+# Builds the RakIT manual from docs/ so the app serves it at /docs (Help & Documentation panel).
+FROM python:3.12-slim AS docs
+WORKDIR /docs
+RUN pip install --no-cache-dir mkdocs==1.6.1 mkdocs-material==9.5.45
+COPY docs/ ./
+RUN mkdocs build --strict -d /site
+
 # ---- build stage ----
 FROM node:22.23.5-bookworm-slim AS build
 WORKDIR /app
@@ -23,6 +31,7 @@ RUN pnpm fetch
 
 # Copy source and build
 COPY . .
+COPY --from=docs /site ./public/docs
 # install with dev deps (needed to build)
 RUN pnpm install --offline --frozen-lockfile
 

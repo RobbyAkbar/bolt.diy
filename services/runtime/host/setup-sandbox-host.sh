@@ -79,6 +79,11 @@ fi
 for _ in $(seq 1 30); do [ -S "$RUNTIME_DIR/docker.sock" ] && break; sleep 1; done
 [ -S "$RUNTIME_DIR/docker.sock" ] || { echo "rootless docker socket did not appear"; exit 1; }
 
+# The runtime service never builds images (its socket guard refuses it); the sandbox image is built here.
+if [ "$USER_NAME" = bolt-sandbox ]; then
+  as_user env DOCKER_HOST="unix://$RUNTIME_DIR/docker.sock" docker build -q -t bolt-sandbox:latest "$HERE/../image" >/dev/null
+fi
+
 cat > "/etc/$USER_NAME.env" <<EOF
 RUNTIME_DOCKER_SOCKET=$RUNTIME_DIR/docker.sock
 RUNTIME_DOCKER_SOCKET_HOST=$RUNTIME_DIR/docker.sock

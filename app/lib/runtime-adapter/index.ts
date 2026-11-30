@@ -2,7 +2,8 @@ import { checkRemoteRuntime, resolveRuntimeKind, runtimeKind } from './choice';
 import { createRemoteRuntime } from './remote';
 import type { Runtime } from './types';
 import { createWebContainerRuntime } from './webcontainer';
-import { webcontainer } from '~/lib/webcontainer';
+import { bootWebContainer } from '~/lib/webcontainer';
+import { reportPreviewError } from '~/utils/previewErrors';
 
 export type * from './types';
 
@@ -20,10 +21,11 @@ async function pickRuntime(): Promise<Runtime> {
       baseUrl: '/runtime',
       chatId: () => chatMetadata.get()?.runtimeKey,
       onChatId: (cb) => chatMetadata.subscribe((metadata) => metadata?.runtimeKey && cb(metadata.runtimeKey)),
+      onPreviewError: (error) => void reportPreviewError(error),
     });
   }
 
-  return createWebContainerRuntime(await webcontainer);
+  return createWebContainerRuntime(await bootWebContainer());
 }
 
 // During SSR nothing resolves: there is no browser runtime to talk to.

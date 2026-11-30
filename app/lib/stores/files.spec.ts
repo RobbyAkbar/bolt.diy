@@ -58,6 +58,25 @@ it('publishes a watcher burst once and ignores unchanged file events', async () 
   unsubscribe();
 });
 
+it('keeps a file whose content was omitted as binary, never as an empty text file', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('self', globalThis);
+
+  let emit!: (events: RuntimeWatchEvent[]) => void;
+
+  const watchPaths = vi.fn((_options, listener: typeof emit) => {
+    emit = listener;
+  });
+
+  const store = new FilesStore(Promise.resolve({ workdir: '/home/project', watchPaths } as unknown as Runtime));
+  await Promise.resolve();
+
+  emit([{ type: 'add_file', path: '/home/project/bin/Npgsql.dll', contentOmitted: true }]);
+  await vi.advanceTimersByTimeAsync(100);
+
+  expect(store.getFile('/home/project/bin/Npgsql.dll')).toMatchObject({ content: '', isBinary: true });
+});
+
 it('watches the workdir with the same include/exclude rules', async () => {
   vi.stubGlobal('self', globalThis);
 

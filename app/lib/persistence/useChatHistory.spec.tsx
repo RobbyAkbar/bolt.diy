@@ -79,6 +79,16 @@ vi.mock('./chatCache', () => ({
 }));
 
 /*
+ * Wraps the real `needsFreshPage` so one test can pretend the page never needs a reload; every other test
+ * gets the real behaviour (the default implementation is restored in `beforeEach`).
+ */
+vi.mock('~/lib/runtime-adapter/choice', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/lib/runtime-adapter/choice')>();
+
+  return { ...actual, needsFreshPage: vi.fn(actual.needsFreshPage) };
+});
+
+/*
  * The route the hook believes it is on. `searchParams` is memoised per search
  * string so the effect's dependency behaves the way it does under the router.
  */
@@ -120,7 +130,9 @@ async function importHook() {
 }
 
 describe('useChatHistory chat switching', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    const choice = await vi.importActual<typeof import('~/lib/runtime-adapter/choice')>('~/lib/runtime-adapter/choice');
+    vi.mocked((await import('~/lib/runtime-adapter/choice')).needsFreshPage).mockImplementation(choice.needsFreshPage);
     resetWorkbench.mockClear();
     waitForExecutionQueue.mockClear();
     setMessages.mockClear();
@@ -200,7 +212,9 @@ describe('useChatHistory chat switching', () => {
       '/home/project/assets/icon.bin': { type: 'file' as const, content: 'AAE=', isBinary: true },
     };
 
-    const snapshot = { chatIndex: 'chat-a-assistant', files };
+    // The file watcher records binary files without their bytes; restoring one must not write an empty file.
+    const emptyBinary = { '/home/project/bin/App.dll': { type: 'file' as const, content: '', isBinary: true } };
+    const snapshot = { chatIndex: 'chat-a-assistant', files: { ...files, ...emptyBinary } };
     vi.mocked(getCachedSnapshot).mockResolvedValueOnce(snapshot).mockResolvedValueOnce(snapshot);
 
     const useChatHistory = await importHook();
@@ -210,17 +224,82 @@ describe('useChatHistory chat switching', () => {
     expect(mkdir).toHaveBeenCalledWith('assets', { recursive: true });
     expect(writeFile).toHaveBeenCalledWith('package.json', manifest, { encoding: 'utf8' });
     expect(writeFile).toHaveBeenCalledWith('assets/icon.bin', new Uint8Array([0, 1]));
+    expect(writeFile).not.toHaveBeenCalledWith('bin/App.dll', expect.anything());
+    expect(mkdir).not.toHaveBeenCalledWith('bin', expect.anything());
     expect(setFiles).toHaveBeenCalledWith(files);
     expect(result.current.restoredProject).toMatchObject({
       setupCommand: 'npm install --no-audit --no-fund',
       startCommand: 'npm run dev',
     });
-    expect(getMessageText(result.current.initialMessages[1])).toBe('Bolt restored this chat from a snapshot.');
+    expect(getMessageText(result.current.initialMessages[1])).toBe('RakIT restored this chat from a snapshot.');
 
     routeSearch = 'prompt=hello';
     rerender();
     await waitFor(() => expect(result.current.restoredProject).toBeUndefined());
     expect(writeFile).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not auto-start a Remote project that has .rakit/run.json', async () => {
+    const files = {
+      '/home/project/package.json': {
+        type: 'file' as const,
+        content: JSON.stringify({ scripts: { dev: 'vite' } }),
+        isBinary: false,
+      },
+      '/home/project/.rakit/run.json': { type: 'file' as const, content: '{}', isBinary: false },
+    };
+    vi.mocked(getCachedSnapshot).mockResolvedValueOnce({ chatIndex: 'chat-r-assistant', files });
+    routeId = 'chat-r';
+
+    const useChatHistory = await importHook();
+    const { result } = renderHook(() => useChatHistory());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    expect(result.current.restoredProject).toBeUndefined();
+  });
+
+  it('still auto-starts a WebContainer project that has .rakit/run.json', async () => {
+    const files = {
+      '/home/project/package.json': {
+        type: 'file' as const,
+        content: JSON.stringify({ scripts: { dev: 'vite' } }),
+        isBinary: false,
+      },
+      '/home/project/.rakit/run.json': { type: 'file' as const, content: '{}', isBinary: false },
+    };
+    vi.mocked(getCachedSnapshot).mockResolvedValueOnce({ chatIndex: 'chat-a-assistant', files });
+
+    const useChatHistory = await importHook();
+    const { result } = renderHook(() => useChatHistory());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    expect(result.current.restoredProject).toMatchObject({ startCommand: 'npm run dev' });
+  });
+
+  it('still auto-starts a WebContainer chat with .rakit/run.json while the page runs Remote', async () => {
+    const choice = await import('~/lib/runtime-adapter/choice');
+
+    const files = {
+      '/home/project/package.json': {
+        type: 'file' as const,
+        content: JSON.stringify({ scripts: { dev: 'vite' } }),
+        isBinary: false,
+      },
+      '/home/project/.rakit/run.json': { type: 'file' as const, content: '{}', isBinary: false },
+    };
+    vi.mocked(getCachedSnapshot).mockResolvedValueOnce({ chatIndex: 'chat-a-assistant', files });
+    vi.mocked(choice.needsFreshPage).mockReturnValue(false);
+    choice.runtimeKind.set('remote');
+
+    try {
+      const useChatHistory = await importHook();
+      const { result } = renderHook(() => useChatHistory());
+      await waitFor(() => expect(result.current.ready).toBe(true));
+
+      expect(result.current.restoredProject).toMatchObject({ startCommand: 'npm run dev' });
+    } finally {
+      choice.runtimeKind.set('webcontainer');
+    }
   });
 
   it('should not reset the workbench when only the query string changes', async () => {

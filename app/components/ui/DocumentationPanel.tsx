@@ -6,7 +6,8 @@ import { getThemeMode } from '~/types/theme';
 
 const credentiallessIframeAttributes = { credentialless: 'true' };
 
-const DOCUMENTATION_URL = 'https://stackblitz-labs.github.io/bolt.diy/';
+// Built from docs/ by the Dockerfile docs stage; absent under `pnpm dev` unless you run mkdocs into public/docs.
+const DOCUMENTATION_URL = '/docs/index.html';
 
 interface DocumentationPanelProps {
   open: boolean;
@@ -28,7 +29,7 @@ export function DocumentationPanel({ open, onClose }: DocumentationPanelProps) {
                 <div className="i-ph:book-open-text h-5 w-5" />
               </div>
               <div className="min-w-0">
-                <Dialog.Title className="truncate text-sm font-semibold">bolt.diy Manual</Dialog.Title>
+                <Dialog.Title className="truncate text-sm font-semibold">RakIT Manual</Dialog.Title>
                 <Dialog.Description className="truncate text-xs text-bolt-elements-textSecondary">
                   Product documentation and guides
                 </Dialog.Description>
@@ -49,7 +50,7 @@ export function DocumentationPanel({ open, onClose }: DocumentationPanelProps) {
                 <button
                   type="button"
                   aria-label="Close documentation"
-                  className="flex h-9 w-9 items-center justify-center rounded-lg text-bolt-elements-textSecondary transition-colors hover:bg-bolt-elements-background-depth-2 hover:text-bolt-elements-textPrimary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+                  className="flex h-9 w-9 items-center justify-center rounded-lg text-bolt-elements-textSecondary transition-colors hover:bg-bolt-elements-background-depth-2 hover:text-bolt-elements-textPrimary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
                 >
                   <X className="h-5 w-5" />
                 </button>
@@ -59,7 +60,7 @@ export function DocumentationPanel({ open, onClose }: DocumentationPanelProps) {
 
           <iframe
             {...credentiallessIframeAttributes}
-            title="bolt.diy documentation"
+            title="RakIT documentation"
             src={open ? documentationUrl : 'about:blank'}
             className="min-h-0 w-full flex-1 border-0 bg-bolt-elements-background-depth-1"
             referrerPolicy="strict-origin-when-cross-origin"

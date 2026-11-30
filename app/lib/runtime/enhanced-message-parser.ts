@@ -8,7 +8,7 @@ const XML_TOOL_CALL_OPEN = '<tool_call>';
 const XML_TOOL_CALL_CLOSE = '</tool_call>';
 
 const UNSUPPORTED_TOOL_CALL_NOTICE =
-  'The selected model returned an unsupported tool call instead of a Bolt file action. Choose a model with tool-calling support or ask it to use a Bolt artifact.';
+  'The selected model returned an unsupported tool call instead of a RakIT file action. Choose a model with tool-calling support or ask it to use a RakIT artifact.';
 
 interface TextFileWrite {
   filePath: string;

@@ -2,20 +2,7 @@ import path from 'node:path/posix';
 
 export const WORKDIR = '/home/project';
 
-/** Listening TCP ports (state 0A) from /proc/net/tcp and /proc/net/tcp6 contents, unique and ascending. */
-export function parseListeningPorts(procNetTcp: string): number[] {
-  const ports = new Set<number>();
-
-  for (const line of procNetTcp.split('\n')) {
-    const [, local, , state] = line.trim().split(/\s+/);
-
-    if (state === '0A' && local?.includes(':')) {
-      ports.add(parseInt(local.split(':')[1], 16));
-    }
-  }
-
-  return [...ports].sort((a, b) => a - b);
-}
+export { parseListeningPorts } from './runner/rakit-run.js';
 
 export type WatchEventType = 'change' | 'add_file' | 'remove_file' | 'add_dir' | 'remove_dir';
 

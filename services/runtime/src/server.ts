@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { StringDecoder } from 'node:string_decoder';
 import http from 'node:http';
 import type { Duplex } from 'node:stream';
 import { pathToFileURL } from 'node:url';
@@ -8,6 +9,7 @@ import { DeployRequestError, createDeployService, type DeployService } from './d
 import { DeployTarget } from './deploy-target.js';
 import { DockerProvider } from './docker-provider.js';
 import { CapacityError, NotFoundError, SandboxManager } from './manager.js';
+import { installRunner } from './runner-install.js';
 import { resolveProjectPath } from './parse.js';
 import { parsePreviewHost, signToken, verifyToken, type PreviewClaims } from './preview.js';
 import type { SandboxProvider } from './provider.js';
@@ -20,7 +22,8 @@ export interface ServerOptions {
   previewDomain: string;
 
   /** The bolt origin. Browsers always send Origin on WebSockets and writes; anything else is cross-site. */
-  allowedOrigin: string;
+  /** Pages allowed to write and open sockets (defaults to the app host the preview domain hangs off). */
+  allowedOrigins: string[];
   now?: () => number;
 
   /** Public apps at `<name>.<appsDomain>`; both unset means deploying is off. */
@@ -33,6 +36,37 @@ const PREVIEW_HEADERS = {
   'cross-origin-embedder-policy': 'credentialless',
 };
 const UPSTREAM_SOCKETS_PER_PREVIEW = 6;
+const ERROR_REPORTER_PATH = '/__bolt/preview-errors.js';
+const ERROR_REPORTER_TAG = `<script src="${ERROR_REPORTER_PATH}"></script>`;
+const MAX_INJECT_BYTES = 5 * 1024 * 1024;
+
+/** Posts uncaught errors of the framed preview to bolt, like WebContainer's forwardPreviewErrors. */
+const errorReporter = (boltOrigins: string[]) => `(() => {
+  // postMessage drops a message whose target origin is not the parent's, so only the real embedder receives it.
+  const send = (type, message, stack) => {
+    for (const origin of ${JSON.stringify(boltOrigins)}) {
+      try {
+        parent.postMessage({ type: 'bolt-preview-error', kind: type, message: String(message), stack: stack || '',
+          pathname: location.pathname, search: location.search, hash: location.hash }, origin);
+      } catch {}
+    }
+  };
+  addEventListener('error', (e) => send('PREVIEW_UNCAUGHT_EXCEPTION', e.message, e.error && e.error.stack));
+  addEventListener('unhandledrejection', (e) => {
+    const r = e.reason;
+    send('PREVIEW_UNHANDLED_REJECTION', (r && r.message) || r, r && r.stack);
+  });
+})();
+`;
+
+/** Puts the reporter first in <head> so it sees errors from every later script. */
+export function injectErrorReporter(html: string) {
+  const head = /<head(\s[^>]*)?>/i.exec(html);
+
+  return head
+    ? html.slice(0, head.index + head[0].length) + ERROR_REPORTER_TAG + html.slice(head.index + head[0].length)
+    : ERROR_REPORTER_TAG + html;
+}
 
 /** http.Agent pools sockets and calls socket-only methods; give a plain Duplex harmless versions of them. */
 function asSocket(stream: Duplex) {
@@ -93,7 +127,7 @@ export interface ServerLimits {
   maxSocketsPerSandbox: number;
 }
 
-const DEFAULT_LIMITS: ServerLimits = { maxBodyBytes: 50 * 1024 * 1024, maxSocketsPerSandbox: 8 };
+const DEFAULT_LIMITS: ServerLimits = { maxBodyBytes: 50 * 1024 * 1024, maxSocketsPerSandbox: 16 };
 
 async function body(req: http.IncomingMessage, max: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -182,7 +216,7 @@ export function createServer(
     const origin = req.headers.origin;
     const write = upgrade || !['GET', 'HEAD'].includes(req.method ?? 'GET');
 
-    if ((origin !== undefined && origin !== options.allowedOrigin) || (write && origin !== options.allowedOrigin)) {
+    if ((origin !== undefined || write) && !options.allowedOrigins.includes(origin ?? '')) {
       throw new HttpError(403, 'Cross-site request refused');
     }
   };
@@ -282,7 +316,7 @@ export function createServer(
     return headers;
   };
 
-  // Previews share the site with bolt.microo.dev; an app must not plant cookies on it.
+  // Previews share the site with rakit.microo.dev; an app must not plant cookies on it.
   const withoutCookieDomain = (setCookie: string[] | undefined) =>
     setCookie?.map((cookie) => cookie.replace(/;\s*domain=[^;]*/gi, ''));
 
@@ -325,10 +359,24 @@ export function createServer(
 
     previewClaims(cookie, target);
 
+    if (url.pathname === ERROR_REPORTER_PATH) {
+      return res
+        .writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' })
+        .end(errorReporter(options.allowedOrigins));
+    }
+
+    // Pages are fetched uncompressed so the error reporter can be added to them.
+    const page = req.method === 'GET' && ['document', 'iframe'].includes(String(req.headers['sec-fetch-dest']));
+    const upstreamHeaders = forwardedHeaders(req, target);
+
+    if (page) {
+      upstreamHeaders['accept-encoding'] = 'identity';
+    }
+
     const proxied = http.request({
       method: req.method,
       path: req.url,
-      headers: forwardedHeaders(req, target),
+      headers: upstreamHeaders,
       agent: agentFor(target),
     });
     proxied.on('response', (response) => {
@@ -339,8 +387,33 @@ export function createServer(
         headers['set-cookie'] = setCookie;
       }
 
-      res.writeHead(response.statusCode ?? 502, headers);
-      response.pipe(res);
+      const encoding = response.headers['content-encoding'];
+      const html = /^text\/html/i.test(response.headers['content-type'] ?? '');
+
+      if (!page || !html || (encoding && encoding !== 'identity')) {
+        res.writeHead(response.statusCode ?? 502, headers);
+        response.pipe(res);
+
+        return;
+      }
+
+      const chunks: Buffer[] = [];
+      let size = 0;
+      response.on('data', (chunk: Buffer) => {
+        chunks.push(chunk);
+        size += chunk.length;
+      });
+      response.on('error', () => res.destroy());
+      response.on('end', () => {
+        const raw = Buffer.concat(chunks);
+
+        // shortcut: huge pages go out unreported rather than held in memory; stream-inject if that ever matters.
+        const body = size > MAX_INJECT_BYTES ? raw : Buffer.from(injectErrorReporter(raw.toString('utf8')));
+        delete headers['transfer-encoding'];
+        headers['content-length'] = String(body.length);
+        res.writeHead(response.statusCode ?? 502, headers);
+        res.end(body);
+      });
     });
     proxied.on('error', (error) => {
       console.error('[runtime] preview', `${target.id}:${target.port}`, error.message);
@@ -427,7 +500,8 @@ export function createServer(
   const sockets = new Map<string, number>();
 
   // One watcher per sandbox, fanned out to its sockets: watchers share one inotify budget across sandboxes.
-  const watchers = new Map<string, { subscribers: Set<WebSocket>; stop: () => void }>();
+  type Watcher = { subscribers: Set<WebSocket>; stop: () => void; lastRun?: unknown };
+  const watchers = new Map<string, Watcher>();
 
   // Identity comes only from Caddy's X-Auth-User; the service must never be reachable without Caddy in front.
   const userOf = (req: http.IncomingMessage) => {
@@ -495,7 +569,12 @@ export function createServer(
         throw new HttpError(400, 'chatId is required');
       }
 
-      return send(res, 200, { ...(await manager.open(user, chatId)), previewDomain: options.previewDomain });
+      const opened = await manager.open(user, chatId);
+      await installRunner(provider, opened.id).catch((e) =>
+        console.error('[runtime] runner install', opened.id, e.message),
+      );
+
+      return send(res, 200, { ...opened, previewDomain: options.previewDomain });
     }
 
     if (url.pathname === '/runtime/deployments' && req.method === 'GET') {
@@ -649,7 +728,15 @@ export function createServer(
       return session.kill().catch(ignore);
     }
 
-    session.onData((chunk) => socket.readyState === socket.OPEN && socket.send(Buffer.from(chunk).toString('utf8')));
+    // Output chunks can end mid-character; the decoder carries the partial bytes into the next chunk.
+    const decoder = new StringDecoder('utf8');
+    session.onData((chunk) => {
+      const text = decoder.write(Buffer.from(chunk));
+
+      if (text && socket.readyState === socket.OPEN) {
+        socket.send(text);
+      }
+    });
     early.splice(0).forEach((text) => session!.write(text));
 
     const code = await session.exit.catch(() => -1);
@@ -673,18 +760,39 @@ export function createServer(
       const ops = opsFor(id);
       const stopWatch = ops.watch((events) => push({ type: 'watch', events }));
       const stopPorts = ops.watchPorts((port, state) => push({ type: 'port', port, state }));
-      watcher = {
+      const created: Watcher = {
         subscribers,
         stop: () => {
           stopWatch();
           stopPorts();
+          stopRun();
         },
       };
+      const stopRun = ops.watchRun((status) => {
+        created.lastRun = status;
+        push({ type: 'run', status });
+      });
+      watcher = created;
       watchers.set(id, watcher);
     }
 
     const current = watcher;
     current.subscribers.add(socket);
+
+    if (current.lastRun !== undefined) {
+      socket.send(JSON.stringify({ type: 'run', status: current.lastRun }));
+    }
+
+    // Heartbeat: keeps an idle but open tab's sandbox from being reaped.
+    socket.on('message', (data, isBinary) => {
+      try {
+        if (!isBinary && JSON.parse(data.toString())?.type === 'ping') {
+          manager.touch(id);
+        }
+      } catch {
+        // Not JSON; ignore.
+      }
+    });
     socket.on('close', () => {
       current.subscribers.delete(socket);
 
@@ -767,7 +875,12 @@ export async function main() {
     throw new Error('RUNTIME_DOCKER_SOCKET is required');
   }
 
-  const provider = new DockerProvider(socketPath);
+  const ociRuntime = process.env.RUNTIME_OCI_RUNTIME || undefined;
+  const dns = process.env.RUNTIME_SANDBOX_DNS?.split(',')
+    .map((ns) => ns.trim())
+    .filter(Boolean);
+  const provider = new DockerProvider(socketPath, { ociRuntime, dns });
+  console.log(`[runtime] sandboxes run on ${ociRuntime ?? 'the daemon default runtime (runc)'}`);
   const manager = new SandboxManager(provider, {
     image: process.env.RUNTIME_IMAGE ?? 'bolt-sandbox:latest',
     cpus: Number(process.env.RUNTIME_CPUS ?? 1),
@@ -792,9 +905,13 @@ export async function main() {
     throw new Error('RUNTIME_PROXY_SECRET (at least 32 characters) is required');
   }
 
-  const previewDomain = process.env.RUNTIME_PREVIEW_DOMAIN ?? 'bolt.microo.dev';
-  // Previews live under the bolt host (p-….bolt.microo.dev), so the bolt origin follows from the preview domain.
-  const allowedOrigin = process.env.RUNTIME_ALLOWED_ORIGIN ?? `https://${previewDomain}`;
+  const previewDomain = process.env.RUNTIME_PREVIEW_DOMAIN ?? 'rakit.microo.dev';
+  // Previews live under the app host (p-….rakit.microo.dev), so the app origin follows from the preview domain.
+  // Comma-separated; defaults to the bolt host that the preview domain hangs off.
+  const allowedOrigins = (process.env.RUNTIME_ALLOWED_ORIGIN ?? `https://${previewDomain}`)
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
   const deploySocket = process.env.RUNTIME_DEPLOY_DOCKER_SOCKET;
   let deploy: DeployService | undefined;
 
@@ -811,7 +928,7 @@ export async function main() {
   createServer(manager, (id) => createSandboxOps(provider, id), provider, DEFAULT_LIMITS, {
     proxySecret,
     previewDomain,
-    allowedOrigin,
+    allowedOrigins,
     appsDomain: deploy ? (process.env.RUNTIME_APPS_DOMAIN ?? 'apps.microo.dev') : undefined,
     deploy,
   }).listen(port, () => console.log(`[runtime] listening on :${port}`));

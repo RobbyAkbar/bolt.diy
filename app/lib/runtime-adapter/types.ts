@@ -38,6 +38,9 @@ export interface RuntimeWatchEvent {
   type: 'change' | 'add_file' | 'remove_file' | 'add_dir' | 'remove_dir' | 'update_directory';
   path: string;
   buffer?: Uint8Array;
+
+  /** The file exists but its bytes were not sent (too large), so `buffer` is not its content. */
+  contentOmitted?: true;
 }
 
 export interface RuntimeWatchOptions {
@@ -69,4 +72,7 @@ export interface Runtime {
   watchPaths(options: RuntimeWatchOptions, callback: (events: RuntimeWatchEvent[]) => void): Unsubscribe;
   on(event: 'port', listener: (port: number, type: 'open' | 'close', url: string) => void): Unsubscribe;
   on(event: 'server-ready', listener: (port: number, url: string) => void): Unsubscribe;
+
+  /** Remote only: the project's run status as the runtime reports it (unvalidated); the last one is replayed to new listeners. */
+  on(event: 'run-status', listener: (status: unknown) => void): Unsubscribe;
 }

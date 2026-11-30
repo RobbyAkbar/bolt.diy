@@ -255,7 +255,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
               archivedMessages = [];
               filteredMessages = storedMessages.messages.slice(0, endingIdx);
             } else if (startingIdx >= 0) {
-              const restoredAssistantText = 'Bolt restored this chat from a snapshot.';
+              const restoredAssistantText = 'RakIT restored this chat from a snapshot.';
 
               const restoredSummary = summary
                 ? [
@@ -335,7 +335,15 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
                 const commands = await detectProjectCommands(files);
 
-                if (commands.setupCommand || commands.startCommand) {
+                /*
+                 * Remote chats always store runtime: 'remote'; WebContainer chats store none. Remote projects with a
+                 * run.json are started by the Run button, and their files persist on the per-chat sandbox volume
+                 * (services/runtime/src/docker-provider.ts Mounts), so skipping the auto-install is safe.
+                 */
+                const isRemote = storedMessages.metadata?.runtime === 'remote';
+                const hasRunConfig = files.some((file) => file.path === '.rakit/run.json');
+
+                if ((commands.setupCommand || commands.startCommand) && !(isRemote && hasRunConfig)) {
                   restoredProject = commands;
                 }
               }
@@ -501,6 +509,11 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       const getContainerPath = (filePath: string) => {
         const workdirPrefix = `${container.workdir}/`;
 
+        // Snapshots can list the workdir itself; stripping its slash would create a stray home/project inside it.
+        if (filePath === container.workdir) {
+          return '';
+        }
+
         if (filePath.startsWith(workdirPrefix)) {
           return filePath.slice(workdirPrefix.length);
         }
@@ -513,7 +526,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       };
 
       for (const [filePath, value] of entries) {
-        if (value?.type === 'folder') {
+        if (value?.type === 'folder' && getContainerPath(filePath)) {
           const relativePath = getContainerPath(filePath);
           await container.fs.mkdir(relativePath, { recursive: true });
           directories.add(relativePath);
@@ -526,7 +539,11 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       }
 
       for (const [filePath, value] of entries) {
-        if (value?.type === 'file') {
+        /*
+         * The file watcher keeps binary files without their bytes (content ''). Writing them back would replace
+         * real files (e.g. build output on a Remote sandbox's volume) with empty ones that tools treat as valid.
+         */
+        if (value?.type === 'file' && !(value.isBinary && !value.content)) {
           const relativePath = getContainerPath(filePath);
           const parent = relativePath.slice(0, Math.max(0, relativePath.lastIndexOf('/')));
 
