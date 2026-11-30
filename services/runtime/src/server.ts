@@ -9,6 +9,7 @@ import { DeployRequestError, createDeployService, type DeployService } from './d
 import { DeployTarget } from './deploy-target.js';
 import { DockerProvider } from './docker-provider.js';
 import { CapacityError, NotFoundError, SandboxManager } from './manager.js';
+import { installRunner } from './runner-install.js';
 import { resolveProjectPath } from './parse.js';
 import { parsePreviewHost, signToken, verifyToken, type PreviewClaims } from './preview.js';
 import type { SandboxProvider } from './provider.js';
@@ -126,7 +127,7 @@ export interface ServerLimits {
   maxSocketsPerSandbox: number;
 }
 
-const DEFAULT_LIMITS: ServerLimits = { maxBodyBytes: 50 * 1024 * 1024, maxSocketsPerSandbox: 8 };
+const DEFAULT_LIMITS: ServerLimits = { maxBodyBytes: 50 * 1024 * 1024, maxSocketsPerSandbox: 16 };
 
 async function body(req: http.IncomingMessage, max: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -499,7 +500,8 @@ export function createServer(
   const sockets = new Map<string, number>();
 
   // One watcher per sandbox, fanned out to its sockets: watchers share one inotify budget across sandboxes.
-  const watchers = new Map<string, { subscribers: Set<WebSocket>; stop: () => void }>();
+  type Watcher = { subscribers: Set<WebSocket>; stop: () => void; lastRun?: unknown };
+  const watchers = new Map<string, Watcher>();
 
   // Identity comes only from Caddy's X-Auth-User; the service must never be reachable without Caddy in front.
   const userOf = (req: http.IncomingMessage) => {
@@ -567,7 +569,12 @@ export function createServer(
         throw new HttpError(400, 'chatId is required');
       }
 
-      return send(res, 200, { ...(await manager.open(user, chatId)), previewDomain: options.previewDomain });
+      const opened = await manager.open(user, chatId);
+      await installRunner(provider, opened.id).catch((e) =>
+        console.error('[runtime] runner install', opened.id, e.message),
+      );
+
+      return send(res, 200, { ...opened, previewDomain: options.previewDomain });
     }
 
     if (url.pathname === '/runtime/deployments' && req.method === 'GET') {
@@ -753,18 +760,39 @@ export function createServer(
       const ops = opsFor(id);
       const stopWatch = ops.watch((events) => push({ type: 'watch', events }));
       const stopPorts = ops.watchPorts((port, state) => push({ type: 'port', port, state }));
-      watcher = {
+      const created: Watcher = {
         subscribers,
         stop: () => {
           stopWatch();
           stopPorts();
+          stopRun();
         },
       };
+      const stopRun = ops.watchRun((status) => {
+        created.lastRun = status;
+        push({ type: 'run', status });
+      });
+      watcher = created;
       watchers.set(id, watcher);
     }
 
     const current = watcher;
     current.subscribers.add(socket);
+
+    if (current.lastRun !== undefined) {
+      socket.send(JSON.stringify({ type: 'run', status: current.lastRun }));
+    }
+
+    // Heartbeat: keeps an idle but open tab's sandbox from being reaped.
+    socket.on('message', (data, isBinary) => {
+      try {
+        if (!isBinary && JSON.parse(data.toString())?.type === 'ping') {
+          manager.touch(id);
+        }
+      } catch {
+        // Not JSON; ignore.
+      }
+    });
     socket.on('close', () => {
       current.subscribers.delete(socket);
 

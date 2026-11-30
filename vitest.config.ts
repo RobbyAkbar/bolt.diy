@@ -23,8 +23,8 @@
  * into DOM_TESTS rather than to widen the node setup.
  */
 
-import { defineConfig } from 'vitest/config';
 import { fileURLToPath } from 'node:url';
+import { defineConfig } from 'vitest/config';
 
 /**
  * Tests that need a DOM.
@@ -38,6 +38,9 @@ const DOM_TESTS = [
   'app/routes.spec.tsx',
   'app/components/chat/Artifact.spec.tsx',
   'app/components/chat/ImportZipButton.spec.tsx',
+  'app/components/workbench/RunControls.spec.tsx',
+  'app/components/workbench/terminal/RunLogTerminal.spec.tsx',
+  'app/components/workbench/terminal/useRunLogTarget.spec.tsx',
   'app/components/workbench/WorkbenchReopenButton.spec.tsx',
   'app/components/header/Header.spec.tsx',
   'app/components/ui/Select.spec.tsx',
@@ -107,6 +110,7 @@ export const NODE_PROJECT = {
     '**/tests/integration/**/*.{test,spec}.{ts,tsx,js,jsx}',
     '**/tests/performance/**/*.perf.test.{ts,tsx,js,jsx}',
   ],
+
   /*
    * Invert the DOM list. Vitest's `exclude` wins over `include`, so subtracting
    * here is what keeps `DOM_TESTS` out of this project.

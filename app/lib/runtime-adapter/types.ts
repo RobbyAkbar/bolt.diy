@@ -72,4 +72,7 @@ export interface Runtime {
   watchPaths(options: RuntimeWatchOptions, callback: (events: RuntimeWatchEvent[]) => void): Unsubscribe;
   on(event: 'port', listener: (port: number, type: 'open' | 'close', url: string) => void): Unsubscribe;
   on(event: 'server-ready', listener: (port: number, url: string) => void): Unsubscribe;
+
+  /** Remote only: the project's run status as the runtime reports it (unvalidated); the last one is replayed to new listeners. */
+  on(event: 'run-status', listener: (status: unknown) => void): Unsubscribe;
 }

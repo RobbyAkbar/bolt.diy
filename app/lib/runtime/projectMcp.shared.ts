@@ -116,12 +116,23 @@ export const projectToolDefinitions = {
   },
   project_run_command: {
     description:
-      'Run a shell command in the project and stream its output to RakIT Terminal. Run dependency installs separately and poll them to exit code 0 before starting the app or checks. Commands require approval.',
+      'Run a shell command in the project and stream its output to RakIT Terminal. Run dependency installs separately and poll them to exit code 0 before starting the app or checks. Commands require approval. For servers, use project_run.',
     inputSchema: z.strictObject({
       command: z.string().min(1).max(4000),
       purpose: z
         .enum(['run', 'test', 'install', 'other'])
         .describe('Use run for dev servers, test for checks, and install for dependencies. Defaults to other.')
+        .optional(),
+    }),
+  },
+  project_run: {
+    description:
+      'Start, stop, restart or inspect the project as described by .rakit/run.json. Waits up to 60 seconds; if processes are still starting, call it again with action status. Failed processes include their last log lines.',
+    inputSchema: z.strictObject({
+      action: z.enum(['up', 'down', 'restart', 'status']),
+      names: z
+        .array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/))
+        .max(10)
         .optional(),
     }),
   },
@@ -151,6 +162,10 @@ type ProjectToolName = keyof typeof projectToolDefinitions;
 
 export const PROJECT_TOOL_NAMES = Object.keys(projectToolDefinitions) as ProjectToolName[];
 
-export function getProjectToolNames(webSearchEnabled = true) {
-  return PROJECT_TOOL_NAMES.filter((name) => webSearchEnabled || (name !== 'web_search' && name !== 'web_fetch'));
+export function getProjectToolNames(webSearchEnabled = true, runtime?: 'webcontainer' | 'remote') {
+  return PROJECT_TOOL_NAMES.filter(
+    (name) =>
+      (webSearchEnabled || (name !== 'web_search' && name !== 'web_fetch')) &&
+      (name !== 'project_run' || runtime === 'remote'),
+  );
 }

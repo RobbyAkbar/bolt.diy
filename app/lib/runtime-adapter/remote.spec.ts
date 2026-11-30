@@ -43,7 +43,12 @@ class FakeSocket {
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
-function setup({ chatId = 'c1' as string | null, openStatus = 200, failNextFs = 0 } = {}) {
+function setup({
+  chatId = 'c1' as string | null,
+  openStatus = 200,
+  failNextFs = 0,
+  visibility = () => 'visible' as DocumentVisibilityState,
+} = {}) {
   let fsFailures = failNextFs;
 
   const files = new Map<string, string>([
@@ -111,6 +116,7 @@ function setup({ chatId = 'c1' as string | null, openStatus = 200, failNextFs = 
     },
     fetch: fetchMock as typeof fetch,
     WebSocket: FakeSocket as unknown as typeof WebSocket,
+    visibility,
   });
   const setChatId = (id: string) => {
     currentChatId = id;
@@ -343,6 +349,98 @@ describe('createRemoteRuntime', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe('run status and heartbeat', () => {
+    const run = (status: unknown) => JSON.stringify({ type: 'run', status });
+
+    it('forwards run messages to run-status listeners', async () => {
+      const { runtime } = setup();
+      const listener = vi.fn();
+      const off = runtime.on('run-status', listener);
+      await runtime.fs.readdir('.');
+
+      FakeSocket.all[0].message(run({ state: 'running' }));
+      expect(listener).toHaveBeenCalledWith({ state: 'running' });
+
+      off();
+      FakeSocket.all[0].message(run({ state: 'stopped' }));
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+
+    it('replays the last run status to a late listener, also after a reconnect', async () => {
+      vi.useFakeTimers();
+
+      try {
+        const { runtime } = setup();
+        await runtime.fs.readdir('.');
+        FakeSocket.all[0].message(run({ state: 'running' }));
+
+        const late = vi.fn();
+        runtime.on('run-status', late);
+        expect(late).toHaveBeenCalledWith({ state: 'running' });
+
+        FakeSocket.all[0].close();
+        await vi.advanceTimersByTimeAsync(1500);
+
+        const afterReconnect = vi.fn();
+        runtime.on('run-status', afterReconnect);
+        expect(afterReconnect).toHaveBeenCalledWith({ state: 'running' });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('sends a ping every 4 minutes while visible', async () => {
+      vi.useFakeTimers();
+
+      try {
+        const { runtime } = setup();
+        await runtime.fs.readdir('.');
+
+        const socket = FakeSocket.all[0];
+
+        await vi.advanceTimersByTimeAsync(239_000);
+        expect(socket.sent).toEqual([]);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(socket.sent).toEqual([JSON.stringify({ type: 'ping' })]);
+        await vi.advanceTimersByTimeAsync(240_000);
+        expect(socket.sent).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('sends no ping while hidden', async () => {
+      vi.useFakeTimers();
+
+      try {
+        const { runtime } = setup({ visibility: () => 'hidden' });
+        await runtime.fs.readdir('.');
+
+        await vi.advanceTimersByTimeAsync(600_000);
+        expect(FakeSocket.all[0].sent).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('stops pinging after the events socket closes', async () => {
+      vi.useFakeTimers();
+
+      try {
+        const { runtime } = setup();
+        await runtime.fs.readdir('.');
+
+        const socket = FakeSocket.all[0];
+        socket.close();
+
+        await vi.advanceTimersByTimeAsync(239_000); // the closed socket must stay silent
+        expect(socket.sent).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('re-opens a stopped sandbox and retries the call once', async () => {

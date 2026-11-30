@@ -142,7 +142,7 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
       const progress = getAgentLoopProgress(currentMessages, enabled);
 
       const guidance = [
-        getAgentLoopInstructions(progress),
+        getAgentLoopInstructions(progress, taskToolNames?.includes('project_run' as TaskToolName)),
         progress.status === 'pending'
           ? 'Use the supplied tools interface to make actual tool calls. Never print tool-call JSON or a promise to act in place of calling a tool. Follow each tool input schema exactly.'
           : '',
@@ -189,6 +189,7 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
         'project_search_content',
         'project_find_related_files',
         'project_run_command',
+        'project_run',
         'project_get_process_output',
         'project_stop_process',
         'web_search',

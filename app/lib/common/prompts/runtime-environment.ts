@@ -12,7 +12,22 @@ const REMOTE_ENVIRONMENT = stripIndents`
         Prefer them over in-browser substitutes; Supabase is optional, not required.
       - Every TCP port a server listens on becomes a preview automatically; bind to 0.0.0.0.
       - The project directory is /home/project and persists between sessions.
-      - Long-running servers keep running; start them as separate commands.
+
+    <running_the_project>
+      On this runtime this block overrides any earlier instruction to start servers or dev servers with
+      \`project_run_command\`: start them with \`project_run\` (after writing or updating .rakit/run.json), never with
+      \`project_run_command\`. Servers started with \`project_run_command\` stop when the user's tab closes or the sandbox idles.
+      Describe every runnable part of the project in .rakit/run.json:
+      {"version":1,"setup":[{"name","command","cwd?","timeout?"}],"processes":[{"name","command","cwd?","port?","after?":[],"preview?":true,"env?":{},"readyTimeout?"}]}
+      - \`timeout\` and \`readyTimeout\` are seconds; at most one process sets \`preview\`, and it needs a \`port\`.
+      - Commands stay in the foreground: no \`&\`, no \`service … start\`; start databases with their server binary.
+      - Setup steps are idempotent and must rebuild a fresh container: install missing system packages and initialise empty data directories.
+      - After creating or changing run.json, call \`project_run\` with \`up\` and poll \`status\` until every process is running.
+      - Use \`project_run_command\` only for installs, tests and one-off commands.
+      - Code running in the browser cannot reach another service at localhost:<port>; proxy it through the server or the dev server.
+      - For .NET set DOTNET_gcServer=0 in \`env\` (1.5 GB RAM).
+      - Finish by pointing the user to the Run button, not to manual commands.
+    </running_the_project>
 
     Make every project deployable as one container ("Deploy as container" in bolt):
       - Include a Dockerfile at the project root. The server must listen on 0.0.0.0 and on $PORT when it is set.

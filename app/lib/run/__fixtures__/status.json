@@ -1,0 +1,31 @@
+{
+  "runner": "1",
+  "config": "ok",
+  "processes": [
+    {
+      "name": "api",
+      "state": "running",
+      "port": 48711,
+      "pid": 157909,
+      "startedAt": 1796024575821,
+      "readyAt": 1796024575877
+    },
+    {
+      "name": "web",
+      "state": "running",
+      "port": 48712,
+      "preview": true,
+      "pid": 157926,
+      "startedAt": 1796024575889,
+      "readyAt": 1796024575946
+    }
+  ],
+  "job": {
+    "id": "mx2ynrvt-ed12w8unlsm",
+    "action": "up",
+    "names": [],
+    "state": "done",
+    "startedAt": 1796024575721,
+    "finishedAt": 1796024575946
+  }
+}
