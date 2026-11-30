@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { PassThrough, Transform, type Duplex } from 'node:stream';
 import type Docker from 'dockerode';
 import tar from 'tar-stream';
+import { createTraceDecoder } from './buildkit-trace.js';
 import { execDuplex } from './docker-provider.js';
 
 export interface AppInfo {
@@ -469,16 +470,30 @@ export class DeployTarget {
     let stream: NodeJS.ReadableStream;
 
     try {
-      stream = await this.#docker.buildImage(context.pipe(limited), { t: tag, labels, forcerm: true });
+      // BuildKit (version 2): Dockerfiles commonly use RUN --mount (secrets, caches), which the classic builder rejects.
+      stream = await this.#docker.buildImage(context.pipe(limited), {
+        t: tag,
+        labels,
+        forcerm: true,
+        version: '2',
+      } as Docker.ImageBuildOptions);
     } catch (error) {
       throw error instanceof DeployError ? error : new DeployError(`Build failed: ${(error as Error).message}`, '');
     }
+
+    const decode = createTraceDecoder();
 
     const result = await new Promise<any[]>((resolve, reject) =>
       this.#docker.modem.followProgress(
         stream,
         (error, output) => (error ? reject(error) : resolve(output)),
-        (event: any) => event.stream && lines.push(event.stream),
+        (event: any) => {
+          if (event.stream) {
+            lines.push(event.stream);
+          } else if (event.id === 'moby.buildkit.trace' && typeof event.aux === 'string') {
+            lines.push(...decode(event.aux).map((line) => `${line}\n`));
+          }
+        },
       ),
     ).catch((error: Error) => [{ error: error.message }]);
     const failure = result.find((r) => r.error);
