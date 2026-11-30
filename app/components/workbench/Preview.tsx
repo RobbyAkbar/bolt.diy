@@ -7,7 +7,7 @@ import { PortDropdown } from './PortDropdown';
 import { ScreenshotSelector } from './ScreenshotSelector';
 import { IconButton } from '~/components/ui/IconButton';
 import { ExpoQrModal } from '~/components/workbench/ExpoQrModal';
-import { pickPreviewIndex } from '~/lib/stores/previews';
+import { applyPreferredPort } from '~/lib/stores/previews';
 import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
 import { workbenchStore } from '~/lib/stores/workbench';
 
@@ -131,12 +131,16 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
     }
   }, [previews, findMinPortIndex]);
 
-  // The Run button's preview port wins over the min-port default whenever it becomes available.
-  useEffect(() => {
-    const i = pickPreviewIndex(previews, preferredPort);
+  // Select the Run preview port once each time it appears; later list changes keep the user's manual pick.
+  const appliedPort = useRef<number | undefined>(undefined);
 
-    if (i !== undefined) {
-      setActivePreviewIndex(i);
+  useEffect(() => {
+    const r = applyPreferredPort(previews, preferredPort, appliedPort.current);
+    appliedPort.current = r.applied;
+
+    if (r.index !== undefined) {
+      hasSelectedPreview.current = true;
+      setActivePreviewIndex(r.index);
     }
   }, [previews, preferredPort]);
 

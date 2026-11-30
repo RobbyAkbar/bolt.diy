@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PreviewsStore, pickPreviewIndex } from './previews';
+import { PreviewsStore, applyPreferredPort, pickPreviewIndex } from './previews';
 import type { Runtime } from '~/lib/runtime-adapter';
 
 describe('PreviewsStore', () => {
@@ -42,5 +42,23 @@ describe('pickPreviewIndex', () => {
     expect(pickPreviewIndex(list, 8080)).toBe(2);
     expect(pickPreviewIndex(list, 9999)).toBeUndefined();
     expect(pickPreviewIndex(list, undefined)).toBeUndefined();
+  });
+});
+
+describe('applyPreferredPort', () => {
+  const a = [{ port: 3000 }];
+  const ab = [{ port: 3000 }, { port: 5173 }];
+
+  it('selects the preferred port when it appears, then leaves manual picks alone', () => {
+    const first = applyPreferredPort(ab, 5173, undefined);
+    expect(first).toEqual({ index: 1, applied: 5173 });
+
+    expect(applyPreferredPort([...ab, { port: 8080 }], 5173, first.applied)).toEqual({ applied: 5173 });
+  });
+
+  it('re-applies after the preferred port disappeared and came back', () => {
+    const gone = applyPreferredPort(a, 5173, 5173);
+    expect(gone).toEqual({ applied: undefined });
+    expect(applyPreferredPort(ab, 5173, gone.applied)).toEqual({ index: 1, applied: 5173 });
   });
 });
