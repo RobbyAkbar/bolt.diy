@@ -7,21 +7,41 @@ import {
   type DeployTarget,
 } from './deploy-target.js';
 import { defaultDockerfile } from './dockerfile.js';
+import { excludedPaths, parseDockerignore } from './dockerignore.js';
 import type { SandboxProvider } from './provider.js';
 import type { SandboxOps } from './sandbox-ops.js';
 
 const APP_NAME = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/;
 const MAX_DATABASES = 10;
+
 // SQL Server needs 2 GiB of RAM each.
 const MAX_MSSQL = 2;
 const RESERVED = new Set(['www', 'api', 'admin', 'bolt', 'app', 'apps', 'mail', 'edge']);
 
-// Secrets stay out of the image: .env files are excluded from the context and only become container env.
+/*
+ * Secrets stay out of the image: .env files are excluded from the context and only become container env.
+ * $0 is a generated Dockerfile (or empty); when $1 is set, stdin carries the .dockerignore'd paths (`./path` lines),
+ * excluded literally so they never leave the sandbox.
+ */
 const TAR = [
-  'd=/tmp/bolt-deploy; rm -rf "$d"; mkdir -p "$d"; set --',
+  'd=/tmp/bolt-deploy; rm -rf "$d"; mkdir -p "$d"; x=$1; set --',
+  'if [ -n "$x" ]; then cat > "$d/exclude"; fi',
   'if [ -n "$0" ]; then printf %s "$0" > "$d/Dockerfile"; set -- -C "$d" Dockerfile; fi',
-  'exec tar -c -f - --exclude=node_modules --exclude=.git --exclude=.env --exclude=".env.*" -C /home/project . "$@" 2>"$d/tar.err"',
+  'exec tar -c -f - --exclude=node_modules --exclude=.git --exclude=.env --exclude=".env.*" ' +
+    '${x:+--anchored --no-wildcards --exclude-from=$d/exclude} -C /home/project . "$@" 2>"$d/tar.err"',
 ].join('\n');
+
+// Pre-order listing (parents first) of the project for .dockerignore matching; `d` marks directories.
+const LIST =
+  'cd /home/project && find . -mindepth 1 \\( -name node_modules -o -name .git \\) -prune -o -printf "%y %P\\0"';
+
+async function output(session: Awaited<ReturnType<SandboxProvider['exec']>>): Promise<string> {
+  const chunks: Uint8Array[] = [];
+  session.onData((chunk) => chunks.push(chunk));
+  await session.exit;
+
+  return Buffer.concat(chunks).toString('utf8');
+}
 
 export class DeployRequestError extends Error {
   constructor(
@@ -120,10 +140,12 @@ export function createDeployService(
 
       const ops = sandbox.ops(sandboxId);
       const files = (await ops.readdir('.')).map((entry) => entry.name);
+
       let dockerfile = '';
 
       if (!files.includes('Dockerfile')) {
         const packageJson = await text(ops, 'package.json');
+
         let scripts;
 
         try {
@@ -146,8 +168,30 @@ export function createDeployService(
         ...parseDotenv((await text(ops, '.env.local')) ?? ''),
       };
 
+      const ignore = files.includes('.dockerignore') ? parseDockerignore((await text(ops, '.dockerignore')) ?? '') : [];
+
+      let excluded: string[] = [];
+
+      if (ignore.length) {
+        const listing = await output(await sandbox.exec(sandboxId, ['sh', '-c', LIST]));
+
+        const entries = listing
+          .split('\0')
+          .filter(Boolean)
+          .map((line) => ({ dir: line[0] === 'd', path: line.slice(2) }));
+        excluded = excludedPaths(ignore, entries).filter((path) => !path.includes('\n'));
+      }
+
       // shortcut: tar output is buffered without backpressure (bounded by the target's 200 MiB limit).
-      const session = await sandbox.exec(sandboxId, ['sh', '-c', TAR, dockerfile]);
+      const session = excluded.length
+        ? await sandbox.exec(sandboxId, ['sh', '-c', TAR, dockerfile, 'x'], { stdin: true })
+        : await sandbox.exec(sandboxId, ['sh', '-c', TAR, dockerfile]);
+
+      if (excluded.length) {
+        session.write(excluded.map((path) => `./${path}\n`).join(''));
+        session.end();
+      }
+
       const context = new PassThrough();
       session.onData((chunk) => context.write(chunk));
       session.exit.then(

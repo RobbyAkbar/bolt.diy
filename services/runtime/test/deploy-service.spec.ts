@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DeployError, type AppInfo } from '../src/deploy-target.js';
 import { DeployRequestError, createDeployService, parseDotenv } from '../src/deploy-service.js';
+import { DeployError, type AppInfo } from '../src/deploy-target.js';
 
 const app = (name: string, owner: string): AppInfo => ({
   name,
@@ -13,6 +13,7 @@ const app = (name: string, owner: string): AppInfo => ({
 
 function setup(opts: { apps?: AppInfo[]; files?: Record<string, string>; deploy?: () => Promise<AppInfo> } = {}) {
   const files = opts.files ?? { 'index.html': '<h1>hi</h1>' };
+
   const target = {
     list: vi.fn(async () => opts.apps ?? []),
     deploy: vi.fn(opts.deploy ?? (async (spec: any) => ({ ...app(spec.name, spec.owner), port: 80 }))),
@@ -27,7 +28,9 @@ function setup(opts: { apps?: AppInfo[]; files?: Record<string, string>; deploy?
     resize: vi.fn(),
     kill: vi.fn(),
   };
+
   const exec = vi.fn(async () => session);
+
   const ops = {
     readdir: vi.fn(async () => Object.keys(files).map((name) => ({ name, type: 'file' as const }))),
     readFile: vi.fn(async (p: string) => {
@@ -38,6 +41,7 @@ function setup(opts: { apps?: AppInfo[]; files?: Record<string, string>; deploy?
       return new TextEncoder().encode(files[p]);
     }),
   };
+
   const service = createDeployService(target as any, { exec, ops: () => ops }, { appsDomain: 'apps.microo.dev' });
 
   return { service, target, exec };
@@ -67,6 +71,44 @@ describe('deploy service', () => {
     expect(target.deploy).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'todo', owner: 'robby', env: { API_KEY: 's3cret', MODE: 'prod' } }),
     );
+  });
+
+  it('leaves .dockerignore’d paths out of the context before it leaves the sandbox', async () => {
+    const files: Record<string, string> = { Dockerfile: 'FROM scratch', '.dockerignore': 'tests/\n**/bin/\n' };
+    const listing = 'f Dockerfile\0d tests\0f tests/a.cs\0d src\0d src/bin\0f src/bin/x.dll\0f src/a.cs\0';
+    const written: string[] = [];
+
+    const session = (out: string) => ({
+      onData: (cb: (c: Uint8Array) => void) => cb(new TextEncoder().encode(out)),
+      exit: Promise.resolve(0),
+      write: (data: string | Uint8Array) => void written.push(String(data)),
+      end: vi.fn(),
+      resize: vi.fn(),
+      kill: vi.fn(),
+    });
+
+    const exec = vi.fn(async (_id: string, argv: string[]) =>
+      session(argv.join(' ').includes('find') ? listing : 'TAR'),
+    );
+
+    const ops = {
+      readdir: vi.fn(async () => Object.keys(files).map((name) => ({ name, type: 'file' as const }))),
+      readFile: vi.fn(async (p: string) => new TextEncoder().encode(files[p])),
+    };
+    const target = {
+      list: vi.fn(async () => []),
+      deploy: vi.fn(async (spec: any) => ({ ...app(spec.name, spec.owner), port: 80 })),
+      remove: vi.fn(),
+      connect: vi.fn(),
+    };
+
+    const service = createDeployService(target as any, { exec: exec as any, ops: () => ops }, { appsDomain: 'a.b' });
+
+    await service.deploy('robby', 'sb1', 'todo');
+
+    const tarCall = exec.mock.calls.find(([, argv]) => !argv.join(' ').includes('find'))!;
+    expect((tarCall as unknown[])[2]).toEqual({ stdin: true });
+    expect(written.join('')).toBe('./tests\n./src/bin\n');
   });
 
   it('uses the project Dockerfile when there is one', async () => {
