@@ -1,0 +1,280 @@
+import path from 'node:path/posix';
+
+// Single self-contained file (node:* imports only, no TS-only runtime syntax): it is compiled and copied into
+// sandboxes as `rakit-run`. Nothing may run at import time; the service imports helpers from here.
+
+export const RUNNER_VERSION = '1';
+
+export interface SetupStep {
+  name: string;
+  command: string;
+  /** Absolute. */
+  cwd: string;
+  timeoutMs: number;
+}
+
+export interface RunProcessConfig {
+  name: string;
+  command: string;
+  /** Absolute. */
+  cwd: string;
+  port?: number;
+  after: string[];
+  preview: boolean;
+  env: Record<string, string>;
+  readyTimeoutMs: number;
+}
+
+export interface RunConfig {
+  setup: SetupStep[];
+  processes: RunProcessConfig[];
+}
+
+export class RunConfigError extends Error {}
+
+const MAX_BYTES = 64 * 1024;
+const NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+type Obj = Record<string, unknown>;
+
+function fail(message: string): never {
+  throw new RunConfigError(message);
+}
+
+function object(value: unknown, where: string, allowed?: string[]): Obj {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    fail(`${where} must be an object`);
+  }
+
+  for (const key of Object.keys(value)) {
+    if (allowed && !allowed.includes(key)) {
+      fail(`${where}: unknown field "${key}"`);
+    }
+  }
+
+  return value as Obj;
+}
+
+function str(value: unknown, where: string): string {
+  if (typeof value !== 'string' || value === '') {
+    fail(`${where} must be a non-empty string`);
+  }
+
+  return value;
+}
+
+function int(value: unknown, where: string, max: number): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > max) {
+    fail(`${where} must be an integer between 1 and ${max}`);
+  }
+
+  return value;
+}
+
+function name(value: unknown, where: string, seen: Set<string>): string {
+  const n = str(value, `${where}.name`);
+
+  if (!NAME_RE.test(n)) {
+    fail(`${where}.name "${n}" must match ${NAME_RE}`);
+  }
+
+  if (seen.has(n)) {
+    fail(`duplicate name "${n}"`);
+  }
+
+  seen.add(n);
+
+  return n;
+}
+
+function cwdOf(value: unknown, where: string, projectDir: string): string {
+  if (value === undefined) {
+    return projectDir;
+  }
+
+  const rel = str(value, `${where}.cwd`);
+  const abs = path.resolve(projectDir, rel);
+
+  if (path.isAbsolute(rel) || (abs !== projectDir && !abs.startsWith(projectDir + '/'))) {
+    fail(`${where}.cwd must be relative and stay inside the project: ${rel}`);
+  }
+
+  return abs;
+}
+
+export function parseRunConfig(text: string, projectDir = '/home/project'): RunConfig {
+  if (Buffer.byteLength(text, 'utf8') > MAX_BYTES) {
+    fail('run.json is larger than 64 KB');
+  }
+
+  let raw: unknown;
+
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    fail(`Invalid JSON: ${(error as Error).message}`);
+  }
+
+  const top = object(raw, 'run.json', ['version', 'setup', 'processes']);
+
+  if (top.version !== 1) {
+    fail('version must be 1 (unknown recipe version)');
+  }
+
+  const seen = new Set<string>();
+  const setupRaw = top.setup ?? [];
+
+  if (!Array.isArray(setupRaw)) {
+    fail('setup must be an array');
+  }
+
+  const setup = setupRaw.map((item, i): SetupStep => {
+    const where = `setup[${i}]`;
+    const o = object(item, where, ['name', 'command', 'cwd', 'timeout']);
+
+    return {
+      name: name(o.name, where, seen),
+      command: str(o.command, `${where}.command`),
+      cwd: cwdOf(o.cwd, where, projectDir),
+      timeoutMs: (o.timeout === undefined ? 1800 : int(o.timeout, `${where}.timeout`, 3600)) * 1000,
+    };
+  });
+
+  if (!Array.isArray(top.processes) || top.processes.length < 1 || top.processes.length > 10) {
+    fail('processes must be an array of 1 to 10 items');
+  }
+
+  const ports = new Set<number>();
+  const processes = top.processes.map((item, i): RunProcessConfig => {
+    const where = `processes[${i}]`;
+    const o = object(item, where, ['name', 'command', 'cwd', 'port', 'after', 'preview', 'env', 'readyTimeout']);
+    const port = o.port === undefined ? undefined : int(o.port, `${where}.port`, 65535);
+
+    if (port !== undefined) {
+      if (ports.has(port)) {
+        fail(`${where}.port ${port} is used by another process`);
+      }
+
+      ports.add(port);
+    }
+
+    const after = o.after ?? [];
+
+    if (!Array.isArray(after)) {
+      fail(`${where}.after must be an array`);
+    }
+
+    if (o.preview !== undefined && typeof o.preview !== 'boolean') {
+      fail(`${where}.preview must be a boolean`);
+    }
+
+    const env: Record<string, string> = {};
+
+    for (const [k, v] of Object.entries(object(o.env ?? {}, `${where}.env`))) {
+      if (k === '' || typeof v !== 'string') {
+        fail(`${where}.env values must be strings with non-empty keys`);
+      }
+
+      env[k] = v;
+    }
+
+    return {
+      name: name(o.name, where, seen),
+      command: str(o.command, `${where}.command`),
+      cwd: cwdOf(o.cwd, where, projectDir),
+      port,
+      after: after.map((a, j) => str(a, `${where}.after[${j}]`)),
+      preview: o.preview === true,
+      env,
+      readyTimeoutMs: (o.readyTimeout === undefined ? 180 : int(o.readyTimeout, `${where}.readyTimeout`, 900)) * 1000,
+    };
+  });
+
+  const previews = processes.filter((p) => p.preview);
+
+  if (previews.length > 1) {
+    fail('only one process may set preview');
+  }
+
+  if (previews[0] && previews[0].port === undefined) {
+    fail(`preview process "${previews[0].name}" needs a port`);
+  }
+
+  const names = new Set(processes.map((p) => p.name));
+
+  for (const p of processes) {
+    for (const a of p.after) {
+      if (!names.has(a)) {
+        fail(`"${p.name}" waits for unknown process "${a}"`);
+      }
+    }
+  }
+
+  const config = { setup, processes };
+
+  startOrder(config); // throws on a cycle
+
+  return config;
+}
+
+/** Topological order, stable by config order. With `names`, only those plus their transitive `after` dependencies. */
+export function startOrder(config: RunConfig, names?: string[]): string[] {
+  const byName = new Map(config.processes.map((p) => [p.name, p]));
+  const wanted = new Set<string>();
+  const add = (n: string) => {
+    if (!wanted.has(n)) {
+      wanted.add(n);
+      byName.get(n)?.after.forEach(add);
+    }
+  };
+
+  (names ?? [...byName.keys()]).forEach(add);
+
+  const order: string[] = [];
+  const pending = config.processes.filter((p) => wanted.has(p.name));
+
+  while (pending.length > 0) {
+    const i = pending.findIndex((p) => p.after.every((a) => order.includes(a)));
+
+    if (i < 0) {
+      fail(`dependency cycle between: ${pending.map((p) => p.name).join(', ')}`);
+    }
+
+    order.push(pending.splice(i, 1)[0].name);
+  }
+
+  return order;
+}
+
+/** Reverse start order. With `names`, also the processes that transitively depend on them. */
+export function stopOrder(config: RunConfig, names?: string[]): string[] {
+  const wanted = new Set(names ?? config.processes.map((p) => p.name));
+
+  for (let grew = true; grew; ) {
+    grew = false;
+
+    for (const p of config.processes) {
+      if (!wanted.has(p.name) && p.after.some((a) => wanted.has(a))) {
+        wanted.add(p.name);
+        grew = true;
+      }
+    }
+  }
+
+  return startOrder(config).reverse().filter((n) => wanted.has(n));
+}
+
+/** Listening TCP ports (state 0A) from /proc/net/tcp and /proc/net/tcp6 contents, unique and ascending. */
+export function parseListeningPorts(procNetTcp: string): number[] {
+  const ports = new Set<number>();
+
+  for (const line of procNetTcp.split('\n')) {
+    const [, local, , state] = line.trim().split(/\s+/);
+
+    if (state === '0A' && local?.includes(':')) {
+      ports.add(parseInt(local.split(':')[1], 16));
+    }
+  }
+
+  return [...ports].sort((a, b) => a - b);
+}
