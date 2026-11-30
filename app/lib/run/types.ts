@@ -2,6 +2,9 @@
 
 export type RunProcessState = 'stopped' | 'starting' | 'running' | 'failed' | 'exited' | 'blocked';
 
+/** Ports that are databases/queues/etc., never a web preview. */
+export const NON_WEB_PORTS = new Set([22, 25, 1433, 1521, 2181, 3306, 5432, 5672, 6379, 9092, 11211, 27017]);
+
 export interface RunProcessStatus {
   name: string;
   state: RunProcessState;

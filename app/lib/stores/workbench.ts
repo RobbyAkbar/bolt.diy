@@ -56,7 +56,7 @@ export class WorkbenchStore {
 
   showWorkbench: WritableAtom<boolean> = import.meta.hot?.data.showWorkbench ?? atom(true);
   projectGeneration: WritableAtom<number> = import.meta.hot?.data.projectGeneration ?? atom(0);
-  run = new RunStore(runtime, this.projectGeneration);
+  run = new RunStore(runtime, this.projectGeneration, this.#previewsStore.preferredPort);
   currentView: WritableAtom<WorkbenchViewType> = import.meta.hot?.data.currentView ?? atom('code');
   userSelectedView: WritableAtom<WorkbenchViewType | undefined> =
     import.meta.hot?.data.userSelectedView ?? atom<WorkbenchViewType | undefined>(undefined);
@@ -168,6 +168,10 @@ export class WorkbenchStore {
         return;
       }
     }
+  }
+
+  get preferredPort() {
+    return this.#previewsStore.preferredPort;
   }
 
   get previews() {

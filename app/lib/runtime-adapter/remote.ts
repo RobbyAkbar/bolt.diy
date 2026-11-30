@@ -8,6 +8,7 @@ import type {
   TerminalSize,
   Unsubscribe,
 } from './types';
+import { NON_WEB_PORTS } from '~/lib/run/types';
 import type { PreviewError } from '~/utils/previewErrors';
 
 /** The runtime service could not give us a sandbox (e.g. all are busy); the message is meant for the user. */
@@ -25,7 +26,6 @@ const HEARTBEAT_MS = 240_000;
 const FIRST_EPHEMERAL_PORT = 32768;
 
 // Databases, caches and brokers a Remote project runs next to its app; they never serve a page.
-const NON_WEB_PORTS = new Set([22, 25, 1433, 1521, 2181, 3306, 5432, 5672, 6379, 9092, 11211, 27017]);
 
 type Options = {
   baseUrl: string;

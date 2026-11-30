@@ -7,6 +7,7 @@ import { PortDropdown } from './PortDropdown';
 import { ScreenshotSelector } from './ScreenshotSelector';
 import { IconButton } from '~/components/ui/IconButton';
 import { ExpoQrModal } from '~/components/workbench/ExpoQrModal';
+import { pickPreviewIndex } from '~/lib/stores/previews';
 import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
 import { workbenchStore } from '~/lib/stores/workbench';
 
@@ -64,6 +65,7 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
   const [isFullscreen, setIsFullscreen] = useState(false);
   const hasSelectedPreview = useRef(false);
   const previews = useStore(workbenchStore.previews);
+  const preferredPort = useStore(workbenchStore.preferredPort);
   const activePreview = previews[activePreviewIndex];
   const [displayPath, setDisplayPath] = useState('/');
   const [iframeUrl, setIframeUrl] = useState<string | undefined>();
@@ -128,6 +130,15 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
       setActivePreviewIndex(minPortIndex);
     }
   }, [previews, findMinPortIndex]);
+
+  // The Run button's preview port wins over the min-port default whenever it becomes available.
+  useEffect(() => {
+    const i = pickPreviewIndex(previews, preferredPort);
+
+    if (i !== undefined) {
+      setActivePreviewIndex(i);
+    }
+  }, [previews, preferredPort]);
 
   const reloadPreview = () => {
     if (iframeRef.current) {

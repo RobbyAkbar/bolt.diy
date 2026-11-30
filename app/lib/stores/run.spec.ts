@@ -20,13 +20,15 @@ function setup(kind: 'remote' | 'webcontainer' = 'remote', exec = vi.fn()) {
   runtimeKind.set(kind);
 
   const generation = atom(0);
-  const store = new RunStore(Promise.resolve({ on, exec } as unknown as Runtime), generation);
+  const preferredPort = atom<number | undefined>(undefined);
+  const store = new RunStore(Promise.resolve({ on, exec } as unknown as Runtime), generation, preferredPort);
 
   return {
     store,
     on,
     exec,
     generation,
+    preferredPort,
     emit: (s: unknown) => emit(s),
     ready: () => new Promise((r) => setTimeout(r, 0)),
   };
@@ -124,5 +126,36 @@ describe('RunStore', () => {
     expect(t.store.busy.get()).toBe(true);
     t.emit(status({ job: { id: '1', action: 'up', names: [], state: 'done', startedAt: 1 } }));
     expect(t.store.busy.get()).toBe(false);
+  });
+
+  it('sets preferredPort when the preview process becomes running', async () => {
+    const t = setup();
+    await t.ready();
+
+    const procs = (state: 'starting' | 'running') => [
+      { name: 'api', state: 'running' as const, port: 3000 },
+      { name: 'web', state, port: 5173, preview: true },
+    ];
+
+    t.emit(status({ processes: procs('starting') }));
+    expect(t.preferredPort.get()).toBeUndefined();
+
+    t.emit(status({ processes: procs('running') }));
+    expect(t.preferredPort.get()).toBe(5173);
+  });
+
+  it('falls back to the first web port without a preview flag', async () => {
+    const t = setup();
+    await t.ready();
+    t.emit(
+      status({
+        processes: [
+          { name: 'db', state: 'running', port: 5432 },
+          { name: 'api', state: 'running', port: 3000 },
+        ],
+      }),
+    );
+
+    expect(t.preferredPort.get()).toBe(3000);
   });
 });

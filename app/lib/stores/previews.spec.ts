@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PreviewsStore } from './previews';
+import { PreviewsStore, pickPreviewIndex } from './previews';
 import type { Runtime } from '~/lib/runtime-adapter';
 
 describe('PreviewsStore', () => {
@@ -26,5 +26,21 @@ describe('PreviewsStore', () => {
     listeners['server-ready'](5173, url);
 
     expect(store.previews.get()).toEqual([{ port: 5173, ready: true, baseUrl: url }]);
+  });
+
+  it('exposes preferredPort', () => {
+    const store = new PreviewsStore(new Promise<Runtime>(() => undefined));
+
+    expect(store.preferredPort.get()).toBeUndefined();
+  });
+});
+
+describe('pickPreviewIndex', () => {
+  const list = [{ port: 5173 }, { port: 3000 }, { port: 8080 }];
+
+  it('prefers the preferred port, else undefined', () => {
+    expect(pickPreviewIndex(list, 8080)).toBe(2);
+    expect(pickPreviewIndex(list, 9999)).toBeUndefined();
+    expect(pickPreviewIndex(list, undefined)).toBeUndefined();
   });
 });

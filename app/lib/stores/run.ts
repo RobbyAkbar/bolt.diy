@@ -1,5 +1,5 @@
-import { atom, computed, type ReadableAtom } from 'nanostores';
-import { parseRunStatus, runCommand, type RunStatus } from '~/lib/run/types';
+import { atom, computed, type ReadableAtom, type WritableAtom } from 'nanostores';
+import { NON_WEB_PORTS, parseRunStatus, runCommand, type RunStatus } from '~/lib/run/types';
 import type { Runtime } from '~/lib/runtime-adapter';
 
 export class RunStore {
@@ -13,7 +13,11 @@ export class RunStore {
   busy: ReadableAtom<boolean> = computed(this.status, (s) => s?.job?.state === 'running');
 
   /** `generation` is passed in (not imported) because WorkbenchStore constructs this store. */
-  constructor(runtime: Promise<Runtime>, generation: ReadableAtom<number>) {
+  constructor(
+    runtime: Promise<Runtime>,
+    generation: ReadableAtom<number>,
+    preferredPort: WritableAtom<number | undefined> = atom(undefined),
+  ) {
     this.#runtime = runtime;
     generation.listen(() => {
       this.status.set(undefined);
@@ -21,7 +25,26 @@ export class RunStore {
     });
 
     // Unconditional: runtimeKind is only set after the runtime resolves, and WebContainer's on('run-status') is a no-op.
-    void runtime.then((rt) => rt.on('run-status', (raw) => this.status.set(parseRunStatus(raw) ?? this.status.get())));
+    void runtime.then((rt) =>
+      rt.on('run-status', (raw) => {
+        const next = parseRunStatus(raw);
+
+        if (!next) {
+          return;
+        }
+
+        const chosen =
+          next.processes.find((p) => p.preview) ?? next.processes.find((p) => p.port && !NON_WEB_PORTS.has(p.port));
+
+        const was = this.status.get()?.processes.find((p) => p.name === chosen?.name);
+
+        if (chosen?.port && chosen.state === 'running' && was?.state !== 'running') {
+          preferredPort.set(chosen.port);
+        }
+
+        this.status.set(next);
+      }),
+    );
   }
 
   /** Progress and results arrive through `status`; this only rejects when no status came back. */
