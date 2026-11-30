@@ -1,0 +1,384 @@
+import fs from 'node:fs';
+import net, { type AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  RunnerPaths,
+  listStateNames,
+  main,
+  readJob,
+  readState,
+  status,
+  type RunStatus,
+  type RunnerContext,
+} from '../src/runner/rakit-run.js';
+import { until } from './helpers.js';
+
+// The worker is re-run from source: the host Node executes .ts natively.
+const RUNNER = fileURLToPath(new URL('../src/runner/rakit-run.ts', import.meta.url));
+
+let tmp: string;
+let project: string;
+let ctx: RunnerContext;
+let extraPids: number[];
+let foreign: net.Server | undefined;
+
+const makeCtx = (env: NodeJS.ProcessEnv = process.env): RunnerContext => ({
+  projectDir: project,
+  paths: new RunnerPaths(path.join(tmp, 'rakit')),
+  env: { ...env, RAKIT_TEST: tmp },
+  now: Date.now,
+  pollMs: 50,
+  self: [process.execPath, RUNNER],
+});
+
+const writeConfig = (processes: object[], setup?: object[]) =>
+  fs.writeFileSync(path.join(project, '.rakit/run.json'), JSON.stringify({ version: 1, setup, processes }));
+
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const s = net.createServer().listen(0, () => {
+      const { port } = s.address() as AddressInfo;
+      s.close(() => resolve(port));
+    });
+  });
+
+/** A node server that records its name in stop.log on SIGTERM and listens after `delayMs`. */
+const server = (name: string, port: number, delayMs = 0) =>
+  `exec node -e "process.on('SIGTERM',()=>{require('fs').appendFileSync('${tmp}/stop.log','${name},');process.exit(0)});` +
+  `setTimeout(()=>require('net').createServer().listen(${port}),${delayMs})"`;
+
+/** Runs `fn` with stdout captured; returns the printed lines. */
+async function capture<T>(fn: () => Promise<T>): Promise<{ result: T; lines: string[] }> {
+  let out = '';
+
+  const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: any) => {
+    out += String(chunk);
+    return true;
+  });
+
+  try {
+    const result = await fn();
+    return { result, lines: out.split('\n').filter(Boolean) };
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+async function run(args: string[], c = ctx) {
+  const { result: code, lines } = await capture(() => main(args, c));
+  const json = lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l) as RunStatus);
+
+  return { code, lines, json: json.at(-1)! };
+}
+
+const proc = (s: RunStatus, name: string) => s.processes.find((p) => p.name === name)!;
+
+/** Gone or a zombie waiting to be reaped. */
+function gone(pid: number) {
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return stat.slice(stat.lastIndexOf(')') + 2).startsWith('Z');
+  } catch {
+    return true;
+  }
+}
+
+/** Process groups of live processes tagged RAKIT_RUN=<name> by this test. */
+function groupsOf(name: string): Set<string> {
+  const groups = new Set<string>();
+
+  for (const pid of fs.readdirSync('/proc').filter((p) => /^\d+$/.test(p))) {
+    try {
+      const env = fs.readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0');
+
+      if (env.includes(`RAKIT_RUN=${name}`) && env.includes(`RAKIT_TEST=${tmp}`) && !gone(Number(pid))) {
+        const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+        groups.add(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[2]);
+      }
+    } catch {
+      // vanished or not ours
+    }
+  }
+
+  return groups;
+}
+
+const environOf = (pid: number) => fs.readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0');
+
+const kill = (pid: number, signal: NodeJS.Signals = 'SIGKILL') => {
+  try {
+    process.kill(pid, signal);
+  } catch {
+    // already gone
+  }
+};
+
+beforeEach(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rakit-cmd-'));
+  project = path.join(tmp, 'project');
+  fs.mkdirSync(path.join(project, '.rakit'), { recursive: true });
+  ctx = makeCtx();
+  extraPids = [];
+  foreign = undefined;
+});
+
+afterEach(async () => {
+  const job = readJob(ctx.paths);
+
+  if (job?.state === 'running' && job.workerPid) {
+    kill(job.workerPid);
+  }
+
+  if (fs.existsSync(path.join(project, '.rakit/run.json'))) {
+    await run(['down'], ctx).catch(() => undefined);
+  }
+
+  for (const name of listStateNames(ctx.paths)) {
+    const s = readState(ctx.paths, name);
+
+    if (s?.pid) {
+      kill(-s.pid);
+    }
+  }
+
+  extraPids.forEach((pid) => kill(pid));
+  foreign?.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+describe('rakit-run commands', () => {
+  it('up starts processes in after order and reports running with readyAt', async () => {
+    const [a, b] = [await freePort(), await freePort()];
+    writeConfig([
+      { name: 'web', command: server('web', b), port: b, after: ['db'] },
+      { name: 'db', command: server('db', a, 300), port: a },
+    ]);
+
+    const { code, json } = await run(['up', '--json']);
+
+    expect(code).toBe(0);
+    expect(json.config).toBe('ok');
+    expect(json.job?.state).toBe('done');
+    expect(json.processes.map((p) => [p.name, p.state, p.port])).toEqual([
+      ['web', 'running', b],
+      ['db', 'running', a],
+    ]);
+    expect(proc(json, 'db').readyAt).toBeGreaterThan(0);
+    expect(proc(json, 'web').startedAt).toBeGreaterThanOrEqual(proc(json, 'db').readyAt!);
+  });
+
+  it('up is idempotent: a second up keeps the same pids', async () => {
+    const port = await freePort();
+    writeConfig([{ name: 'db', command: server('db', port), port }]);
+
+    const first = await run(['up', '--json']);
+    const second = await run(['up', '--json']);
+
+    expect(second.code).toBe(0);
+    expect(proc(second.json, 'db').state).toBe('running');
+    expect(proc(second.json, 'db').pid).toBe(proc(first.json, 'db').pid);
+    expect(second.json.job?.id).not.toBe(first.json.job?.id);
+  });
+
+  it('a second up while a job runs follows that job', async () => {
+    const [a, b] = [await freePort(), await freePort()];
+    writeConfig([
+      { name: 'db', command: server('db', a, 500), port: a },
+      { name: 'web', command: server('web', b), port: b, after: ['db'] },
+    ]);
+
+    const { result, lines } = await capture(() =>
+      Promise.all([main(['up', '--json'], ctx), main(['up', '--json'], ctx)]),
+    );
+
+    const ids = lines.filter((l) => l.startsWith('{')).map((l) => (JSON.parse(l) as RunStatus).job?.id);
+
+    expect(result).toEqual([0, 0]);
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).toBeDefined();
+    expect(ids[1]).toBe(ids[0]);
+    expect(status(ctx).processes.map((p) => p.state)).toEqual(['running', 'running']);
+    expect(groupsOf('db').size).toBe(1);
+    expect(groupsOf('web').size).toBe(1);
+  });
+
+  it('up fails a process whose port is taken by a foreign listener', async () => {
+    const [a, b] = [await freePort(), await freePort()];
+    foreign = net.createServer().listen(a);
+    await new Promise((r) => foreign!.once('listening', r));
+    writeConfig([
+      { name: 'db', command: server('db', a), port: a },
+      { name: 'api', command: server('api', b), port: b, after: ['db'] },
+    ]);
+
+    const { code, json } = await run(['up', '--json']);
+
+    expect(code).toBe(1);
+    expect(proc(json, 'db').state).toBe('failed');
+    expect(proc(json, 'db').error).toContain('already in use');
+    expect(proc(json, 'api').state).toBe('blocked');
+    expect(foreign.listening).toBe(true);
+    expect(groupsOf('db').size).toBe(0);
+  });
+
+  it('up reports failed with logTail when a process exits before ready', async () => {
+    writeConfig([{ name: 'db', command: 'echo boom; exit 3' }]);
+
+    const { code, json } = await run(['up', '--json']);
+
+    expect(code).toBe(1);
+    expect(proc(json, 'db')).toMatchObject({ state: 'failed', exitCode: 3 });
+    expect(proc(json, 'db').logTail).toContain('boom');
+  });
+
+  it('up times out a process that never opens its port', async () => {
+    const port = await freePort();
+    writeConfig([{ name: 'db', command: 'sleep 1000', port, readyTimeout: 1 }]);
+
+    const { code, json } = await run(['up', '--json']);
+    const pid = readState(ctx.paths, 'db')!.pid;
+
+    expect(code).toBe(1);
+    expect(proc(json, 'db').state).toBe('failed');
+    expect(proc(json, 'db').error).toContain('timeout');
+    await until(() => gone(pid), 3000);
+  });
+
+  it('a process whose cwd leaves the project or is missing fails', async () => {
+    fs.symlinkSync(os.tmpdir(), path.join(project, 'out'));
+    writeConfig([
+      { name: 'a', command: 'sleep 1000', cwd: 'out' },
+      { name: 'b', command: 'sleep 1000', cwd: 'nope' },
+    ]);
+
+    const { code, json } = await run(['up', '--json']);
+
+    expect(code).toBe(1);
+    expect(proc(json, 'a')).toMatchObject({
+      state: 'failed',
+      error: expect.stringContaining('cwd leaves the project'),
+    });
+    expect(proc(json, 'b')).toMatchObject({ state: 'failed', error: expect.stringContaining('does not exist') });
+  });
+
+  it('setup failure stops up', async () => {
+    const port = await freePort();
+    writeConfig([{ name: 'db', command: server('db', port), port }], [{ name: 'deps', command: 'echo nope; exit 1' }]);
+
+    const { code, json } = await run(['up', '--json']);
+
+    expect(code).toBe(1);
+    expect(json.setup).toMatchObject({ state: 'failed', step: 'deps' });
+    expect(json.setup?.logTail).toContain('nope');
+    expect(proc(json, 'db').state).toBe('stopped');
+    expect(listStateNames(ctx.paths)).toEqual([]);
+  });
+
+  it('setup step timeout fails setup', async () => {
+    const port = await freePort();
+    writeConfig(
+      [{ name: 'db', command: server('db', port), port }],
+      [{ name: 'deps', command: 'sleep 5', timeout: 1 }],
+    );
+
+    const started = Date.now();
+    const { code, json } = await run(['up', '--json']);
+
+    expect(code).toBe(1);
+    expect(Date.now() - started).toBeLessThan(4000);
+    expect(json.setup?.state).toBe('failed');
+    expect(json.setup?.error).toContain('timeout');
+    expect(proc(json, 'db').state).toBe('stopped');
+  });
+
+  it('down stops in reverse order and kills the whole process group', async () => {
+    const [a, b] = [await freePort(), await freePort()];
+    writeConfig([
+      { name: 'db', command: server('db', a), port: a },
+      { name: 'web', command: `sleep 1000 & echo $! > ${tmp}/child.pid; ${server('web', b)}`, port: b, after: ['db'] },
+    ]);
+    expect((await run(['up'])).code).toBe(0);
+
+    const child = Number(fs.readFileSync(`${tmp}/child.pid`, 'utf8'));
+    extraPids.push(child);
+    expect(gone(child)).toBe(false);
+
+    const { code, json } = await run(['down', '--json']);
+
+    expect(code).toBe(0);
+    expect(json.processes.map((p) => p.state)).toEqual(['stopped', 'stopped']);
+    expect(fs.readFileSync(`${tmp}/stop.log`, 'utf8')).toBe('web,db,');
+    await until(() => gone(child), 3000);
+  });
+
+  it('down stops a running process that is no longer in the config', async () => {
+    const [a, b] = [await freePort(), await freePort()];
+    writeConfig([
+      { name: 'db', command: server('db', a), port: a },
+      { name: 'old', command: server('old', b), port: b },
+    ]);
+    expect((await run(['up'])).code).toBe(0);
+
+    const pid = readState(ctx.paths, 'old')!.pid;
+    writeConfig([{ name: 'db', command: server('db', a), port: a }]);
+
+    expect((await run(['down'])).code).toBe(0);
+
+    await until(() => gone(pid), 3000);
+    expect(listStateNames(ctx.paths)).toEqual([]);
+  });
+
+  it('a process that exits after ready is exited', async () => {
+    const port = await freePort();
+    writeConfig([
+      {
+        name: 'db',
+        command: `node -e "require('net').createServer().listen(${port});setTimeout(()=>process.exit(5),400)"`,
+        port,
+      },
+    ]);
+
+    expect((await run(['up'])).code).toBe(0);
+
+    await until(() => proc(status(ctx), 'db').state === 'exited', 3000);
+  });
+
+  it('started processes do not carry BOLT_EXEC', async () => {
+    ctx = makeCtx({ ...process.env, BOLT_EXEC: 't' });
+
+    const port = await freePort();
+    writeConfig([{ name: 'db', command: server('db', port, 1000), port }]);
+
+    expect((await run(['up', '--wait', '0'])).code).toBe(0);
+
+    const worker = readJob(ctx.paths)!.workerPid!;
+    expect(environOf(worker)).not.toContain('BOLT_EXEC=t');
+
+    await until(() => proc(status(ctx), 'db').state === 'running', 5000);
+
+    const env = environOf(readState(ctx.paths, 'db')!.pid);
+    expect(env).toContain('RAKIT_RUN=db');
+    expect(env).not.toContain('BOLT_EXEC=t');
+  });
+
+  it('--wait 0 returns at once with job.state running', async () => {
+    const port = await freePort();
+    writeConfig([{ name: 'db', command: server('db', port, 1500), port }]);
+
+    const started = Date.now();
+    const { code, json } = await run(['up', '--json', '--wait', '0']);
+
+    expect(code).toBe(0);
+    expect(Date.now() - started).toBeLessThan(1500);
+    expect(json.job?.state).toBe('running');
+  });
+
+  it('main returns 2 for a missing config and 64 for an unknown command', async () => {
+    expect((await run(['up'])).code).toBe(2);
+    expect((await run(['status', '--json'])).json.config).toBe('missing');
+    expect((await run(['bogus'])).code).toBe(64);
+  });
+});
