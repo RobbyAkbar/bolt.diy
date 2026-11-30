@@ -37,7 +37,7 @@ export interface RunStatus {
 }
 
 const STATES = ['stopped', 'starting', 'running', 'failed', 'exited', 'blocked'];
-const NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+export const NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 export function parseRunStatus(value: unknown): RunStatus | undefined {
   const v = value as Partial<RunStatus> | null;
