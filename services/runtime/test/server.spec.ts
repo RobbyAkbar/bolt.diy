@@ -72,12 +72,17 @@ describe('runtime server', () => {
       setTimeout(() => cb(5173, 'open'), 10);
       return () => undefined;
     }),
+    runStatus: vi.fn(async () => undefined),
+    watchRun: vi.fn(() => () => undefined),
   };
+
+  const installSession = (code = 0) => ({ ...fakeSession(), exit: Promise.resolve(code) });
+  const isInstall = (argv: string[]) => argv.join(' ').includes('/usr/local/bin/rakit-run');
 
   let target: nodeHttp.Server;
   let targetPort: number;
   const provider = {
-    exec: vi.fn(async () => session),
+    exec: vi.fn(async (_id: string, argv: string[]): Promise<any> => (isInstall(argv) ? installSession() : session)),
     connect: vi.fn(async () => net.connect(targetPort, '127.0.0.1')),
   };
   const stopWatch = vi.fn();
@@ -144,6 +149,36 @@ describe('runtime server', () => {
     const busy = await http('/runtime/sandboxes', { method: 'POST', body: JSON.stringify({ chatId: '2' }) });
     expect(busy.status).toBe(503);
     expect(await busy.json()).toEqual({ error: 'All 3 sandboxes are busy. Try again in a few minutes.' });
+  });
+
+  const open = () => http('/runtime/sandboxes', { method: 'POST', body: JSON.stringify({ chatId: '1' }) });
+
+  it('opening a sandbox installs rakit-run', async () => {
+    expect((await open()).status).toBe(200);
+
+    const call = provider.exec.mock.calls.find(([, argv]) => isInstall(argv))!;
+    expect(call[0]).toBe('sb1');
+    const result = provider.exec.mock.results[provider.exec.mock.calls.indexOf(call)].value as Promise<
+      ReturnType<typeof installSession>
+    >;
+    const written = Buffer.from((await result).write.mock.calls[0][0] as Uint8Array).toString('utf8');
+    expect(written.startsWith('#!/usr/bin/env node\n')).toBe(true);
+  });
+
+  it('opening an already running sandbox installs it again', async () => {
+    await open();
+    await open();
+
+    expect(provider.exec.mock.calls.filter(([, argv]) => isInstall(argv))).toHaveLength(2);
+  });
+
+  it('a failed runner install does not fail the open', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    provider.exec.mockImplementationOnce(async () => installSession(1));
+
+    expect((await open()).status).toBe(200);
+    expect(error).toHaveBeenCalledWith('[runtime] runner install', 'sb1', expect.any(String));
+    error.mockRestore();
   });
 
   it('round-trips files, maps ENOENT to 404 and escapes to 400', async () => {
@@ -318,13 +353,107 @@ describe('runtime server', () => {
     expect((await http('/runtime/sandboxes/sb1/fs?path=z')).status).toBe(413);
   });
 
-  it('shares one watcher per sandbox and caps sockets', async () => {
-    const open = () =>
+  // Frames are collected from construction: the server may send before 'open' handlers run.
+  const frameLog = new WeakMap<WebSocket, any[]>();
+  const openEvents = () =>
+    new Promise<WebSocket>((resolve, reject) => {
+      const s = ws('/runtime/sandboxes/sb1/events');
+      const frames: any[] = [];
+      frameLog.set(s, frames);
+      s.on('message', (d) => frames.push(JSON.parse(d.toString())));
+      s.on('open', () => resolve(s));
+      s.on('unexpected-response', (_req, res) => reject(res.statusCode));
+    });
+
+  const framesOf = (s: WebSocket) => frameLog.get(s)!;
+
+  it('run status is pushed on change only', async () => {
+    let emit!: (status: unknown) => void;
+    vi.mocked(ops.watchRun).mockImplementationOnce((cb) => {
+      emit = cb;
+      return () => undefined;
+    });
+    const s = await openEvents();
+    const frames = framesOf(s);
+
+    emit({ config: 'ok', n: 1 });
+    await vi.waitFor(() => expect(frames.filter((f) => f.type === 'run')).toHaveLength(1));
+    expect(frames.find((f) => f.type === 'run')).toEqual({ type: 'run', status: { config: 'ok', n: 1 } });
+    s.close();
+  });
+
+  it('a new subscriber gets the current run status at once', async () => {
+    let emit!: (status: unknown) => void;
+    vi.mocked(ops.watchRun).mockImplementationOnce((cb) => {
+      emit = cb;
+      return () => undefined;
+    });
+    const first = await openEvents();
+    emit({ config: 'ok' });
+
+    const second = await openEvents();
+    const frames = framesOf(second);
+    await vi.waitFor(() => expect(frames).toContainEqual({ type: 'run', status: { config: 'ok' } }));
+    first.close();
+    second.close();
+  });
+
+  it('no run message while the runner is missing (127)', async () => {
+    const s = await openEvents();
+    const frames = framesOf(s);
+    await vi.waitFor(() => expect(frames.some((f) => f.type === 'port')).toBe(true));
+
+    expect(frames.some((f) => f.type === 'run')).toBe(false);
+    s.close();
+  });
+
+  it('a ping on the events socket touches the sandbox', async () => {
+    const s = await openEvents();
+    s.send(JSON.stringify({ type: 'ping' }));
+
+    await vi.waitFor(() => expect(manager.touch).toHaveBeenCalledWith('sb1'));
+    s.close();
+  });
+
+  it('a malformed events message is ignored', async () => {
+    const s = await openEvents();
+    s.send('not json');
+    s.send(Buffer.from([0, 1, 2]), { binary: true });
+    s.send(JSON.stringify({ type: 'ping' }));
+
+    await vi.waitFor(() => expect(manager.touch).toHaveBeenCalledWith('sb1'));
+    expect(s.readyState).toBe(s.OPEN);
+    s.close();
+  });
+
+  it('allows 16 sockets per sandbox', async () => {
+    const real = createServer(manager as any, () => ops, provider as any, undefined, {
+      proxySecret: SECRET,
+      previewDomain: 'bolt.microo.dev',
+      allowedOrigins: [ORIGIN],
+    });
+    await new Promise<void>((r) => real.listen(0, '127.0.0.1', r));
+    const port = (real.address() as AddressInfo).port;
+    const connect = () =>
       new Promise<WebSocket>((resolve, reject) => {
-        const s = ws('/runtime/sandboxes/sb1/events');
+        const s = new WebSocket(`ws://127.0.0.1:${port}/runtime/sandboxes/sb1/events`, { headers: as('robby') });
         s.on('open', () => resolve(s));
         s.on('unexpected-response', (_req, res) => reject(res.statusCode));
       });
+    const sockets: WebSocket[] = [];
+
+    for (let i = 0; i < 16; i++) {
+      sockets.push(await connect());
+    }
+
+    await expect(connect()).rejects.toBe(429);
+    sockets.forEach((s) => s.close());
+    real.closeAllConnections();
+    await new Promise((r) => real.close(r));
+  });
+
+  it('shares one watcher per sandbox and caps sockets', async () => {
+    const open = openEvents;
     const sockets = [await open(), await open(), await open()];
 
     expect(ops.watch).toHaveBeenCalledTimes(1);

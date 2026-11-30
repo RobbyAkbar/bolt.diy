@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect } from 'vitest';
+import { installRunner } from '../src/runner-install.js';
 import type { ExecSession, SandboxSpec } from '../src/provider.js';
 import type { RunStatus } from '../src/runner/rakit-run.js';
 import { IMAGE, buildSandboxImage, itDocker, socketPath, testProvider, until } from './helpers.js';
@@ -60,21 +60,10 @@ describe.skipIf(!socketPath)('rakit-run in a sandbox', () => {
 
   const states = (s: RunStatus) => s.processes.map((p) => p.state);
 
-  // shortcut: local install of the compiled runner (npm run build); Task 4 replaces this with installRunner.
-  const install = async () => {
-    const source = readFileSync(new URL('../dist/runner/rakit-run.js', import.meta.url), 'utf8');
-
-    const { code } = await sh(
-      'cat > /usr/local/bin/rakit-run && chmod 755 /usr/local/bin/rakit-run',
-      `#!/usr/bin/env node\n${source}`,
-    );
-    expect(code).toBe(0);
-  };
-
   beforeAll(async () => {
     await buildSandboxImage();
     await provider.ensure(spec);
-    await install();
+    await installRunner(provider, id);
     await sh(`mkdir -p /home/project/.rakit && cat > /home/project/.rakit/run.json`, runJson);
   });
 

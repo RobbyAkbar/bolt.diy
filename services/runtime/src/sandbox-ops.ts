@@ -19,6 +19,8 @@ export type SandboxOps = {
   readdir(path: string): Promise<{ name: string; type: 'file' | 'dir' }[]>;
   watch(cb: (events: WatchEvent[]) => void): () => void;
   watchPorts(cb: (port: number, state: 'open' | 'close') => void): () => void;
+  runStatus(): Promise<unknown | undefined>;
+  watchRun(cb: (status: unknown) => void, intervalMs?: number): () => void;
 };
 
 class FsError extends Error {
@@ -57,6 +59,17 @@ export function createSandboxOps(
     }
 
     return out;
+  }
+
+  // undefined = no usable status (runner missing, failing, or garbled); never throws.
+  async function runStatus(): Promise<unknown | undefined> {
+    try {
+      const out = (await run(['rakit-run', 'status', '--json'])).toString('utf8').trim();
+
+      return JSON.parse(out.split('\n').at(-1)!);
+    } catch {
+      return undefined;
+    }
   }
 
   return {
@@ -180,6 +193,38 @@ export function createSandboxOps(
       };
 
       const interval = setInterval(poll, 1000);
+      void poll();
+
+      return () => clearInterval(interval);
+    },
+
+    runStatus,
+
+    watchRun: (cb, intervalMs = 2000) => {
+      let last: string | undefined;
+      let busy = false;
+
+      const poll = async () => {
+        if (busy) {
+          return;
+        }
+
+        busy = true;
+
+        try {
+          const status = await runStatus();
+          const key = status === undefined ? undefined : JSON.stringify(status);
+
+          if (key !== undefined && key !== last) {
+            last = key;
+            cb(status);
+          }
+        } finally {
+          busy = false;
+        }
+      };
+
+      const interval = setInterval(poll, intervalMs);
       void poll();
 
       return () => clearInterval(interval);
