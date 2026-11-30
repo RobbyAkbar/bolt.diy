@@ -16,9 +16,9 @@
   --bolt-elements-code-background: theme('colors.gray.100');
   --bolt-elements-code-text: theme('colors.gray.950');
 
-  --bolt-elements-button-primary-background: theme('colors.alpha.accent.10');
-  --bolt-elements-button-primary-backgroundHover: theme('colors.alpha.accent.20');
-  --bolt-elements-button-primary-text: theme('colors.accent.500');
+  --bolt-elements-button-primary-background: theme('colors.accent.600');
+  --bolt-elements-button-primary-backgroundHover: theme('colors.accent.700');
+  --bolt-elements-button-primary-text: #ffffff;
 
   --bolt-elements-button-secondary-background: theme('colors.alpha.gray.5');
   --bolt-elements-button-secondary-backgroundHover: theme('colors.alpha.gray.10');
@@ -124,9 +124,9 @@
   --bolt-elements-code-background: theme('colors.gray.800');
   --bolt-elements-code-text: theme('colors.white');
 
-  --bolt-elements-button-primary-background: theme('colors.alpha.accent.10');
-  --bolt-elements-button-primary-backgroundHover: theme('colors.alpha.accent.20');
-  --bolt-elements-button-primary-text: theme('colors.accent.500');
+  --bolt-elements-button-primary-background: theme('colors.accent.600');
+  --bolt-elements-button-primary-backgroundHover: theme('colors.accent.700');
+  --bolt-elements-button-primary-text: #ffffff;
 
   --bolt-elements-button-secondary-background: theme('colors.alpha.white.5');
   --bolt-elements-button-secondary-backgroundHover: theme('colors.alpha.white.10');
@@ -224,7 +224,9 @@
   --bolt-elements-textTertiary: #657b83;
   --bolt-elements-borderColor: #d8d0bb;
   --bolt-elements-borderColorActive: #268bd2;
-  --bolt-elements-button-primary-text: #268bd2;
+  --bolt-elements-button-primary-background: #268bd2;
+  --bolt-elements-button-primary-backgroundHover: color-mix(in srgb, #268bd2 85%, black);
+  --bolt-elements-button-primary-text: #ffffff;
   --bolt-elements-item-contentAccent: #268bd2;
   --bolt-elements-loader-progress: #268bd2;
   --bolt-elements-messages-linkColor: #268bd2;
@@ -247,7 +249,9 @@
   --bolt-elements-textTertiary: #616e88;
   --bolt-elements-borderColor: #c8d0dc;
   --bolt-elements-borderColorActive: #5e81ac;
-  --bolt-elements-button-primary-text: #5e81ac;
+  --bolt-elements-button-primary-background: #5e81ac;
+  --bolt-elements-button-primary-backgroundHover: color-mix(in srgb, #5e81ac 85%, black);
+  --bolt-elements-button-primary-text: #ffffff;
   --bolt-elements-item-contentAccent: #5e81ac;
   --bolt-elements-loader-progress: #5e81ac;
   --bolt-elements-messages-linkColor: #5e81ac;
@@ -266,9 +270,9 @@
 :root[data-color-theme='light-easter'],
 :root[data-color-theme='light-birthday'],
 :root[data-color-theme='light-halloween-harvest'] {
-  --bolt-elements-button-primary-background: color-mix(in srgb, var(--light-palette-accent) 12%, transparent);
-  --bolt-elements-button-primary-backgroundHover: color-mix(in srgb, var(--light-palette-accent) 20%, transparent);
-  --bolt-elements-button-primary-text: var(--light-palette-accent);
+  --bolt-elements-button-primary-background: var(--light-palette-accent);
+  --bolt-elements-button-primary-backgroundHover: color-mix(in srgb, var(--light-palette-accent) 85%, black);
+  --bolt-elements-button-primary-text: #ffffff;
   --bolt-elements-borderColorActive: var(--light-palette-accent);
   --bolt-elements-item-contentAccent: var(--light-palette-accent);
   --bolt-elements-loader-progress: var(--light-palette-accent);
@@ -295,9 +299,9 @@
 :root[data-color-theme='light-mint-breeze'],
 :root[data-color-theme='light-lemonade'],
 :root[data-color-theme='light-lavender-fields'] {
-  --bolt-elements-button-primary-background: color-mix(in srgb, var(--light-palette-accent) 12%, transparent);
-  --bolt-elements-button-primary-backgroundHover: color-mix(in srgb, var(--light-palette-accent) 20%, transparent);
-  --bolt-elements-button-primary-text: var(--light-palette-accent);
+  --bolt-elements-button-primary-background: var(--light-palette-accent);
+  --bolt-elements-button-primary-backgroundHover: color-mix(in srgb, var(--light-palette-accent) 85%, black);
+  --bolt-elements-button-primary-text: #ffffff;
   --bolt-elements-borderColorActive: var(--light-palette-accent);
   --bolt-elements-item-contentAccent: var(--light-palette-accent);
   --bolt-elements-loader-progress: var(--light-palette-accent);
@@ -413,9 +417,9 @@
 :root[data-color-theme='dark-holiday-cheer'],
 :root[data-color-theme='dark-halloween-night'],
 :root[data-color-theme='dark-halloween-harvest'] {
-  --bolt-elements-button-primary-background: color-mix(in srgb, var(--palette-accent) 18%, transparent);
-  --bolt-elements-button-primary-backgroundHover: color-mix(in srgb, var(--palette-accent) 28%, transparent);
-  --bolt-elements-button-primary-text: var(--palette-accent);
+  --bolt-elements-button-primary-background: var(--palette-accent);
+  --bolt-elements-button-primary-backgroundHover: color-mix(in srgb, var(--palette-accent) 85%, white);
+  --bolt-elements-button-primary-text: var(--palette-bg-1);
   --bolt-elements-borderColorActive: var(--palette-accent);
   --bolt-elements-item-contentAccent: var(--palette-accent);
   --bolt-elements-loader-progress: var(--palette-accent);
@@ -452,9 +456,9 @@
 :root[data-color-theme='dark-cappuccino-mocha'],
 :root[data-color-theme='dark-gruvbox'],
 :root[data-color-theme='dark-one-dark-pro'] {
-  --bolt-elements-button-primary-background: color-mix(in srgb, var(--palette-accent) 18%, transparent);
-  --bolt-elements-button-primary-backgroundHover: color-mix(in srgb, var(--palette-accent) 28%, transparent);
-  --bolt-elements-button-primary-text: var(--palette-accent);
+  --bolt-elements-button-primary-background: var(--palette-accent);
+  --bolt-elements-button-primary-backgroundHover: color-mix(in srgb, var(--palette-accent) 85%, white);
+  --bolt-elements-button-primary-text: var(--palette-bg-1);
   --bolt-elements-borderColorActive: var(--palette-accent);
   --bolt-elements-item-contentAccent: var(--palette-accent);
   --bolt-elements-loader-progress: var(--palette-accent);

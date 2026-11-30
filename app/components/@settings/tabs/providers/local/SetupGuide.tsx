@@ -1,4 +1,6 @@
 import {
+  Check,
+  Copy,
   Cpu,
   Server,
   Settings,
@@ -18,11 +20,46 @@ import {
   Monitor,
   Wifi,
 } from 'lucide-react';
-import React from 'react';
+import React, { useState } from 'react';
 import { Button } from '~/components/ui/Button';
 import { Card, CardContent, CardHeader } from '~/components/ui/Card';
 
 // Setup Guide Component
+
+// Command block that stands out from the grey cards and can be copied in one click
+function Snippet({ lines }: { lines: string[] }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <div className="relative rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 p-3 pr-10 font-mono text-xs text-bolt-elements-textPrimary">
+      {lines.map((line, index) => (
+        <div key={index} className={line.startsWith('#') ? 'text-bolt-elements-textTertiary' : undefined}>
+          {line || '\u00a0'}
+        </div>
+      ))}
+      <button
+        type="button"
+        onClick={handleCopy}
+        aria-label={copied ? 'Copied' : 'Copy command'}
+        title={copied ? 'Copied' : 'Copy'}
+        className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded border-0 bg-transparent text-bolt-elements-textTertiary hover:bg-bolt-elements-item-backgroundActive hover:text-bolt-elements-textPrimary"
+      >
+        {copied ? <Check className="h-3.5 w-3.5 text-green-500" /> : <Copy className="h-3.5 w-3.5" />}
+      </button>
+    </div>
+  );
+}
+
 function SetupGuide({ onBack }: { onBack: () => void }) {
   return (
     <div className="space-y-6">
@@ -190,27 +227,21 @@ function SetupGuide({ onBack }: { onBack: () => void }) {
                     <Monitor className="w-4 h-4 text-bolt-elements-textPrimary" />
                     <strong className="text-bolt-elements-textPrimary">Windows</strong>
                   </div>
-                  <div className="text-xs bg-bolt-elements-background-depth-4 p-2 rounded font-mono text-bolt-elements-textPrimary">
-                    winget install Ollama.Ollama
-                  </div>
+                  <Snippet lines={['winget install Ollama.Ollama']} />
                 </div>
                 <div className="p-3 rounded-lg bg-bolt-elements-background-depth-4">
                   <div className="flex items-center gap-2 mb-2">
                     <Monitor className="w-4 h-4 text-bolt-elements-textPrimary" />
                     <strong className="text-bolt-elements-textPrimary">macOS</strong>
                   </div>
-                  <div className="text-xs bg-bolt-elements-background-depth-4 p-2 rounded font-mono text-bolt-elements-textPrimary">
-                    brew install ollama
-                  </div>
+                  <Snippet lines={['brew install ollama']} />
                 </div>
                 <div className="p-3 rounded-lg bg-bolt-elements-background-depth-4">
                   <div className="flex items-center gap-2 mb-2">
                     <Terminal className="w-4 h-4 text-bolt-elements-textPrimary" />
                     <strong className="text-bolt-elements-textPrimary">Linux</strong>
                   </div>
-                  <div className="text-xs bg-bolt-elements-background-depth-4 p-2 rounded font-mono text-bolt-elements-textPrimary">
-                    curl -fsSL https://ollama.com/install.sh | sh
-                  </div>
+                  <Snippet lines={['curl -fsSL https://ollama.com/install.sh | sh']} />
                 </div>
               </div>
             </div>
@@ -228,26 +259,30 @@ function SetupGuide({ onBack }: { onBack: () => void }) {
                   <Code className="w-4 h-4 text-green-500" />
                   Code & Development
                 </h5>
-                <div className="space-y-2 text-xs bg-bolt-elements-background-depth-4 p-3 rounded font-mono text-bolt-elements-textPrimary">
-                  <div># Latest Llama 3.2 for coding</div>
-                  <div>ollama pull llama3.2:3b</div>
-                  <div>ollama pull codellama:13b</div>
-                  <div>ollama pull deepseek-coder-v2</div>
-                  <div>ollama pull qwen2.5-coder:7b</div>
-                </div>
+                <Snippet
+                  lines={[
+                    '# Latest Llama 3.2 for coding',
+                    'ollama pull llama3.2:3b',
+                    'ollama pull codellama:13b',
+                    'ollama pull deepseek-coder-v2',
+                    'ollama pull qwen2.5-coder:7b',
+                  ]}
+                />
               </div>
               <div className="p-4 rounded-lg bg-bolt-elements-background-depth-3">
                 <h5 className="font-medium text-bolt-elements-textPrimary mb-3 flex items-center gap-2">
                   <Terminal className="w-4 h-4 text-blue-500" />
                   General Purpose & Chat
                 </h5>
-                <div className="space-y-2 text-xs bg-bolt-elements-background-depth-4 p-3 rounded font-mono text-bolt-elements-textPrimary">
-                  <div># Latest general models</div>
-                  <div>ollama pull llama3.2:3b</div>
-                  <div>ollama pull mistral:7b</div>
-                  <div>ollama pull phi3.5:3.8b</div>
-                  <div>ollama pull qwen2.5:7b</div>
-                </div>
+                <Snippet
+                  lines={[
+                    '# Latest general models',
+                    'ollama pull llama3.2:3b',
+                    'ollama pull mistral:7b',
+                    'ollama pull phi3.5:3.8b',
+                    'ollama pull qwen2.5:7b',
+                  ]}
+                />
               </div>
             </div>
             <div className="grid md:grid-cols-2 gap-4">
@@ -327,19 +362,21 @@ function SetupGuide({ onBack }: { onBack: () => void }) {
               </div>
               <div className="p-4 rounded-lg bg-green-500/5 border border-green-500/20">
                 <h5 className="font-medium text-green-500 mb-2">Useful Commands</h5>
-                <div className="text-xs bg-bolt-elements-background-depth-4 p-3 rounded font-mono text-bolt-elements-textPrimary space-y-1">
-                  <div># Check installed models</div>
-                  <div>ollama list</div>
-                  <div></div>
-                  <div># Remove unused models</div>
-                  <div>ollama rm model_name</div>
-                  <div></div>
-                  <div># Check GPU usage</div>
-                  <div>ollama ps</div>
-                  <div></div>
-                  <div># View logs</div>
-                  <div>ollama logs</div>
-                </div>
+                <Snippet
+                  lines={[
+                    '# Check installed models',
+                    'ollama list',
+                    '',
+                    '# Remove unused models',
+                    'ollama rm model_name',
+                    '',
+                    '# Check GPU usage',
+                    'ollama ps',
+                    '',
+                    '# View logs',
+                    'ollama logs',
+                  ]}
+                />
               </div>
             </div>
           </div>
