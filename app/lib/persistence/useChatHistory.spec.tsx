@@ -79,6 +79,16 @@ vi.mock('./chatCache', () => ({
 }));
 
 /*
+ * Wraps the real `needsFreshPage` so one test can pretend the page never needs a reload; every other test
+ * gets the real behaviour (the default implementation is restored in `beforeEach`).
+ */
+vi.mock('~/lib/runtime-adapter/choice', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/lib/runtime-adapter/choice')>();
+
+  return { ...actual, needsFreshPage: vi.fn(actual.needsFreshPage) };
+});
+
+/*
  * The route the hook believes it is on. `searchParams` is memoised per search
  * string so the effect's dependency behaves the way it does under the router.
  */
@@ -120,7 +130,9 @@ async function importHook() {
 }
 
 describe('useChatHistory chat switching', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    const choice = await vi.importActual<typeof import('~/lib/runtime-adapter/choice')>('~/lib/runtime-adapter/choice');
+    vi.mocked((await import('~/lib/runtime-adapter/choice')).needsFreshPage).mockImplementation(choice.needsFreshPage);
     resetWorkbench.mockClear();
     waitForExecutionQueue.mockClear();
     setMessages.mockClear();
@@ -262,6 +274,32 @@ describe('useChatHistory chat switching', () => {
     await waitFor(() => expect(result.current.ready).toBe(true));
 
     expect(result.current.restoredProject).toMatchObject({ startCommand: 'npm run dev' });
+  });
+
+  it('still auto-starts a WebContainer chat with .rakit/run.json while the page runs Remote', async () => {
+    const choice = await import('~/lib/runtime-adapter/choice');
+
+    const files = {
+      '/home/project/package.json': {
+        type: 'file' as const,
+        content: JSON.stringify({ scripts: { dev: 'vite' } }),
+        isBinary: false,
+      },
+      '/home/project/.rakit/run.json': { type: 'file' as const, content: '{}', isBinary: false },
+    };
+    vi.mocked(getCachedSnapshot).mockResolvedValueOnce({ chatIndex: 'chat-a-assistant', files });
+    vi.mocked(choice.needsFreshPage).mockReturnValue(false);
+    choice.runtimeKind.set('remote');
+
+    try {
+      const useChatHistory = await importHook();
+      const { result } = renderHook(() => useChatHistory());
+      await waitFor(() => expect(result.current.ready).toBe(true));
+
+      expect(result.current.restoredProject).toMatchObject({ startCommand: 'npm run dev' });
+    } finally {
+      choice.runtimeKind.set('webcontainer');
+    }
   });
 
   it('should not reset the workbench when only the query string changes', async () => {
