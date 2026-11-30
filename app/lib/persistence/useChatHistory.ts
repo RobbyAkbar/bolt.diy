@@ -531,7 +531,11 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       }
 
       for (const [filePath, value] of entries) {
-        if (value?.type === 'file') {
+        /*
+         * The file watcher keeps binary files without their bytes (content ''). Writing them back would replace
+         * real files (e.g. build output on a Remote sandbox's volume) with empty ones that tools treat as valid.
+         */
+        if (value?.type === 'file' && !(value.isBinary && !value.content)) {
           const relativePath = getContainerPath(filePath);
           const parent = relativePath.slice(0, Math.max(0, relativePath.lastIndexOf('/')));
 
