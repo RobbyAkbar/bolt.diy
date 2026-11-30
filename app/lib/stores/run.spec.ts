@@ -86,12 +86,18 @@ describe('RunStore', () => {
     expect(t.store.status.get()).toEqual(fixture);
   });
 
-  it('clears status when the project generation changes', async () => {
+  /*
+   * Loading a chat bumps the generation after the sandbox already pushed its status, and the service only pushes again
+   * on a change; a Remote page never switches sandboxes without a reload, so the status stays valid.
+   */
+  it('keeps the run status when the project generation changes', async () => {
     const t = setup();
     await t.ready();
     t.emit(fixture);
+    t.store.logTarget.set('web');
     t.generation.set(1);
-    expect(t.store.status.get()).toBeUndefined();
+    expect(t.store.status.get()).toEqual(fixture);
+    expect(t.store.logTarget.get()).toBeUndefined();
   });
 
   it('run(up) executes "rakit-run up --json --wait 0"', async () => {

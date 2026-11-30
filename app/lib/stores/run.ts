@@ -19,10 +19,9 @@ export class RunStore {
     preferredPort: WritableAtom<number | undefined> = atom(undefined),
   ) {
     this.#runtime = runtime;
-    generation.listen(() => {
-      this.status.set(undefined);
-      this.logTarget.set(undefined);
-    });
+
+    // Status is kept: loading a chat bumps the generation after the sandbox pushed it, and pushes only repeat on change.
+    generation.listen(() => this.logTarget.set(undefined));
 
     // Unconditional: runtimeKind is only set after the runtime resolves, and WebContainer's on('run-status') is a no-op.
     void runtime.then((rt) =>
