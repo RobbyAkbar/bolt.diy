@@ -331,7 +331,9 @@ export interface Job {
 
 function readJson<T>(file: string): T | undefined {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8')) as T;
+    const v: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+
+    return v !== null && typeof v === 'object' ? (v as T) : undefined;
   } catch {
     return undefined;
   }
@@ -339,8 +341,8 @@ function readJson<T>(file: string): T | undefined {
 
 function writeJson(file: string, value: unknown): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value));
-  fs.renameSync(`${file}.tmp`, file);
+  fs.writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify(value));
+  fs.renameSync(`${file}.${process.pid}.tmp`, file);
 }
 
 export const readState = (paths: RunnerPaths, name: string): ProcessState | undefined =>
@@ -402,28 +404,77 @@ export function readJob(paths: RunnerPaths): Job | undefined {
 
 export const writeJob = (paths: RunnerPaths, job: Job): void => writeJson(paths.job, job);
 
+const LOCK_NO_OWNER_GRACE_MS = 10_000;
+const rand = () => Math.random().toString(36).slice(2);
+
+/**
+ * The lock dir is built under a temp name (owner file inside) and renamed into place, so a live lock always has
+ * its owner file; renaming onto an existing non-empty dir fails, which means "held". A stale lock is renamed
+ * away before deletion so only one reaper wins.
+ */
 export function tryLock(paths: RunnerPaths): boolean {
   fs.mkdirSync(paths.root, { recursive: true });
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const tmp = `${paths.lock}.${process.pid}.${rand()}`;
+
+    fs.mkdirSync(tmp);
+    writeJson(path.join(tmp, 'owner'), { pid: process.pid, starttime: procStarttime(paths, process.pid) });
+
     try {
-      fs.mkdirSync(paths.lock);
-      writeJson(path.join(paths.lock, 'owner'), { pid: process.pid, starttime: procStarttime(paths, process.pid) });
+      fs.renameSync(tmp, paths.lock);
 
       return true;
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') {
+      fs.rmSync(tmp, { recursive: true, force: true });
+
+      const code = (err as NodeJS.ErrnoException).code;
+
+      if (code !== 'EEXIST' && code !== 'ENOTEMPTY') {
         throw err;
       }
     }
 
-    const owner = readJson<{ pid?: number; starttime?: string }>(path.join(paths.lock, 'owner'));
+    const ownerFile = path.join(paths.lock, 'owner');
+    const owner = readJson<{ pid?: number; starttime?: string }>(ownerFile);
 
-    if (pidAlive(paths, owner?.pid, owner?.starttime)) {
+    if (owner) {
+      if (pidAlive(paths, owner.pid, owner.starttime)) {
+        return false;
+      }
+    } else {
+      try {
+        // no readable owner can only be corruption (or a lock being removed): hold it until it is old
+        if (Date.now() - fs.statSync(paths.lock).mtimeMs < LOCK_NO_OWNER_GRACE_MS) {
+          return false;
+        }
+      } catch {
+        continue; // vanished meanwhile
+      }
+    }
+
+    const stale = `${paths.lock}.stale.${process.pid}.${rand()}`;
+
+    try {
+      fs.renameSync(paths.lock, stale);
+    } catch {
+      continue; // someone else reaped it; retry the take
+    }
+
+    // we may have moved a fresh lock taken after we read the owner: put it back
+    const moved = readJson<{ pid?: number; starttime?: string }>(path.join(stale, 'owner'));
+
+    if (moved && (moved.pid !== owner?.pid || moved.starttime !== owner?.starttime) && pidAlive(paths, moved.pid, moved.starttime)) {
+      try {
+        fs.renameSync(stale, paths.lock);
+      } catch {
+        // lost the restore race; nothing more to do
+      }
+
       return false;
     }
 
-    fs.rmSync(paths.lock, { recursive: true, force: true });
+    fs.rmSync(stale, { recursive: true, force: true });
   }
 
   return false;

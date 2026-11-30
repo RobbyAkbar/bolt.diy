@@ -93,6 +93,38 @@ describe('lock', () => {
     unlock(paths);
     expect(fs.existsSync(paths.lock)).toBe(false);
   });
+
+  const ownerless = (ageSec: number) => {
+    fs.mkdirSync(paths.lock, { recursive: true });
+    fs.writeFileSync(path.join(paths.lock, 'junk'), 'x');
+
+    const t = (Date.now() - ageSec * 1000) / 1000;
+
+    fs.utimesSync(paths.lock, t, t);
+  };
+
+  it('tryLock treats a fresh lock without an owner file as held', () => {
+    ownerless(0);
+    fakeProc(process.pid, '55');
+    expect(tryLock(paths)).toBe(false);
+    expect(fs.existsSync(path.join(paths.lock, 'junk'))).toBe(true);
+  });
+
+  it('tryLock reaps a lock without an owner file once it is older than 10 s', () => {
+    ownerless(20);
+    fakeProc(process.pid, '55');
+    expect(tryLock(paths)).toBe(true);
+    expect(fs.existsSync(path.join(paths.lock, 'junk'))).toBe(false);
+  });
+
+  it('only one of two callers reaping the same stale lock gets it', () => {
+    fs.mkdirSync(paths.lock, { recursive: true });
+    fs.writeFileSync(path.join(paths.lock, 'owner'), JSON.stringify({ pid: 8, starttime: '77' }));
+    fakeProc(process.pid, '55');
+    expect(tryLock(paths)).toBe(true);
+    expect(tryLock(paths)).toBe(false);
+    expect(fs.readdirSync(paths.root).filter((f) => f.startsWith('lock.'))).toEqual([]);
+  });
 });
 
 describe('capLog', () => {
