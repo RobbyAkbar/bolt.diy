@@ -142,15 +142,20 @@ describe('RunControls', () => {
     expect(mocks.toastError).toHaveBeenCalledWith('no runner');
   });
 
-  const clickRunThen = (jobStatus: Partial<RunStatus>) => {
-    setStatus({ processes: [proc('web', 'stopped')] });
+  const job = (id: string, state: 'running' | 'done') => ({
+    id,
+    action: 'up' as const,
+    names: [],
+    state,
+    startedAt: 1, // far in the past: matching must not depend on clocks
+  });
+
+  const clickRunThen = (jobStatus: Partial<RunStatus>, before?: Partial<RunStatus>) => {
+    setStatus({ processes: [proc('web', 'stopped')], ...before });
     render(<RunControls sendMessage={sendMessage} />);
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-
-    const startedAt = Date.now() + 1;
-
-    setStatus({ ...jobStatus, job: { id: 'j1', action: 'up', names: [], state: 'running', startedAt } });
-    setStatus({ ...jobStatus, job: { id: 'j1', action: 'up', names: [], state: 'done', startedAt } });
+    setStatus({ ...jobStatus, job: job('j1', 'running') });
+    setStatus({ ...jobStatus, job: job('j1', 'done') });
   };
 
   it('switches to preview after a successful Run', () => {
@@ -158,6 +163,33 @@ describe('RunControls', () => {
 
     expect(workbenchStore.currentView.get()).toBe('preview');
     expect(workbenchStore.actionAlert.get()).toBeUndefined();
+  });
+
+  it('matches the new job by id even when its startedAt is earlier than the click', () => {
+    clickRunThen({ processes: [proc('web', 'running')] }, { job: job('old', 'done') });
+
+    expect(workbenchStore.currentView.get()).toBe('preview');
+  });
+
+  it('ignores a done job that was already present before the click', () => {
+    setStatus({ processes: [proc('web', 'stopped')], job: job('old', 'done') });
+    render(<RunControls sendMessage={sendMessage} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    setStatus({ processes: [proc('api', 'failed', { error: 'x' })], job: job('old', 'done') });
+
+    expect(workbenchStore.currentView.get()).toBe('code');
+    expect(workbenchStore.actionAlert.get()).toBeUndefined();
+  });
+
+  it('Stop disarms a pending Run watch', () => {
+    setStatus({ processes: [proc('web', 'stopped')] });
+    render(<RunControls sendMessage={sendMessage} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    setStatus({ processes: [proc('web', 'running')] });
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    setStatus({ processes: [proc('web', 'running')], job: job('j1', 'done') });
+
+    expect(workbenchStore.currentView.get()).toBe('code');
   });
 
   it('does not switch to preview for a job it did not start', () => {
@@ -178,7 +210,7 @@ describe('RunControls', () => {
     clickRunThen({ processes: [proc('api', 'failed', { error: 'boom', logTail: ['a', 'b'] })] });
     setStatus({
       processes: [proc('api', 'failed', { error: 'boom', logTail: ['a', 'b'] })],
-      job: { id: 'j1', action: 'up', names: [], state: 'done', startedAt: Date.now() + 1 },
+      job: job('j1', 'done'),
     });
 
     expect(alerts).toEqual([{ type: 'error', title: 'Run failed: api', description: 'boom', content: 'a\nb' }]);

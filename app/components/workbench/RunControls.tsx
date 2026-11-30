@@ -45,8 +45,8 @@ export function RunControls({ sendMessage }: { sendMessage: (text: string) => vo
   const status = useStore(workbenchStore.run.status);
   const busy = useStore(workbenchStore.run.busy);
 
-  // Click time until the job appears in status, then that job's id until it finishes.
-  const clickedAt = useRef<number | undefined>(undefined);
+  // Job id present at click time (no clock: sandbox and browser clocks differ) until a different job appears, then that job's id until it finishes.
+  const armed = useRef<{ baseline?: string } | undefined>(undefined);
   const watching = useRef<string | undefined>(undefined);
 
   useEffect(() => {
@@ -56,9 +56,9 @@ export function RunControls({ sendMessage }: { sendMessage: (text: string) => vo
       return;
     }
 
-    if (clickedAt.current !== undefined && job.startedAt >= clickedAt.current) {
+    if (armed.current && job.id !== armed.current.baseline) {
       watching.current = job.id;
-      clickedAt.current = undefined;
+      armed.current = undefined;
     }
 
     if (watching.current === job.id && job.state === 'done') {
@@ -72,12 +72,11 @@ export function RunControls({ sendMessage }: { sendMessage: (text: string) => vo
   }
 
   const start = (action: 'up' | 'down' | 'restart') => {
-    if (action !== 'down') {
-      clickedAt.current = Date.now();
-    }
+    watching.current = undefined;
+    armed.current = action === 'down' ? undefined : { baseline: workbenchStore.run.status.get()?.job?.id };
 
     workbenchStore.run.run(action).catch((error: unknown) => {
-      clickedAt.current = undefined;
+      armed.current = undefined;
       toast.error(error instanceof Error ? error.message : String(error));
     });
   };
