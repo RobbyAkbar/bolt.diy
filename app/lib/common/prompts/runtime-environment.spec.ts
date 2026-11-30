@@ -27,6 +27,19 @@ describe('applyRuntimeEnvironment', () => {
     expect(remote).not.toContain('docker-compose');
   });
 
+  it('teaches run.json and project_run instead of background servers', () => {
+    const remote = applyRuntimeEnvironment(prompt, 'remote');
+
+    expect(remote).toContain('<running_the_project>');
+    expect(remote).toContain('.rakit/run.json');
+    expect(remote).toContain('project_run');
+    expect(remote).toContain('foreground');
+    expect(remote).toContain('DOTNET_gcServer=0');
+    expect(remote).not.toContain('Long-running servers keep running');
+    expect(remote).toMatch(/never with\s+`project_run_command`/);
+    expect(remote).toMatch(/overrides/i);
+  });
+
   it('still describes the environment for prompts without a constraints block', () => {
     expect(applyRuntimeEnvironment('You are Bolt.', 'remote')).toContain('<runtime_environment>');
   });
