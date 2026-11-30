@@ -1,0 +1,67 @@
+// Mirrors RunStatus in services/runtime/src/runner/rakit-run.ts; keep the two in sync.
+
+export type RunProcessState = 'stopped' | 'starting' | 'running' | 'failed' | 'exited' | 'blocked';
+
+export interface RunProcessStatus {
+  name: string;
+  state: RunProcessState;
+  port?: number;
+  preview?: boolean;
+  pid?: number;
+  exitCode?: number;
+  startedAt?: number;
+  readyAt?: number;
+  error?: string;
+  logTail?: string[];
+}
+
+export interface RunJob {
+  id: string;
+  action: string;
+  names: string[];
+  state: string;
+  startedAt: number;
+  finishedAt?: number;
+}
+
+export interface RunStatus {
+  runner: string;
+  config: 'ok' | 'missing' | 'invalid';
+  error?: string;
+  job?: RunJob;
+  setup?: { state: 'running' | 'ok' | 'failed'; step?: string; error?: string; logTail?: string[] };
+  processes: RunProcessStatus[];
+}
+
+const STATES = ['stopped', 'starting', 'running', 'failed', 'exited', 'blocked'];
+const NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+export function parseRunStatus(value: unknown): RunStatus | undefined {
+  const v = value as Partial<RunStatus> | null;
+
+  if (
+    typeof v !== 'object' ||
+    v === null ||
+    typeof v.runner !== 'string' ||
+    !['ok', 'missing', 'invalid'].includes(v.config as string) ||
+    !Array.isArray(v.processes) ||
+    !v.processes.every((p) => p && typeof p.name === 'string' && STATES.includes(p.state))
+  ) {
+    return undefined;
+  }
+
+  return v as RunStatus;
+}
+
+/** Names are validated, so they are shell-safe without quoting. */
+export function runCommand(action: 'up' | 'down' | 'restart' | 'status', names: string[] = [], waitSeconds?: number) {
+  for (const name of names) {
+    if (!NAME_RE.test(name)) {
+      throw new Error(`Invalid process name: ${name}`);
+    }
+  }
+
+  const wait = action !== 'status' && waitSeconds !== undefined ? ` --wait ${waitSeconds}` : '';
+
+  return `rakit-run ${action} --json${wait}${names.map((n) => ` ${n}`).join('')}`;
+}
