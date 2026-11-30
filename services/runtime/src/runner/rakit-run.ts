@@ -726,19 +726,55 @@ const signalGroup = (pid: number, signal: NodeJS.Signals | 0) => {
   }
 };
 
-/** SIGTERM to the process group, grace period, then SIGKILL. Only groups led by a live process we started. */
-async function stopGroup(ctx: RunnerContext, s: ProcessState): Promise<void> {
-  if (!isAlive(ctx.paths, s)) {
-    return;
+/**
+ * Every live process tagged RAKIT_RUN=<name>: the runner sets the tag only on what it starts, and it is inherited
+ * by children that outlive their leader or setsid away. Zombies have an empty environ and are skipped.
+ */
+function tagged(paths: RunnerPaths, name: string): number[] {
+  const tag = `RAKIT_RUN=${name}`;
+
+  let entries: string[];
+
+  try {
+    entries = fs.readdirSync(paths.procRoot);
+  } catch {
+    return [];
   }
 
-  signalGroup(s.pid, 'SIGTERM');
+  return entries
+    .filter((e) => /^\d+$/.test(e) && Number(e) !== process.pid)
+    .map(Number)
+    .filter((pid) => {
+      try {
+        return fs
+          .readFileSync(path.join(paths.procRoot, String(pid), 'environ'), 'utf8')
+          .split('\0')
+          .includes(tag);
+      } catch {
+        return false;
+      }
+    });
+}
 
-  for (const end = Date.now() + STOP_GRACE_MS; Date.now() < end && signalGroup(s.pid, 0);) {
+const signal = (pid: number, sig: NodeJS.Signals) => {
+  try {
+    process.kill(pid, sig);
+  } catch {
+    // already gone
+  }
+};
+
+/** SIGTERM to every process tagged with `name`, grace period, then SIGKILL to the ones left. */
+async function stopProcess(ctx: RunnerContext, name: string): Promise<void> {
+  let pids = tagged(ctx.paths, name);
+  pids.forEach((pid) => signal(pid, 'SIGTERM'));
+
+  for (const end = Date.now() + STOP_GRACE_MS; pids.length > 0 && Date.now() < end;) {
     await sleep(Math.min(ctx.pollMs, 100));
+    pids = tagged(ctx.paths, name);
   }
 
-  signalGroup(s.pid, 'SIGKILL');
+  pids.forEach((pid) => signal(pid, 'SIGKILL'));
 }
 
 /** parseRunConfig checks cwd lexically; here symlinks are resolved. */
@@ -894,6 +930,7 @@ async function startProcess(ctx: RunnerContext, p: RunProcessConfig): Promise<bo
 
   for (;;) {
     if (exit !== undefined) {
+      await stopProcess(ctx, p.name); // what it left behind
       return failAfter(`exited with code ${exit} before it was ready`);
     }
 
@@ -905,7 +942,7 @@ async function startProcess(ctx: RunnerContext, p: RunProcessConfig): Promise<bo
     }
 
     if (ctx.now() - startedAt >= p.readyTimeoutMs) {
-      await stopGroup(ctx, readState(paths, p.name)!);
+      await stopProcess(ctx, p.name);
       return failAfter(`not ready after ${p.readyTimeoutMs / 1000}s (timeout)`);
     }
 
@@ -927,6 +964,8 @@ async function startAll(ctx: RunnerContext, config: RunConfig, names?: string[])
     if (s && isAlive(ctx.paths, s)) {
       continue; // already running: left alone
     }
+
+    await stopProcess(ctx, name); // survivors of an earlier run would hold its port
 
     const dep = p.after.find((a) => notStarted.has(a));
 
@@ -956,7 +995,7 @@ async function stopAll(ctx: RunnerContext, config: RunConfig, names?: string[]):
     const s = readState(ctx.paths, name);
 
     if (s) {
-      await stopGroup(ctx, s);
+      await stopProcess(ctx, name);
       removeState(ctx.paths, name);
     }
   }

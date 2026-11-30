@@ -87,24 +87,42 @@ function gone(pid: number) {
 }
 
 /** Process groups of live processes tagged RAKIT_RUN=<name> by this test. */
-function groupsOf(name: string): Set<string> {
-  const groups = new Set<string>();
+/** Live pids started for this test (optionally only those tagged RAKIT_RUN=<name>). */
+function testPids(name?: string): number[] {
+  return fs
+    .readdirSync('/proc')
+    .filter((p) => /^\d+$/.test(p))
+    .map(Number)
+    .filter((pid) => {
+      try {
+        const env = fs.readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0');
 
-  for (const pid of fs.readdirSync('/proc').filter((p) => /^\d+$/.test(p))) {
-    try {
-      const env = fs.readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0');
-
-      if (env.includes(`RAKIT_RUN=${name}`) && env.includes(`RAKIT_TEST=${tmp}`) && !gone(Number(pid))) {
-        const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-        groups.add(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[2]);
+        return (
+          env.includes(`RAKIT_TEST=${tmp}`) && (name === undefined || env.includes(`RAKIT_RUN=${name}`)) && !gone(pid)
+        );
+      } catch {
+        return false; // vanished or not ours
       }
-    } catch {
-      // vanished or not ours
-    }
-  }
-
-  return groups;
+    });
 }
+
+/** Process groups of live processes tagged RAKIT_RUN=<name> by this test. */
+function groupsOf(name: string): Set<string> {
+  return new Set(
+    testPids(name).map((pid) => {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+
+      return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[2];
+    }),
+  );
+}
+
+const portFree = (port: number) =>
+  new Promise<boolean>((resolve) => {
+    const s = net.createServer();
+    s.once('error', () => resolve(false));
+    s.listen(port, () => s.close(() => resolve(true)));
+  });
 
 const environOf = (pid: number) => fs.readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0');
 
@@ -145,6 +163,7 @@ afterEach(async () => {
   }
 
   extraPids.forEach((pid) => kill(pid));
+  testPids().forEach((pid) => kill(pid)); // also setsid'd survivors
   foreign?.close();
   fs.rmSync(tmp, { recursive: true, force: true });
 });
@@ -329,6 +348,42 @@ describe('rakit-run commands', () => {
 
     await until(() => gone(pid), 3000);
     expect(listStateNames(ctx.paths)).toEqual([]);
+  });
+
+  it('down stops a backgrounded child that outlived its exited leader', async () => {
+    const port = await freePort();
+    writeConfig([
+      {
+        name: 'db',
+        command: `node -e "require('net').createServer().listen(${port})" & echo $! > ${tmp}/child.pid; sleep 1; exit 0`,
+        port,
+      },
+    ]);
+    expect((await run(['up'])).code).toBe(0);
+    await until(() => proc(status(ctx), 'db').state === 'exited', 5000);
+
+    const child = Number(fs.readFileSync(`${tmp}/child.pid`, 'utf8'));
+    extraPids.push(child);
+    expect(gone(child)).toBe(false);
+
+    expect((await run(['down'])).code).toBe(0);
+
+    await until(() => gone(child), 3000);
+    expect(await portFree(port)).toBe(true);
+
+    const again = await run(['up', '--json']);
+    expect(again.code).toBe(0);
+    expect(proc(again.json, 'db').error ?? '').not.toContain('already in use');
+  });
+
+  it('a process that fails before ready leaves no survivors', async () => {
+    writeConfig([{ name: 'db', command: 'sleep 1000 & setsid sleep 1001 & sleep 0.2; exit 3' }]);
+
+    const { code, json } = await run(['up', '--json']);
+
+    expect(code).toBe(1);
+    expect(proc(json, 'db')).toMatchObject({ state: 'failed', exitCode: 3 });
+    expect(testPids('db')).toEqual([]);
   });
 
   it('a process that exits after ready is exited', async () => {
