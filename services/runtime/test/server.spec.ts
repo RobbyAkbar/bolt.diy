@@ -162,7 +162,7 @@ describe('runtime server', () => {
       ReturnType<typeof installSession>
     >;
     const written = Buffer.from((await result).write.mock.calls[0][0] as Uint8Array).toString('utf8');
-    expect(written.startsWith('#!/usr/bin/env node\n')).toBe(true);
+    expect(written.startsWith('#!/usr/local/bin/node\n')).toBe(true);
   });
 
   it('opening an already running sandbox installs it again', async () => {

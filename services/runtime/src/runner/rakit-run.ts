@@ -183,8 +183,14 @@ export function parseRunConfig(text: string, projectDir = '/home/project'): RunC
       env[k] = v;
     }
 
+    const n = name(o.name, where, seen);
+
+    if (n === 'setup') {
+      fail(`${where}.name "setup" is reserved for the setup log`);
+    }
+
     return {
-      name: name(o.name, where, seen),
+      name: n,
       command: str(o.command, `${where}.command`),
       cwd: cwdOf(o.cwd, where, projectDir),
       port,
@@ -524,7 +530,12 @@ export interface RunStatus {
   error?: string;
   job?: Pick<Job, 'id' | 'action' | 'names' | 'state' | 'startedAt' | 'finishedAt'>;
   setup?: { state: 'running' | 'ok' | 'failed'; step?: string; error?: string; logTail?: string[] };
+
+  /** From run.json; without a valid run.json, the alive processes from state (as running). */
   processes: RunProcessStatus[];
+
+  /** Set by up/down/restart when they followed another job instead of running their own. */
+  busy?: Pick<Job, 'action' | 'names'>;
 }
 
 // ---- worker and CLI ----
@@ -580,6 +591,11 @@ function loadConfig(ctx: RunnerContext): { config?: RunConfig; state: RunStatus[
 
     throw err;
   }
+}
+
+/** `down` without names works without a valid run.json: everything still alive is "not in config" and stops. */
+function configFor(ctx: RunnerContext, action: Job['action'], names: string[]): RunConfig | undefined {
+  return loadConfig(ctx).config ?? (action === 'down' && names.length === 0 ? { setup: [], processes: [] } : undefined);
 }
 
 function listeningPorts(paths: RunnerPaths): number[] {
@@ -709,9 +725,19 @@ export function status(ctx: RunnerContext): RunStatus {
     }
   }
 
+  const stale = fromEarlierBoot(paths);
+
   if (loaded.config) {
-    const stale = fromEarlierBoot(paths);
     st.processes = loaded.config.processes.map((p) => processStatus(ctx, p, stale, job?.state === 'running'));
+  } else {
+    // so a broken or deleted run.json does not hide servers that still run
+    st.processes = listStateNames(paths).flatMap((name) => {
+      const s = readState(paths, name);
+
+      return s && !stale(s) && isAlive(paths, s)
+        ? [{ name, state: 'running' as const, port: s.port, pid: s.pid, startedAt: s.startedAt, readyAt: s.readyAt }]
+        : [];
+    });
   }
 
   return st;
@@ -1015,7 +1041,7 @@ export async function runJob(ctx: RunnerContext, job: Job): Promise<void> {
   writeJob(paths, { ...job, workerPid: me.pid, workerStarttime: me.starttime });
 
   try {
-    const { config } = loadConfig(ctx);
+    const config = configFor(ctx, job.action, job.names);
 
     if (config) {
       if (job.action !== 'up') {
@@ -1242,7 +1268,7 @@ export async function main(argv: string[], ctx: RunnerContext = productionContex
     return usage('--wait needs a number of seconds');
   }
 
-  const { config } = loadConfig(ctx);
+  const config = configFor(ctx, cmd, names);
 
   if (!config) {
     print(status(ctx), values.json);
@@ -1264,7 +1290,9 @@ export async function main(argv: string[], ctx: RunnerContext = productionContex
     return 1;
   }
 
-  if (!values.json && (job.action !== cmd || job.names.join() !== names.join())) {
+  const followed = job.action !== cmd || job.names.join() !== names.join();
+
+  if (!values.json && followed) {
     process.stderr.write(`busy: ${job.action} ${job.names.join(' ')}\n`);
   }
 
@@ -1275,7 +1303,7 @@ export async function main(argv: string[], ctx: RunnerContext = productionContex
     st = status(ctx);
   }
 
-  print(st, values.json);
+  print(followed ? { ...st, busy: { action: job.action, names: job.names } } : st, values.json);
 
   if (st.config !== 'ok') {
     return 2;

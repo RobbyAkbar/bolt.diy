@@ -431,6 +431,59 @@ describe('rakit-run commands', () => {
     expect(json.job?.state).toBe('running');
   });
 
+  it('down without names stops alive processes when run.json is invalid', async () => {
+    const port = await freePort();
+    writeConfig([{ name: 'db', command: server('db', port), port }]);
+    expect((await run(['up'])).code).toBe(0);
+
+    const pid = readState(ctx.paths, 'db')!.pid;
+    fs.writeFileSync(path.join(project, '.rakit/run.json'), '{');
+
+    expect((await run(['down', 'db'])).code).toBe(2);
+    expect(gone(pid)).toBe(false);
+    expect((await run(['up'])).code).toBe(2);
+
+    const { json } = await run(['down', '--json']);
+
+    expect(json.config).toBe('invalid');
+    expect(json.job?.action).toBe('down');
+    await until(() => gone(pid), 3000);
+    expect(listStateNames(ctx.paths)).toEqual([]);
+  });
+
+  it('status lists alive processes when run.json is missing', async () => {
+    const port = await freePort();
+    writeConfig([{ name: 'db', command: server('db', port), port }]);
+    expect((await run(['up'])).code).toBe(0);
+
+    const pid = readState(ctx.paths, 'db')!.pid;
+    fs.rmSync(path.join(project, '.rakit/run.json'));
+
+    const s = status(ctx);
+
+    expect(s.config).toBe('missing');
+    expect(s.error).toBeDefined();
+    expect(s.processes).toEqual([expect.objectContaining({ name: 'db', state: 'running', port, pid })]);
+
+    expect((await run(['down'])).code).toBe(2);
+    await until(() => gone(pid), 3000);
+    expect(status(ctx).processes).toEqual([]);
+  });
+
+  it('a restart while an up job runs reports busy with the up job', async () => {
+    const port = await freePort();
+    writeConfig([{ name: 'db', command: server('db', port, 1000), port }]);
+
+    const up = await run(['up', '--json', '--wait', '0']);
+    const restart = await run(['restart', '--json']);
+
+    expect(up.json.busy).toBeUndefined();
+    expect(restart.code).toBe(0);
+    expect(restart.json.job?.id).toBe(up.json.job?.id);
+    expect(restart.json.busy).toEqual({ action: 'up', names: [] });
+    expect(proc(restart.json, 'db').state).toBe('running');
+  });
+
   it('main returns 2 for a missing config and 64 for an unknown command', async () => {
     expect((await run(['up'])).code).toBe(2);
     expect((await run(['status', '--json'])).json.config).toBe('missing');

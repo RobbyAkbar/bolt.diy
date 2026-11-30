@@ -1,11 +1,15 @@
 import { existsSync, readFileSync } from 'node:fs';
 import type { SandboxProvider } from './provider.js';
 
-const SHEBANG = '#!/usr/bin/env node\n';
+// the sandbox image (node:22-bookworm) installs node here; a pinned path survives a PATH without /usr/local/bin
+const SHEBANG = '#!/usr/local/bin/node\n';
+
 const INSTALL = [
   'sh',
   '-c',
-  'mkdir -p /usr/local/bin && cat > /usr/local/bin/rakit-run.tmp && chmod 755 /usr/local/bin/rakit-run.tmp && mv /usr/local/bin/rakit-run.tmp /usr/local/bin/rakit-run',
+
+  // $$: concurrent installs (two opens of one sandbox) write separate temp files
+  'mkdir -p /usr/local/bin && cat > /usr/local/bin/rakit-run.$$ && chmod 755 /usr/local/bin/rakit-run.$$ && mv /usr/local/bin/rakit-run.$$ /usr/local/bin/rakit-run',
 ];
 
 let cached: Uint8Array | undefined;
@@ -27,7 +31,7 @@ export async function installRunner(
   source: Uint8Array = defaultSource(),
 ): Promise<void> {
   const text = Buffer.from(source).toString('utf8');
-  const body = Buffer.from(text.startsWith('#!') ? text : SHEBANG + text, 'utf8');
+  const body = Buffer.from(SHEBANG + (text.startsWith('#!') ? text.slice(text.indexOf('\n') + 1) : text), 'utf8');
   const session = await provider.exec(id, INSTALL, { stdin: true });
   const chunks: Uint8Array[] = [];
   session.onData((c) => chunks.push(c));

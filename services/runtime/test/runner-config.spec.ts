@@ -68,6 +68,10 @@ describe('parseRunConfig', () => {
     expect(() => parse(input)).toThrow(token);
   });
 
+  it('rejects a process named setup, whose log name is taken', () => {
+    expect(() => parse(withProcs([proc('setup')]))).toThrow(/setup.*reserved/);
+  });
+
   it('rejects files over 64 KB', () => {
     const text = JSON.stringify(withProcs([proc('a')])) + ' '.repeat(65_537);
     expect(() => parseRunConfig(text)).toThrow('64 KB');
