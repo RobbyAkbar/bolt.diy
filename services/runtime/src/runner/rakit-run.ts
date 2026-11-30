@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path/posix';
 
 // Single self-contained file (node:* imports only, no TS-only runtime syntax): it is compiled and copied into
@@ -277,4 +278,170 @@ export function parseListeningPorts(procNetTcp: string): number[] {
   }
 
   return [...ports].sort((a, b) => a - b);
+}
+
+export class RunnerPaths {
+  readonly root: string;
+  readonly procRoot: string;
+
+  constructor(root = '/var/lib/rakit', procRoot = '/proc') {
+    this.root = root;
+    this.procRoot = procRoot;
+  }
+
+  state(name: string): string {
+    return path.join(this.root, 'state', `${name}.json`);
+  }
+
+  log(name: string): string {
+    return path.join(this.root, 'logs', `${name}.log`);
+  }
+
+  get job(): string {
+    return path.join(this.root, 'job.json');
+  }
+
+  get lock(): string {
+    return path.join(this.root, 'lock');
+  }
+}
+
+export interface ProcessState {
+  name: string;
+  pid: number;
+  starttime: string;
+  port?: number;
+  startedAt: number;
+  readyAt?: number;
+  exitCode?: number;
+  failed?: string;
+  blocked?: boolean;
+}
+
+export interface Job {
+  id: string;
+  action: 'up' | 'down' | 'restart';
+  names: string[];
+  state: 'running' | 'done';
+  workerPid?: number;
+  workerStarttime?: string;
+  startedAt: number;
+  finishedAt?: number;
+}
+
+function readJson<T>(file: string): T | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeJson(file: string, value: unknown): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value));
+  fs.renameSync(`${file}.tmp`, file);
+}
+
+export const readState = (paths: RunnerPaths, name: string): ProcessState | undefined =>
+  readJson<ProcessState>(paths.state(name));
+
+export const writeState = (paths: RunnerPaths, s: ProcessState): void => writeJson(paths.state(s.name), s);
+
+export const removeState = (paths: RunnerPaths, name: string): void => fs.rmSync(paths.state(name), { force: true });
+
+export function listStateNames(paths: RunnerPaths): string[] {
+  try {
+    return fs
+      .readdirSync(path.join(paths.root, 'state'))
+      .filter((f) => f.endsWith('.json'))
+      .map((f) => f.slice(0, -5));
+  } catch {
+    return [];
+  }
+}
+
+/** Field 22 of /proc/<pid>/stat; parsed after the last ')' because comm may contain spaces and parentheses. */
+export function procStarttime(paths: RunnerPaths, pid: number): string | undefined {
+  try {
+    const stat = fs.readFileSync(path.join(paths.procRoot, String(pid), 'stat'), 'utf8');
+
+    return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The pid exists, is the same process (starttime), and carries the RAKIT_RUN=<name> tag (guards against pid reuse). */
+export function isAlive(paths: RunnerPaths, s: ProcessState): boolean {
+  if (procStarttime(paths, s.pid) !== s.starttime) {
+    return false;
+  }
+
+  try {
+    const environ = fs.readFileSync(path.join(paths.procRoot, String(s.pid), 'environ'), 'utf8');
+
+    return environ.split('\0').includes(`RAKIT_RUN=${s.name}`);
+  } catch {
+    return false;
+  }
+}
+
+const pidAlive = (paths: RunnerPaths, pid: number | undefined, starttime: string | undefined) =>
+  pid !== undefined && starttime !== undefined && procStarttime(paths, pid) === starttime;
+
+export function readJob(paths: RunnerPaths): Job | undefined {
+  const job = readJson<Job>(paths.job);
+
+  if (job?.state === 'running' && !pidAlive(paths, job.workerPid, job.workerStarttime)) {
+    return { ...job, state: 'done' };
+  }
+
+  return job;
+}
+
+export const writeJob = (paths: RunnerPaths, job: Job): void => writeJson(paths.job, job);
+
+export function tryLock(paths: RunnerPaths): boolean {
+  fs.mkdirSync(paths.root, { recursive: true });
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      fs.mkdirSync(paths.lock);
+      writeJson(path.join(paths.lock, 'owner'), { pid: process.pid, starttime: procStarttime(paths, process.pid) });
+
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') {
+        throw err;
+      }
+    }
+
+    const owner = readJson<{ pid?: number; starttime?: string }>(path.join(paths.lock, 'owner'));
+
+    if (pidAlive(paths, owner?.pid, owner?.starttime)) {
+      return false;
+    }
+
+    fs.rmSync(paths.lock, { recursive: true, force: true });
+  }
+
+  return false;
+}
+
+export const unlock = (paths: RunnerPaths): void => fs.rmSync(paths.lock, { recursive: true, force: true });
+
+/** Keep the last half of the file once it exceeds maxBytes. */
+export function capLog(file: string, maxBytes = 5 * 1024 * 1024): void {
+  try {
+    if (fs.statSync(file).size <= maxBytes) {
+      return;
+    }
+
+    const buf = fs.readFileSync(file);
+
+    fs.writeFileSync(file, buf.subarray(buf.length - Math.floor(maxBytes / 2)));
+  } catch {
+    // missing file: nothing to cap
+  }
 }
