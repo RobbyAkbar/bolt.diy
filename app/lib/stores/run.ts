@@ -47,8 +47,8 @@ export class RunStore {
     );
   }
 
-  /** Progress and results arrive through `status`; this only rejects when no status came back. */
-  async run(action: 'up' | 'down' | 'restart', names: string[] = []): Promise<void> {
+  /** Progress arrives through `status`; this resolves with the runner's reply and only rejects when none came back. */
+  async run(action: 'up' | 'down' | 'restart', names: string[] = []): Promise<RunStatus | undefined> {
     const proc = await (await this.#runtime).exec(runCommand(action, names, 0));
 
     let out = '';
@@ -62,9 +62,13 @@ export class RunStore {
       throw new Error('The runner is not installed in this sandbox yet. Reopen the chat and retry.');
     }
 
-    if (code !== 0 && !parseRunStatus(safeJson(last))) {
+    const reply = parseRunStatus(safeJson(last));
+
+    if (code !== 0 && !reply) {
       throw new Error(out.trim() || `rakit-run exited with code ${code}`);
     }
+
+    return reply;
   }
 }
 

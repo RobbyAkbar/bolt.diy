@@ -787,6 +787,26 @@ describe('project_run', () => {
     });
   });
 
+  it('project_run reports a followed job instead of claiming success', async () => {
+    exec.mockReset();
+    exec.mockResolvedValueOnce(
+      processWithOutput(
+        status([{ name: 'api', state: 'running', port: 3000 }], { busy: { action: 'up', names: [] } }),
+        0,
+      ),
+    );
+    bridge = await createProjectMcpBridge();
+
+    const result = await bridge.callTool('project_run', { action: 'restart' });
+
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({
+      busy: { action: 'up', names: [] },
+      previewReady: false,
+      note: 'Another up job was already running, so your restart did not run. Wait for it with action status, then call project_run again.',
+    });
+  });
+
   it('reports a missing runner on exit 127 and unparsable failures', async () => {
     exec.mockReset();
     exec.mockResolvedValueOnce(processWithOutput('not found\n', 127));

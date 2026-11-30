@@ -33,7 +33,12 @@ export interface RunStatus {
   error?: string;
   job?: RunJob;
   setup?: { state: 'running' | 'ok' | 'failed'; step?: string; error?: string; logTail?: string[] };
+
+  /** From run.json; without a valid run.json, the alive processes from state (as running). */
   processes: RunProcessStatus[];
+
+  /** Set by up/down/restart when they followed another job instead of running their own. */
+  busy?: Pick<RunJob, 'action' | 'names'>;
 }
 
 const STATES = ['stopped', 'starting', 'running', 'failed', 'exited', 'blocked'];

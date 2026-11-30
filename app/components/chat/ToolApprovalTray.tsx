@@ -123,10 +123,13 @@ export function approvalDetail(name: string, rawInput: unknown): string | undefi
 
     try {
       const parsed = file?.type === 'file' ? JSON.parse(file.content) : undefined;
-      commands = (Array.isArray(parsed?.processes) ? parsed.processes : [])
-        .map((p: { command?: unknown }) => p?.command)
-        .filter((c: unknown): c is string => typeof c === 'string')
-        .map((c: string) => `$ ${c}`);
+
+      const lines = (items: unknown, prefix: string) =>
+        (Array.isArray(items) ? items : [])
+          .map((p: { command?: unknown }) => p?.command)
+          .filter((c: unknown): c is string => typeof c === 'string')
+          .map((c: string) => `${prefix}$ ${c}`);
+      commands = [...lines(parsed?.setup, 'setup: '), ...lines(parsed?.processes, '')];
     } catch {
       // Invalid run.json: show just the action.
     }

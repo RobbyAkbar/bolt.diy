@@ -35,7 +35,11 @@ function finish(status: RunStatus) {
         '',
       content: (tail ?? []).join('\n'),
     });
-  } else if (status.processes.length > 0 && status.processes.every((p) => p.state === 'running')) {
+  } else if (
+    status.processes.length > 0 &&
+    status.processes.every((p) => p.state === 'running') &&
+    status.processes.some((p) => p.port !== undefined)
+  ) {
     workbenchStore.currentView.set('preview');
   }
 }
@@ -75,14 +79,25 @@ export function RunControls({ sendMessage }: { sendMessage: (text: string) => vo
     watching.current = undefined;
     armed.current = action === 'down' ? undefined : { baseline: workbenchStore.run.status.get()?.job?.id };
 
-    workbenchStore.run.run(action).catch((error: unknown) => {
-      armed.current = undefined;
-      toast.error(error instanceof Error ? error.message : String(error));
-    });
+    workbenchStore.run.run(action).then(
+      (reply) => {
+        if (reply?.busy) {
+          // it followed someone else's job: that job's outcome is not this click's
+          armed.current = undefined;
+          watching.current = undefined;
+          toast.info('Another run job is in progress');
+        }
+      },
+      (error: unknown) => {
+        armed.current = undefined;
+        toast.error(error instanceof Error ? error.message : String(error));
+      },
+    );
   };
 
   const active = status.processes.some((p) => p.state === 'running' || p.state === 'starting');
   const invalid = status.config === 'invalid';
+  const configOk = status.config === 'ok';
 
   return (
     <div className="flex items-center gap-1.5 mr-1">
@@ -114,7 +129,7 @@ export function RunControls({ sendMessage }: { sendMessage: (text: string) => vo
           Open run.json
         </Button>
       )}
-      {!active || invalid ? (
+      {!active ? (
         <Button
           size="sm"
           disabled={busy || invalid}
@@ -126,10 +141,12 @@ export function RunControls({ sendMessage }: { sendMessage: (text: string) => vo
         </Button>
       ) : (
         <>
-          <Button size="sm" disabled={busy} onClick={() => start('restart')}>
-            <span className="i-ph:arrow-clockwise mr-1" />
-            Restart
-          </Button>
+          {configOk && (
+            <Button size="sm" disabled={busy} onClick={() => start('restart')}>
+              <span className="i-ph:arrow-clockwise mr-1" />
+              Restart
+            </Button>
+          )}
           <Button size="sm" variant="outline" disabled={busy} onClick={() => start('down')}>
             <span className="i-ph:stop mr-1" />
             Stop

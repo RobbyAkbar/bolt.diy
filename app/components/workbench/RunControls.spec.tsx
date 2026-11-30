@@ -5,9 +5,9 @@ import type { RunProcessStatus, RunStatus } from '~/lib/run/types';
 import { runtimeKind } from '~/lib/runtime-adapter/choice';
 import { workbenchStore } from '~/lib/stores/workbench';
 
-const mocks = vi.hoisted(() => ({ toastError: vi.fn() }));
+const mocks = vi.hoisted(() => ({ toastError: vi.fn(), toastInfo: vi.fn() }));
 
-vi.mock('react-toastify', () => ({ toast: { error: mocks.toastError } }));
+vi.mock('react-toastify', () => ({ toast: { error: mocks.toastError, info: mocks.toastInfo } }));
 
 vi.mock('~/lib/stores/workbench', async () => {
   const { atom, computed } = await import('nanostores');
@@ -90,6 +90,28 @@ describe('RunControls', () => {
     expect(workbenchStore.currentView.get()).toBe('code');
   });
 
+  it('shows Stop for running processes while run.json is invalid', () => {
+    setStatus({ config: 'invalid', error: 'bad port', processes: [proc('web', 'running', { port: 3000 })] });
+    render(<RunControls sendMessage={sendMessage} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+
+    expect(run.run).toHaveBeenCalledWith('down');
+    expect(screen.getByRole('button', { name: 'web: running' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open run.json' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Run' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull();
+  });
+
+  it('shows Stop for running processes while run.json is missing', () => {
+    setStatus({ config: 'missing', processes: [proc('web', 'running')] });
+    render(<RunControls sendMessage={sendMessage} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+
+    expect(run.run).toHaveBeenCalledWith('down');
+    expect(screen.queryByRole('button', { name: 'Run' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull();
+  });
+
   it('offers Run when nothing is running', () => {
     setStatus({ processes: [proc('web', 'stopped')] });
     render(<RunControls sendMessage={sendMessage} />);
@@ -165,8 +187,33 @@ describe('RunControls', () => {
     expect(workbenchStore.actionAlert.get()).toBeUndefined();
   });
 
+  it('stays on the current view after a Run whose processes have no port', () => {
+    clickRunThen({ processes: [proc('worker', 'running')] });
+
+    expect(workbenchStore.currentView.get()).toBe('code');
+  });
+
+  it('does not arm when the run was busy', async () => {
+    run.run.mockResolvedValueOnce({
+      runner: 'r',
+      config: 'ok',
+      processes: [],
+      busy: { action: 'down', names: [] },
+    });
+    setStatus({ processes: [proc('web', 'stopped')] });
+    render(<RunControls sendMessage={sendMessage} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    });
+    setStatus({ processes: [proc('web', 'running', { port: 3000 })], job: job('j1', 'running') });
+    setStatus({ processes: [proc('web', 'running', { port: 3000 })], job: job('j1', 'done') });
+
+    expect(mocks.toastInfo).toHaveBeenCalledWith('Another run job is in progress');
+    expect(workbenchStore.currentView.get()).toBe('code');
+  });
+
   it('matches the new job by id even when its startedAt is earlier than the click', () => {
-    clickRunThen({ processes: [proc('web', 'running')] }, { job: job('old', 'done') });
+    clickRunThen({ processes: [proc('web', 'running', { port: 3000 })] }, { job: job('old', 'done') });
 
     expect(workbenchStore.currentView.get()).toBe('preview');
   });

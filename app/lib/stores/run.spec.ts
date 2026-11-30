@@ -107,9 +107,9 @@ describe('RunStore', () => {
     await expect(t.store.run('up')).rejects.toThrow('not installed');
   });
 
-  it('run resolves when a failing exit still carries a status', async () => {
+  it('run resolves with the status, also when a failing exit still carries one', async () => {
     const t = setup('remote', vi.fn().mockResolvedValue(proc(`x\n${JSON.stringify(fixture)}\n`, 1)));
-    await expect(t.store.run('restart', ['api'])).resolves.toBeUndefined();
+    await expect(t.store.run('restart', ['api'])).resolves.toEqual(fixture);
   });
 
   it('runCommand rejects bad names', () => {

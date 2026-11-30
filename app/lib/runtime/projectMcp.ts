@@ -886,6 +886,14 @@ export async function createProjectMcpBridge() {
           : failure(new Error(output.trim() || `rakit-run exited with code ${exitCode}.`));
       }
 
+      if (status.busy) {
+        return success({
+          ...status,
+          previewReady: false,
+          note: `Another ${status.busy.action} job was already running, so your ${action} did not run. Wait for it with action status, then call project_run again.`,
+        });
+      }
+
       const bad = status.processes.find((p) => p.state === 'failed' || p.state === 'blocked');
 
       const error =
