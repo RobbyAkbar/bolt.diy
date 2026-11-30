@@ -28,7 +28,7 @@
   --bolt-elements-button-danger-backgroundHover: theme('colors.alpha.red.20');
   --bolt-elements-button-danger-text: theme('colors.red.500');
 
-  --bolt-elements-item-contentDefault: theme('colors.alpha.gray.50');
+  --bolt-elements-item-contentDefault: var(--bolt-elements-textSecondary); // was 50% alpha, which made enabled buttons look disabled
   --bolt-elements-item-contentActive: theme('colors.gray.950');
   --bolt-elements-item-contentAccent: theme('colors.accent.700');
   --bolt-elements-item-contentDanger: theme('colors.red.500');
@@ -136,7 +136,7 @@
   --bolt-elements-button-danger-backgroundHover: theme('colors.alpha.red.20');
   --bolt-elements-button-danger-text: theme('colors.red.500');
 
-  --bolt-elements-item-contentDefault: theme('colors.alpha.white.50');
+  --bolt-elements-item-contentDefault: var(--bolt-elements-textSecondary);
   --bolt-elements-item-contentActive: theme('colors.white');
   --bolt-elements-item-contentAccent: theme('colors.accent.500');
   --bolt-elements-item-contentDanger: theme('colors.red.500');
