@@ -189,6 +189,7 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
         'project_search_content',
         'project_find_related_files',
         'project_run_command',
+        'project_run',
         'project_get_process_output',
         'project_stop_process',
         'web_search',

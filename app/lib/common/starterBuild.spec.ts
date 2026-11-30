@@ -64,6 +64,14 @@ describe('starter build continuation', () => {
     },
   );
 
+  it('treats an all-running project_run as a ready preview', () => {
+    const progress = getStarterBuildProgress([
+      handoff,
+      response(result('project_write_file', { written: true }), result('project_run', { previewReady: true })),
+    ]);
+    expect(progress.status).toBe('ready');
+  });
+
   it('does not count failed edits or a failed process as completion', () => {
     const progress = getStarterBuildProgress([
       handoff,

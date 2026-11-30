@@ -556,6 +556,13 @@ function activityLabel(toolName: string, rawInput: unknown, rawOutput?: unknown,
       return `${state === 'output-available' ? 'Deleted' : 'Deleting'} ${shortPath || 'project path'}`;
     case 'project_run_command':
       return `${state === 'process-running' ? 'Started' : state === 'output-available' ? 'Finished' : 'Running'} ${typeof input.command === 'string' ? input.command : 'project command'}`;
+    case 'project_run': {
+      const verb = { up: 'Starting', down: 'Stopping', restart: 'Restarting', status: 'Checking' }[
+        String(input.action)
+      ];
+
+      return `${verb ?? 'Running'} the project`;
+    }
     case 'project_get_process_output':
       return state === 'process-running'
         ? 'Command is still running'

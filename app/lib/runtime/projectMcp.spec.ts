@@ -739,3 +739,68 @@ describe('targeted project file edits', () => {
     );
   });
 });
+
+describe('project_run', () => {
+  const status = (processes: unknown[], extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ runner: '1', config: 'ok', processes, ...extra });
+
+  it('runs rakit-run with a wait and reports a ready preview', async () => {
+    exec.mockReset();
+    exec.mockResolvedValueOnce(
+      processWithOutput(`log\n${status([{ name: 'api', state: 'running', port: 3000 }])}\n`, 0),
+    );
+    bridge = await createProjectMcpBridge();
+
+    const result = await bridge.callTool('project_run', { action: 'up', names: ['api'] });
+
+    expect(exec).toHaveBeenCalledWith('rakit-run up --json --wait 60 api');
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({ previewReady: true });
+  });
+
+  it('fails with the log tail when a process failed', async () => {
+    exec.mockReset();
+    exec.mockResolvedValueOnce(
+      processWithOutput(status([{ name: 'api', state: 'failed', error: 'boom', logTail: ['x'] }]) + '\n', 1),
+    );
+    bridge = await createProjectMcpBridge();
+
+    const result = await bridge.callTool('project_run', { action: 'up' });
+
+    expect(result.isError).toBe(true);
+    expect((result.content as Array<{ text: string }>)[0].text).toContain('api');
+    expect((result.content as Array<{ text: string }>)[0].text).toContain('boom');
+    expect(result.structuredContent).toMatchObject({ processes: [{ logTail: ['x'] }] });
+  });
+
+  it('asks to poll status while processes are still starting', async () => {
+    exec.mockReset();
+    exec.mockResolvedValueOnce(processWithOutput(status([{ name: 'api', state: 'starting' }]) + '\n', 0));
+    bridge = await createProjectMcpBridge();
+
+    const result = await bridge.callTool('project_run', { action: 'up' });
+
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({
+      previewReady: false,
+      note: expect.stringContaining('action status'),
+    });
+  });
+
+  it('reports a missing runner on exit 127 and unparsable failures', async () => {
+    exec.mockReset();
+    exec.mockResolvedValueOnce(processWithOutput('not found\n', 127));
+    exec.mockResolvedValueOnce(processWithOutput('weird\n', 3));
+    bridge = await createProjectMcpBridge();
+
+    const missing = await bridge.callTool('project_run', { action: 'status' });
+    const weird = await bridge.callTool('project_run', { action: 'status' });
+
+    expect(exec).toHaveBeenCalledWith('rakit-run status --json');
+    expect((missing.content as Array<{ text: string }>)[0].text).toBe(
+      'The runner is not installed in this sandbox yet. Reopen the chat and retry.',
+    );
+    expect(weird.isError).toBe(true);
+    expect((weird.content as Array<{ text: string }>)[0].text).toContain('weird');
+  });
+});

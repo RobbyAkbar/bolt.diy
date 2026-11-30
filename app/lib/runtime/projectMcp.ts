@@ -7,6 +7,7 @@ import { MAX_LIST_RESULTS, PROJECT_TOOL_NAMES, projectToolDefinitions } from './
 export { PROJECT_TOOL_NAMES, projectToolDefinitions } from './projectMcp.shared';
 import { searchWithRipgrep } from './ripgrepClient';
 import { chatId } from '~/lib/persistence/useChatHistory';
+import { parseRunStatus, runCommand } from '~/lib/run/types';
 import { runtime, type RuntimeProcess } from '~/lib/runtime-adapter';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { WORK_DIR } from '~/utils/constants';
@@ -849,6 +850,75 @@ export async function createProjectMcpBridge() {
       }
     },
   );
+
+  server.registerTool('project_run', projectToolDefinitions.project_run, async ({ action, names }, extra) => {
+    try {
+      const { output, exitCode } = await queueMutation(async () => {
+        assertNotAborted(extra.signal);
+        assertProjectCurrent();
+
+        const process = await (await runtime).exec(runCommand(action, names, action === 'status' ? undefined : 60));
+
+        let text = '';
+
+        await process.output.pipeTo(new WritableStream({ write: (chunk) => void (text += chunk) }));
+
+        return { output: text, exitCode: await process.exit };
+      });
+
+      if (exitCode === 127) {
+        return failure(new Error('The runner is not installed in this sandbox yet. Reopen the chat and retry.'));
+      }
+
+      const lastLine = output.trim().split('\n').pop() ?? '';
+
+      let status: ReturnType<typeof parseRunStatus>;
+
+      try {
+        status = parseRunStatus(JSON.parse(lastLine));
+      } catch {
+        status = undefined;
+      }
+
+      if (!status) {
+        return exitCode === 0
+          ? failure(new Error('rakit-run returned no status.'))
+          : failure(new Error(output.trim() || `rakit-run exited with code ${exitCode}.`));
+      }
+
+      const bad = status.processes.find((p) => p.state === 'failed' || p.state === 'blocked');
+
+      const error =
+        status.config !== 'ok'
+          ? (status.error ?? `run.json is ${status.config}.`)
+          : status.setup?.state === 'failed'
+            ? `Setup failed: ${status.setup.error ?? 'see logTail'}`
+            : bad
+              ? `Process ${bad.name} ${bad.state}: ${bad.error ?? (bad.exitCode !== undefined ? `exit code ${bad.exitCode}` : 'see logTail')}`
+              : undefined;
+
+      const previewReady =
+        status.config === 'ok' &&
+        status.processes.every((p) => p.state === 'running') &&
+        status.processes.some((p) => p.port !== undefined);
+
+      if (error) {
+        return failure(new Error(error), { ...status, previewReady: false });
+      }
+
+      const starting = status.processes.some((p) => p.state === 'starting');
+
+      return success({
+        ...status,
+        previewReady,
+        ...(starting
+          ? { note: 'Processes are still starting. Call project_run with action status to check again.' }
+          : {}),
+      });
+    } catch (error) {
+      return failure(error);
+    }
+  });
 
   server.registerTool(
     'project_get_process_output',

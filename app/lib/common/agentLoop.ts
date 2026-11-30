@@ -121,7 +121,10 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
       }
 
       const failed = output.isError === true || (typeof output.exitCode === 'number' && output.exitCode !== 0);
-      const commandResult = name === 'project_run_command' || name === 'project_get_process_output';
+
+      const commandResult =
+        name === 'project_run_command' || name === 'project_get_process_output' || name === 'project_run';
+
       const processId = typeof output.processId === 'string' ? output.processId : undefined;
       const input = commandResult ? (getToolInput(part) as Record<string, unknown> | undefined) : undefined;
       const purpose = output.purpose ?? (name === 'project_run_command' ? input?.purpose : undefined);

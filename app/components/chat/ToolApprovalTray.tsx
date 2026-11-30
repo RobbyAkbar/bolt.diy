@@ -11,6 +11,7 @@ import {
   type AnyMessage,
 } from '~/lib/persistence/messageMigration';
 import { useToolAccessStore } from '~/lib/stores/toolAccess';
+import { workbenchStore } from '~/lib/stores/workbench';
 import { TOOL_EXECUTION_APPROVAL } from '~/utils/constants';
 
 type ApprovalMessage = AnyMessage & { id?: string };
@@ -107,12 +108,32 @@ export function ToolApprovalTray({
   );
 }
 
-function approvalDetail(name: string, rawInput: unknown): string | undefined {
+export function approvalDetail(name: string, rawInput: unknown): string | undefined {
   if (!rawInput || typeof rawInput !== 'object') {
     return undefined;
   }
 
   const input = rawInput as Record<string, unknown>;
+
+  if (name === 'project_run') {
+    const names = Array.isArray(input.names) && input.names.length > 0 ? input.names.join(', ') : 'all';
+    const file = workbenchStore.files.get()['/home/project/.rakit/run.json'];
+
+    let commands: string[] = [];
+
+    try {
+      const parsed = file?.type === 'file' ? JSON.parse(file.content) : undefined;
+      commands = (Array.isArray(parsed?.processes) ? parsed.processes : [])
+        .map((p: { command?: unknown }) => p?.command)
+        .filter((c: unknown): c is string => typeof c === 'string')
+        .map((c: string) => `$ ${c}`);
+    } catch {
+      // Invalid run.json: show just the action.
+    }
+
+    return [`${String(input.action)} ${names}`, ...commands].join('\n');
+  }
+
   const path = typeof input.path === 'string' ? input.path.replace(/^\/home\/project\/?/, '') : undefined;
   const query = typeof input.query === 'string' ? input.query : undefined;
   const command = typeof input.command === 'string' ? input.command : undefined;

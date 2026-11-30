@@ -131,6 +131,14 @@ describe('agent build loop', () => {
     }
   });
 
+  it('treats a failed project_run as a failed command and uses its previewReady', () => {
+    const failed = result('project_run', { isError: true, error: 'api failed', previewReady: false });
+    const ok = result('project_run', { previewReady: true });
+
+    expect(getAgentLoopProgress([user, response(planned, edited, failed)], true).previewReady).toBe(false);
+    expect(getAgentLoopProgress([user, response(planned, edited, failed, ok)], true).previewReady).toBe(true);
+  });
+
   it('repairs failed checks and requires a fresh passing result after the repair', () => {
     const failed = result('project_run_command', {
       processId: 'bad',
