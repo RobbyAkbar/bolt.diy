@@ -46,7 +46,10 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 function setup({ chatId = 'c1' as string | null, openStatus = 200, failNextFs = 0 } = {}) {
   let fsFailures = failNextFs;
 
-  const files = new Map<string, string>([['/home/project/a.ts', 'export {}']]);
+  const files = new Map<string, string>([
+    ['/home/project/a.ts', 'export {}'],
+    ['/home/project/big.dll', 'x'.repeat(1024 * 1024 + 1)],
+  ]);
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'https://bolt.microo.dev');
@@ -305,6 +308,7 @@ describe('createRemoteRuntime', () => {
           { type: 'add_file', path: '/home/project/a.ts' },
           { type: 'change', path: '/home/project/package-lock.json' },
           { type: 'remove_file', path: '/home/project/old.ts' },
+          { type: 'add_file', path: '/home/project/big.dll' },
         ],
       }),
     );
@@ -315,8 +319,12 @@ describe('createRemoteRuntime', () => {
     expect(events.map((e: { type: string; path: string }) => [e.type, e.path])).toEqual([
       ['add_file', '/home/project/a.ts'],
       ['remove_file', '/home/project/old.ts'],
+      ['add_file', '/home/project/big.dll'],
     ]);
     expect(new TextDecoder().decode(events[0].buffer)).toBe('export {}');
+
+    // Too large to send along: flagged, so it is not mistaken for an empty file.
+    expect(events[2]).toEqual({ type: 'add_file', path: '/home/project/big.dll', contentOmitted: true });
   });
 
   it('reconnects the events socket and re-opens the sandbox after it drops', async () => {

@@ -38,6 +38,9 @@ export interface RuntimeWatchEvent {
   type: 'change' | 'add_file' | 'remove_file' | 'add_dir' | 'remove_dir' | 'update_directory';
   path: string;
   buffer?: Uint8Array;
+
+  /** The file exists but its bytes were not sent (too large), so `buffer` is not its content. */
+  contentOmitted?: true;
 }
 
 export interface RuntimeWatchOptions {
