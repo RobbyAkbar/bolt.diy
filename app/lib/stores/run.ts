@@ -1,7 +1,6 @@
 import { atom, computed, type ReadableAtom } from 'nanostores';
 import { parseRunStatus, runCommand, type RunStatus } from '~/lib/run/types';
 import type { Runtime } from '~/lib/runtime-adapter';
-import { runtimeKind } from '~/lib/runtime-adapter/choice';
 
 export class RunStore {
   #runtime: Promise<Runtime>;
@@ -21,11 +20,8 @@ export class RunStore {
       this.logTarget.set(undefined);
     });
 
-    if (runtimeKind.get() === 'remote') {
-      void runtime.then((rt) =>
-        rt.on('run-status', (raw) => this.status.set(parseRunStatus(raw) ?? this.status.get())),
-      );
-    }
+    // Unconditional: runtimeKind is only set after the runtime resolves, and WebContainer's on('run-status') is a no-op.
+    void runtime.then((rt) => rt.on('run-status', (raw) => this.status.set(parseRunStatus(raw) ?? this.status.get())));
   }
 
   /** Progress and results arrive through `status`; this only rejects when no status came back. */

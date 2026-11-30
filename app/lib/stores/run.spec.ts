@@ -51,11 +51,28 @@ describe('RunStore', () => {
     expect(parseRunStatus(null)).toBeUndefined();
   });
 
-  it('ignores run-status on webcontainer', async () => {
+  it('subscribes once the runtime resolves even if runtimeKind was webcontainer at construction', async () => {
+    let emit: (s: unknown) => void = () => undefined;
+
+    const on = vi.fn((_e: string, cb: (s: unknown) => void) => ((emit = cb), () => undefined));
+
+    let resolve!: (r: Runtime) => void;
+    runtimeKind.set('webcontainer');
+
+    const store = new RunStore(new Promise<Runtime>((r) => (resolve = r)), atom(0));
+    runtimeKind.set('remote');
+    resolve({ on } as unknown as Runtime);
+    await new Promise((r) => setTimeout(r, 0));
+    emit(fixture);
+
+    expect(store.status.get()).toEqual(fixture);
+  });
+
+  it('leaves status undefined on a runtime whose run-status is a no-op', async () => {
     const t = setup('webcontainer');
     await t.ready();
 
-    expect(t.on).not.toHaveBeenCalled();
+    expect(t.store.status.get()).toBeUndefined();
   });
 
   it('updates status from run-status events', async () => {

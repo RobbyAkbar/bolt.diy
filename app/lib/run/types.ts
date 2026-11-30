@@ -17,9 +17,9 @@ export interface RunProcessStatus {
 
 export interface RunJob {
   id: string;
-  action: string;
+  action: 'up' | 'down' | 'restart';
   names: string[];
-  state: string;
+  state: 'running' | 'done';
   startedAt: number;
   finishedAt?: number;
 }
