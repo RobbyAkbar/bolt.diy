@@ -38,6 +38,8 @@ describe('applyRuntimeEnvironment', () => {
     expect(remote).not.toContain('Long-running servers keep running');
     expect(remote).toMatch(/never with\s+`project_run_command`/);
     expect(remote).toMatch(/overrides/i);
+    expect(remote).toMatch(/timeout.*readyTimeout.*seconds/);
+    expect(remote).toMatch(/at most one process sets `preview`.*`port`/);
   });
 
   it('still describes the environment for prompts without a constraints block', () => {

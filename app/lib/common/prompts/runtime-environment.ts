@@ -19,6 +19,7 @@ const REMOTE_ENVIRONMENT = stripIndents`
       \`project_run_command\`. Servers started with \`project_run_command\` stop when the user's tab closes or the sandbox idles.
       Describe every runnable part of the project in .rakit/run.json:
       {"version":1,"setup":[{"name","command","cwd?","timeout?"}],"processes":[{"name","command","cwd?","port?","after?":[],"preview?":true,"env?":{},"readyTimeout?"}]}
+      - \`timeout\` and \`readyTimeout\` are seconds; at most one process sets \`preview\`, and it needs a \`port\`.
       - Commands stay in the foreground: no \`&\`, no \`service … start\`; start databases with their server binary.
       - Setup steps are idempotent and must rebuild a fresh container: install missing system packages and initialise empty data directories.
       - After creating or changing run.json, call \`project_run\` with \`up\` and poll \`status\` until every process is running.
