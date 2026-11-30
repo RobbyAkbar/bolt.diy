@@ -5,6 +5,7 @@ services:
       context: .
       dockerfile: Dockerfile
       target: bolt-ai-production
+    restart: unless-stopped
     ports:
       # Loopback only: the public entry is Caddy, which forwards the authenticated
       # user in X-Auth-User. A public port would let anyone forge that header.
