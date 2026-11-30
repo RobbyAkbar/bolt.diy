@@ -11,12 +11,13 @@ interface SwitchProps {
   disabled?: boolean;
 }
 
+// The off track is solid grey: the old 10% accent tint made enabled switches look disabled.
 export const Switch = memo(
   ({ className, onCheckedChange, checked, 'aria-label': ariaLabel, id, disabled }: SwitchProps) => {
     return (
       <SwitchPrimitive.Root
         className={classNames(
-          'relative h-6 w-11 cursor-pointer rounded-full bg-bolt-elements-button-primary-background',
+          'relative h-6 w-11 cursor-pointer rounded-full bg-bolt-elements-textTertiary',
           'transition-colors duration-200 ease-in-out',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2',
           'disabled:cursor-not-allowed disabled:opacity-50',

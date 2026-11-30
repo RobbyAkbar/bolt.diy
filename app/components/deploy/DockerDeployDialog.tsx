@@ -1,6 +1,7 @@
 import { useStore } from '@nanostores/react';
 import { useCallback, useEffect, useState } from 'react';
 import { Dialog, DialogDescription, DialogRoot, DialogTitle } from '~/components/ui/Dialog';
+import { Select } from '~/components/ui/Select';
 import { description } from '~/lib/persistence/useChatHistory';
 import { runtime } from '~/lib/runtime-adapter';
 import {
@@ -122,28 +123,27 @@ export function DockerDeployDialog({ open, onClose }: Props) {
             </div>
           </label>
 
-          <label className="flex flex-col gap-1 text-sm">
+          <div className="flex flex-col gap-1 text-sm">
             Database
-            <select
+            <Select<DatabaseEngine | ''>
               aria-label="Database"
-              className="px-3 py-2 rounded-md bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor focus:outline-none focus:border-accent-500 disabled:opacity-60"
               value={existingDatabase ?? database}
               disabled={deploying || Boolean(existingDatabase)}
-              onChange={(e) => setDatabase(e.target.value as DatabaseEngine | '')}
-            >
-              <option value="">None</option>
-              {Object.entries(DATABASE_LABELS).map(([engine, label]) => (
-                <option key={engine} value={engine}>
-                  {label}
-                </option>
-              ))}
-            </select>
+              onValueChange={setDatabase}
+              options={[
+                { value: '', label: 'None' },
+                ...(Object.entries(DATABASE_LABELS) as [DatabaseEngine, string][]).map(([value, label]) => ({
+                  value,
+                  label,
+                })),
+              ]}
+            />
             <span className="text-xs text-bolt-elements-textTertiary">
               {existingDatabase
                 ? `This app keeps its ${DATABASE_LABELS[existingDatabase]} database. Remove the app to change it.`
                 : 'The app gets DATABASE_URL and DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME. Files written to DATA_DIR (/data) survive redeploys.'}
             </span>
-          </label>
+          </div>
 
           <button
             className={classNames(
