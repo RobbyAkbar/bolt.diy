@@ -1,6 +1,6 @@
 import { useStore } from '@nanostores/react';
 import * as RadixDialog from '@radix-ui/react-dialog';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { AvatarDropdown } from './AvatarDropdown';
 import { TAB_LABELS, TAB_ICONS, DEFAULT_TAB_CONFIG, TAB_DESCRIPTIONS } from './constants';
 import type { TabType, Profile } from './types';
@@ -62,6 +62,15 @@ export const ControlPanel = ({ open, onClose, initialTab }: ControlPanelProps) =
   const [loadingTab, setLoadingTab] = useState<TabType | null>(null);
   const [isDocumentationOpen, setIsDocumentationOpen] = useState(false);
   const [hasVisitedCloudProviders, setHasVisitedCloudProviders] = useState(false);
+
+  // Bumped on every nav click so re-clicking the current tab resets its inner view (e.g. Setup Guide)
+  const [tabVisit, setTabVisit] = useState(0);
+  const mainRef = useRef<HTMLElement>(null);
+
+  // A shared scroll container would otherwise carry one tab's scroll position into the next
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [activeTab, tabVisit]);
 
   // Store values
   const tabConfiguration = useStore(tabConfigurationStore);
@@ -216,6 +225,7 @@ export const ControlPanel = ({ open, onClose, initialTab }: ControlPanelProps) =
   const handleTabClick = (tabId: TabType) => {
     setLoadingTab(tabId);
     setActiveTab(tabId);
+    setTabVisit((visit) => visit + 1);
 
     if (tabId === 'cloud-providers') {
       setHasVisitedCloudProviders(true);
@@ -312,9 +322,11 @@ export const ControlPanel = ({ open, onClose, initialTab }: ControlPanelProps) =
                     <AvatarDropdown onSelectTab={handleTabClick} onOpenDocs={() => setIsDocumentationOpen(true)} />
                   </div>
                 </aside>
-                <main className="min-w-0 flex-1 overflow-y-auto modern-scrollbar p-6 md:px-10 md:py-8">
+                <main ref={mainRef} className="min-w-0 flex-1 overflow-y-auto modern-scrollbar p-6 md:px-10 md:py-8">
                   {activeTab && activeTab !== 'cloud-providers' ? (
-                    <div className="mx-auto max-w-5xl">{getTabComponent(activeTab)}</div>
+                    <div key={`${activeTab}-${tabVisit}`} className="mx-auto max-w-5xl">
+                      {getTabComponent(activeTab)}
+                    </div>
                   ) : !activeTab ? (
                     <div className="mx-auto max-w-5xl">
                       <DialogTitle className="mb-1 text-2xl font-semibold text-bolt-elements-textPrimary">

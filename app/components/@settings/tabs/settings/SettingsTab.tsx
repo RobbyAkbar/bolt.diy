@@ -1,6 +1,6 @@
 import { useStore } from '@nanostores/react';
 import { motion } from 'framer-motion';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { toast } from 'react-toastify';
 import type { UserProfile } from '~/components/@settings/core/types';
 import { Card, CardContent } from '~/components/ui/Card';
@@ -106,8 +106,15 @@ export default function SettingsTab() {
     };
   }, []);
 
-  // Save settings automatically when they change
+  // Save settings automatically when they change (skip mount, which would toast without a change)
+  const hasMountedRef = useRef(false);
+
   useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
+    }
+
     try {
       // Get existing profile data
       const existingProfile = JSON.parse(localStorage.getItem('bolt_user_profile') || '{}');

@@ -186,7 +186,7 @@ export default function FeaturesTab() {
         description: 'Get the latest updates from the main branch',
         icon: 'i-ph:git-branch',
         enabled: isLatestBranch,
-        tooltip: 'Enabled by default to receive updates from the main development branch',
+        tooltip: 'Off by default. Turn on to receive updates from the main development branch',
       },
       {
         id: 'autoSelectTemplate',
@@ -222,7 +222,7 @@ export default function FeaturesTab() {
         title="Core Features"
         features={features.stable}
         icon="i-ph:check-circle"
-        description="Essential features that are enabled by default for optimal performance"
+        description="Core features that shape how RakIT builds and responds"
         onToggleFeature={handleToggleFeature}
       />
 

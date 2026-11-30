@@ -52,11 +52,35 @@ const PROVIDER_ICONS: Record<ProviderName, IconType> = {
   XAI: BsRobot,
 };
 
-// Update PROVIDER_DESCRIPTIONS to use the same type
-const PROVIDER_DESCRIPTIONS: Partial<Record<ProviderName, string>> = {
-  Anthropic: 'Access Claude and other Anthropic models',
-  Github: 'Use OpenAI models hosted through GitHub infrastructure',
-  OpenAI: 'Use GPT-4, GPT-3.5, and other OpenAI models',
+// Keyed by the provider's registered `name` (see app/lib/modules/llm/providers)
+const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
+  AmazonBedrock: 'Amazon Bedrock',
+  Deepseek: 'DeepSeek',
+  Github: 'GitHub Models',
+  HuggingFace: 'Hugging Face',
+  Together: 'Together AI',
+};
+
+const PROVIDER_DESCRIPTIONS: Record<string, string> = {
+  AmazonBedrock: 'Claude, Llama and other models through your AWS account',
+  Anthropic: 'Claude models direct from Anthropic',
+  Cerebras: 'Fast inference for open models on Cerebras hardware',
+  Cohere: 'Command models for chat and retrieval',
+  Deepseek: 'DeepSeek chat and reasoning models',
+  Fireworks: 'Hosted open models with fast inference',
+  Github: 'Models hosted through GitHub infrastructure',
+  Google: 'Gemini models from Google AI Studio',
+  Groq: 'Low-latency inference for open models',
+  HuggingFace: 'Open models through the Hugging Face Inference API',
+  Hyperbolic: 'Affordable hosted open models',
+  Mistral: 'Mistral and Codestral models',
+  Moonshot: 'Kimi models from Moonshot AI',
+  OpenAI: 'GPT and reasoning models from OpenAI',
+  OpenRouter: 'One API key for models from many providers',
+  Perplexity: 'Sonar models with built-in web search',
+  Together: 'Hosted open models from Together AI',
+  xAI: 'Grok models from xAI',
+  'Z.ai': 'GLM models from Z.ai',
 };
 
 const CloudProvidersTab = () => {
@@ -214,10 +238,10 @@ const CloudProvidersTab = () => {
                   <div className="flex items-center justify-between gap-4 mb-2">
                     <div>
                       <h4 className="text-sm font-medium text-bolt-elements-textPrimary group-hover:text-accent-500 transition-colors">
-                        {provider.name}
+                        {PROVIDER_DISPLAY_NAMES[provider.name] ?? provider.name}
                       </h4>
                       <p className="text-xs text-bolt-elements-textSecondary mt-0.5">
-                        {PROVIDER_DESCRIPTIONS[provider.name as keyof typeof PROVIDER_DESCRIPTIONS] ||
+                        {PROVIDER_DESCRIPTIONS[provider.name] ||
                           (URL_CONFIGURABLE_PROVIDERS.includes(provider.name)
                             ? 'Configure custom endpoint for this provider'
                             : 'Standard AI provider integration')}
