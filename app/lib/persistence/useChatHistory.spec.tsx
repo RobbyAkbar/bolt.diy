@@ -200,7 +200,9 @@ describe('useChatHistory chat switching', () => {
       '/home/project/assets/icon.bin': { type: 'file' as const, content: 'AAE=', isBinary: true },
     };
 
-    const snapshot = { chatIndex: 'chat-a-assistant', files };
+    // The file watcher records binary files without their bytes; restoring one must not write an empty file.
+    const emptyBinary = { '/home/project/bin/App.dll': { type: 'file' as const, content: '', isBinary: true } };
+    const snapshot = { chatIndex: 'chat-a-assistant', files: { ...files, ...emptyBinary } };
     vi.mocked(getCachedSnapshot).mockResolvedValueOnce(snapshot).mockResolvedValueOnce(snapshot);
 
     const useChatHistory = await importHook();
@@ -210,6 +212,8 @@ describe('useChatHistory chat switching', () => {
     expect(mkdir).toHaveBeenCalledWith('assets', { recursive: true });
     expect(writeFile).toHaveBeenCalledWith('package.json', manifest, { encoding: 'utf8' });
     expect(writeFile).toHaveBeenCalledWith('assets/icon.bin', new Uint8Array([0, 1]));
+    expect(writeFile).not.toHaveBeenCalledWith('bin/App.dll', expect.anything());
+    expect(mkdir).not.toHaveBeenCalledWith('bin', expect.anything());
     expect(setFiles).toHaveBeenCalledWith(files);
     expect(result.current.restoredProject).toMatchObject({
       setupCommand: 'npm install --no-audit --no-fund',
