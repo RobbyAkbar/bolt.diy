@@ -272,7 +272,6 @@ export default function GitHubTab() {
           <h2 className="text-lg font-medium text-bolt-elements-textPrimary">GitHub Integration</h2>
         </div>
         <div className="flex items-center gap-2">
-          <GithubLogo />
           {connection.metadata?.rateLimit && (
             <div className="flex items-center gap-2 px-3 py-1 bg-bolt-elements-background-depth-1 rounded-lg text-xs">
               <div className="i-ph:cloud w-4 h-4 text-bolt-elements-textSecondary" />

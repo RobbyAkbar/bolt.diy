@@ -375,7 +375,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
           )}
         </ClientOnly>
         <div className="flex justify-between items-center text-sm p-4 pt-2">
-          <div className="flex gap-1 items-center">
+          <div className="flex min-w-0 flex-wrap gap-1 items-center">
             <ClientOnly>
               {() => (
                 <AttachmentMenu
@@ -421,7 +421,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                   type="button"
                   title={props.chatMode === 'discuss' ? 'Discuss Mode' : 'Agent Mode'}
                   className={classNames(
-                    'transition-all flex items-center gap-1 rounded-md px-1.5 py-1 text-xs',
+                    'transition-all flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-xs',
                     props.chatMode === 'discuss'
                       ? 'bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent'
                       : props.agentMode
@@ -492,7 +492,9 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                     <div className="i-ph:chats text-lg" />
                     <div className="flex flex-col">
                       <span>Discuss</span>
-                      <span className="text-xs text-bolt-elements-textSecondary">Chat without tools</span>
+                      <span className="text-xs text-bolt-elements-textSecondary">
+                        {props.chatStarted ? 'Chat without tools' : 'Available after your first message'}
+                      </span>
                     </div>
                   </DropdownMenu.Item>
                 </DropdownMenu.Content>
@@ -500,7 +502,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
             </DropdownMenu.Root>
             <IconButton
               title="Model Settings"
-              className={classNames('transition-all flex items-center gap-1', {
+              className={classNames('transition-all flex shrink-0 items-center gap-1 whitespace-nowrap', {
                 'bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent':
                   props.isModelSettingsCollapsed,
                 'bg-bolt-elements-item-backgroundDefault text-bolt-elements-item-contentDefault':
@@ -510,8 +512,8 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               disabled={!props.providerList || props.providerList.length === 0}
             >
               {props.isModelSettingsCollapsed ? (
-                <span className="text-xs" title={props.model}>
-                  {props.model && props.model.length > 25 ? `${props.model.slice(0, 22)}...` : props.model}
+                <span className="block max-w-[11rem] truncate text-xs" title={props.model}>
+                  {props.model}
                 </span>
               ) : (
                 <span className="text-xs">Model Settings</span>

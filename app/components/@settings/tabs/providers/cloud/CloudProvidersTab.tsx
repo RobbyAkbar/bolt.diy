@@ -3,9 +3,18 @@ import React, { useEffect, useState, useCallback } from 'react';
 import type { IconType } from 'react-icons';
 import { BiCodeBlock, BiChip } from 'react-icons/bi';
 import { BsRobot, BsCloud } from 'react-icons/bs';
-import { FaCloud, FaBrain } from 'react-icons/fa';
-import { SiGoogle, SiGithub, SiHuggingface, SiPerplexity } from 'react-icons/si';
-import { TbBrain, TbCloudComputing } from 'react-icons/tb';
+import { FaAws } from 'react-icons/fa';
+import {
+  SiAnthropic,
+  SiGithub,
+  SiGooglegemini,
+  SiHuggingface,
+  SiMistralai,
+  SiOpenrouter,
+  SiPerplexity,
+  SiX,
+} from 'react-icons/si';
+import { TbBolt, TbBrandOpenai, TbCloudComputing, TbCpu, TbFlame, TbLetterZ, TbMoon } from 'react-icons/tb';
 import { toast } from 'react-toastify';
 import { Switch } from '~/components/ui/Switch';
 import { useSettings } from '~/lib/hooks/useSettings';
@@ -15,41 +24,27 @@ import type { IProviderConfig } from '~/types/model';
 import { classNames } from '~/utils/classNames';
 import { providerBaseUrlEnvKeys } from '~/utils/constants';
 
-// Add type for provider names to ensure type safety
-type ProviderName =
-  | 'AmazonBedrock'
-  | 'Anthropic'
-  | 'Cohere'
-  | 'Deepseek'
-  | 'Github'
-  | 'Google'
-  | 'Groq'
-  | 'HuggingFace'
-  | 'Hyperbolic'
-  | 'Mistral'
-  | 'OpenAI'
-  | 'OpenRouter'
-  | 'Perplexity'
-  | 'Together'
-  | 'XAI';
-
-// Update the PROVIDER_ICONS type to use the ProviderName type
-const PROVIDER_ICONS: Record<ProviderName, IconType> = {
-  AmazonBedrock: FaCloud,
-  Anthropic: FaBrain,
+// Keyed by the provider's registered `name`; brand marks where react-icons has one, a distinct glyph otherwise
+const PROVIDER_ICONS: Record<string, IconType> = {
+  AmazonBedrock: FaAws,
+  Anthropic: SiAnthropic,
+  Cerebras: TbCpu,
   Cohere: BiChip,
   Deepseek: BiCodeBlock,
+  Fireworks: TbFlame,
   Github: SiGithub,
-  Google: SiGoogle,
-  Groq: BsCloud,
+  Google: SiGooglegemini,
+  Groq: TbBolt,
   HuggingFace: SiHuggingface,
   Hyperbolic: TbCloudComputing,
-  Mistral: TbBrain,
-  OpenAI: BsRobot,
-  OpenRouter: FaCloud,
+  Mistral: SiMistralai,
+  Moonshot: TbMoon,
+  OpenAI: TbBrandOpenai,
+  OpenRouter: SiOpenrouter,
   Perplexity: SiPerplexity,
   Together: BsCloud,
-  XAI: BsRobot,
+  xAI: SiX,
+  'Z.ai': TbLetterZ,
 };
 
 // Keyed by the provider's registered `name` (see app/lib/modules/llm/providers)
@@ -211,7 +206,7 @@ const CloudProvidersTab = () => {
                   whileTap={{ scale: 0.9 }}
                 >
                   <div className={classNames('w-6 h-6', 'transition-transform duration-200', 'group-hover:rotate-12')}>
-                    {React.createElement(PROVIDER_ICONS[provider.name as ProviderName] || BsRobot, {
+                    {React.createElement(PROVIDER_ICONS[provider.name] || BsRobot, {
                       className: 'w-full h-full',
                       'aria-label': `${provider.name} logo`,
                     })}
