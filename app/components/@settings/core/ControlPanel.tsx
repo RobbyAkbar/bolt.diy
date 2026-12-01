@@ -1,9 +1,10 @@
 import { useStore } from '@nanostores/react';
 import * as RadixDialog from '@radix-ui/react-dialog';
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { AvatarDropdown } from './AvatarDropdown';
-import { TAB_LABELS, TAB_ICONS, DEFAULT_TAB_CONFIG, TAB_DESCRIPTIONS } from './constants';
+import { TAB_LABELS, TAB_ICONS, TAB_DESCRIPTIONS } from './constants';
 import type { TabType, Profile } from './types';
+import { SettingsPageHeader } from '~/components/@settings/shared/SettingsPage';
 import { TabTile } from '~/components/@settings/shared/components/TabTile';
 
 // Import all tab components
@@ -29,7 +30,6 @@ import { useConnectionStatus } from '~/lib/hooks/useConnectionStatus';
 import { useFeatures } from '~/lib/hooks/useFeatures';
 import { useNotifications } from '~/lib/hooks/useNotifications';
 import { profileStore } from '~/lib/stores/profile';
-import { tabConfigurationStore, resetTabConfiguration } from '~/lib/stores/settings';
 import { classNames } from '~/utils/classNames';
 
 interface ControlPanelProps {
@@ -73,45 +73,12 @@ export const ControlPanel = ({ open, onClose, initialTab }: ControlPanelProps) =
   }, [activeTab, tabVisit]);
 
   // Store values
-  const tabConfiguration = useStore(tabConfigurationStore);
   const profile = useStore(profileStore) as Profile;
 
   // Status hooks
   const { hasNewFeatures, unviewedFeatures, acknowledgeAllFeatures } = useFeatures();
   const { hasUnreadNotifications, unreadNotifications, markAllAsRead } = useNotifications();
   const { hasConnectionIssues, currentIssue, acknowledgeIssue } = useConnectionStatus();
-
-  // Memoize the base tab configurations to avoid recalculation
-  const baseTabConfig = useMemo(() => {
-    return new Map(DEFAULT_TAB_CONFIG.map((tab) => [tab.id, tab]));
-  }, []);
-
-  // Add visibleTabs logic using useMemo with optimized calculations
-  const visibleTabs = useMemo(() => {
-    if (!tabConfiguration?.userTabs || !Array.isArray(tabConfiguration.userTabs)) {
-      console.warn('Invalid tab configuration, resetting to defaults');
-      resetTabConfiguration();
-
-      return [];
-    }
-
-    const notificationsDisabled = profile?.preferences?.notifications === false;
-
-    // Optimize user mode tab filtering
-    return tabConfiguration.userTabs
-      .filter((tab) => {
-        if (!tab?.id) {
-          return false;
-        }
-
-        if (tab.id === 'notifications' && notificationsDisabled) {
-          return false;
-        }
-
-        return tab.visible && tab.window === 'user';
-      })
-      .sort((a, b) => a.order - b.order);
-  }, [tabConfiguration, profile?.preferences?.notifications, baseTabConfig]);
 
   // Reset to default view when modal opens/closes
   useEffect(() => {
@@ -262,7 +229,7 @@ export const ControlPanel = ({ open, onClose, initialTab }: ControlPanelProps) =
     <RadixDialog.Root open={open}>
       <RadixDialog.Portal>
         <div className="fixed inset-0 flex items-center justify-center z-[100] modern-scrollbar">
-          <RadixDialog.Overlay className="absolute inset-0 bg-black/70 dark:bg-black/80 backdrop-blur-sm transition-opacity duration-200" />
+          <RadixDialog.Overlay className="modal-overlay absolute inset-0 bg-black/70 dark:bg-black/80 backdrop-blur-sm transition-opacity duration-200" />
 
           <RadixDialog.Content
             aria-describedby={undefined}
@@ -325,6 +292,7 @@ export const ControlPanel = ({ open, onClose, initialTab }: ControlPanelProps) =
                 <main ref={mainRef} className="min-w-0 flex-1 overflow-y-auto modern-scrollbar p-6 md:px-10 md:py-8">
                   {activeTab && activeTab !== 'cloud-providers' ? (
                     <div key={`${activeTab}-${tabVisit}`} className="mx-auto max-w-5xl">
+                      <SettingsPageHeader title={TAB_LABELS[activeTab]} description={TAB_DESCRIPTIONS[activeTab]} />
                       {getTabComponent(activeTab)}
                     </div>
                   ) : !activeTab ? (
@@ -335,28 +303,38 @@ export const ControlPanel = ({ open, onClose, initialTab }: ControlPanelProps) =
                       <p className="mb-6 text-sm text-bolt-elements-textSecondary">
                         Manage your account, preferences, providers, and connected services.
                       </p>
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        {visibleTabs.map((tab, index) => (
-                          <div
-                            key={tab.id}
-                            className="relative min-h-[160px]"
-                            style={{
-                              animationDelay: `${index * 30}ms`,
-                              animation: open ? 'fadeInUp 200ms ease-out forwards' : 'none',
-                            }}
-                          >
-                            <TabTile
-                              tab={tab}
-                              onClick={() => handleTabClick(tab.id as TabType)}
-                              isActive={activeTab === tab.id}
-                              hasUpdate={getTabUpdateStatus(tab.id)}
-                              statusMessage={getStatusMessage(tab.id)}
-                              description={TAB_DESCRIPTIONS[tab.id]}
-                              isLoading={loadingTab === tab.id}
-                              className="h-full relative"
-                            />
-                            {BETA_TABS.has(tab.id) && <BetaLabel />}
-                          </div>
+                      {/* Same groups and order as the sidebar, so the overview and the nav never disagree */}
+                      <div className="space-y-6">
+                        {navigationTabs.map((group) => (
+                          <section key={group.label}>
+                            <h2 className="mb-2 text-[11px] font-medium uppercase tracking-wide text-bolt-elements-textTertiary">
+                              {group.label}
+                            </h2>
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                              {group.tabs.map((tabId, index) => (
+                                <div
+                                  key={tabId}
+                                  className="relative min-h-[140px]"
+                                  style={{
+                                    animationDelay: `${index * 30}ms`,
+                                    animation: open ? 'fadeInUp 200ms ease-out forwards' : 'none',
+                                  }}
+                                >
+                                  <TabTile
+                                    tab={{ id: tabId, visible: true, window: 'user', order: index }}
+                                    onClick={() => handleTabClick(tabId)}
+                                    isActive={activeTab === tabId}
+                                    hasUpdate={getTabUpdateStatus(tabId)}
+                                    statusMessage={getStatusMessage(tabId)}
+                                    description={TAB_DESCRIPTIONS[tabId]}
+                                    isLoading={loadingTab === tabId}
+                                    className="h-full relative"
+                                  />
+                                  {BETA_TABS.has(tabId) && <BetaLabel />}
+                                </div>
+                              ))}
+                            </div>
+                          </section>
                         ))}
                       </div>
                     </div>
@@ -366,6 +344,10 @@ export const ControlPanel = ({ open, onClose, initialTab }: ControlPanelProps) =
                       aria-hidden={activeTab !== 'cloud-providers'}
                       className={classNames('mx-auto max-w-5xl', activeTab !== 'cloud-providers' && 'hidden')}
                     >
+                      <SettingsPageHeader
+                        title={TAB_LABELS['cloud-providers']}
+                        description={TAB_DESCRIPTIONS['cloud-providers']}
+                      />
                       <CloudProvidersTab />
                     </div>
                   )}

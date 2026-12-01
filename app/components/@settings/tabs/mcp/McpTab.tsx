@@ -125,7 +125,7 @@ export default function McpTab() {
   const serverEntries = useMemo(() => Object.entries(serverTools), [serverTools]);
 
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
+    <div className="space-y-6">
       <section aria-labelledby="server-status-heading">
         <div className="flex justify-between items-center mb-3">
           <h2 className="text-base font-medium text-bolt-elements-textPrimary">MCP Servers Configured</h2>{' '}

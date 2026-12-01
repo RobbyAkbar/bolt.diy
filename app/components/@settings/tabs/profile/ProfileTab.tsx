@@ -75,7 +75,7 @@ export default function ProfileTab() {
   };
 
   return (
-    <div className="max-w-2xl mx-auto">
+    <div>
       <div className="space-y-6">
         {/* Personal Information Section */}
         <div>

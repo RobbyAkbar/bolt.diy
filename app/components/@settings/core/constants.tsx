@@ -95,17 +95,17 @@ export const TAB_DESCRIPTIONS: Record<TabType, string> = {
   notifications: 'View and manage your notifications',
   features: 'Explore new and upcoming features',
   data: 'Manage your data and storage',
-  'cloud-providers': 'Configure cloud AI providers and models',
-  'local-providers': 'Configure local AI providers and models',
-  connectors: 'Connect and manage your development tools and services',
+  'cloud-providers': 'Connect to cloud-based AI models and services',
+  'local-providers': 'Run and manage AI models on your own machine',
+  connectors: 'Connect and manage your development tools and services in one place',
   github: 'Connect and manage GitHub integration',
   gitlab: 'Connect and manage GitLab integration',
   netlify: 'Configure Netlify deployment settings',
   vercel: 'Manage Vercel projects and deployments',
   supabase: 'Setup Supabase database connection',
   'event-logs': 'View system events and logs',
-  mcp: 'Configure MCP (Model Context Protocol) servers',
-  plugins: 'Discover, install, and manage plugins',
+  mcp: 'Connect Model Context Protocol servers to give the AI extra tools',
+  plugins: 'Discover and manage reviewed plugins from the RakIT marketplace',
 };
 
 export const DEFAULT_TAB_CONFIG = [
