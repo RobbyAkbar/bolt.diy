@@ -1,4 +1,4 @@
-import { getMessages, getSnapshot } from './db';
+import { getMessages, getSnapshot, type HistoryDb } from './db';
 import type { Snapshot } from './types';
 
 type ChatHistoryItem = Awaited<ReturnType<typeof getMessages>>;
@@ -10,7 +10,7 @@ const snapshotCache = new Map<string, Promise<Snapshot | undefined>>();
  * Prefetch chat messages and snapshot from IndexedDB on hover.
  * This primes the in-memory cache before the user clicks to switch chats.
  */
-export function prefetchChat(database: IDBDatabase | undefined, id: string) {
+export function prefetchChat(database: HistoryDb | undefined, id: string) {
   if (!database || !id) {
     return;
   }
@@ -30,7 +30,7 @@ export function prefetchChat(database: IDBDatabase | undefined, id: string) {
 /**
  * Get messages, using the cached promise if available from prefetch.
  */
-export async function getCachedMessages(database: IDBDatabase, id: string): Promise<ChatHistoryItem> {
+export async function getCachedMessages(database: HistoryDb, id: string): Promise<ChatHistoryItem> {
   const cached = messageCache.get(id);
 
   if (cached) {
@@ -46,7 +46,7 @@ export async function getCachedMessages(database: IDBDatabase, id: string): Prom
 /**
  * Get snapshot, using the cached promise if available from prefetch.
  */
-export async function getCachedSnapshot(database: IDBDatabase, id: string): Promise<Snapshot | undefined> {
+export async function getCachedSnapshot(database: HistoryDb, id: string): Promise<Snapshot | undefined> {
   const cached = snapshotCache.get(id);
 
   if (cached) {
