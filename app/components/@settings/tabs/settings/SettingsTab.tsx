@@ -70,14 +70,13 @@ export default function SettingsTab() {
 
   useEffect(() => {
     let isActive = true;
-    let database: IDBDatabase | undefined;
 
+    // openDatabase is shared and memoized: the connection must stay open.
     const loadChatStats = async () => {
       try {
-        database = await openDatabase();
+        const database = await openDatabase();
 
         if (!database || !isActive) {
-          database?.close();
           return;
         }
 
@@ -93,8 +92,6 @@ export default function SettingsTab() {
         }
       } catch (error) {
         console.error('Failed to load chat usage statistics:', error);
-      } finally {
-        database?.close();
       }
     };
 
@@ -102,7 +99,6 @@ export default function SettingsTab() {
 
     return () => {
       isActive = false;
-      database?.close();
     };
   }, []);
 

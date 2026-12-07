@@ -15,6 +15,8 @@ services:
     volumes:
       # Per-user token usage (D1, persisted by miniflare).
       - bolt-usage-d1:/app/.wrangler/state/v3/d1
+      # Per-user chat history blobs (R2, persisted by miniflare).
+      - bolt-history-r2:/app/.wrangler/state/v3/r2
     environment:
       - NODE_ENV=production
       - COMPOSE_PROFILES=production
@@ -182,5 +184,6 @@ services:
 
 volumes:
   bolt-usage-d1:
+  bolt-history-r2:
   # Holds runtime-docker-guard's socket, shared with the runtime service only.
   runtime-guard:

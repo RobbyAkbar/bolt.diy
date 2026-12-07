@@ -10,5 +10,7 @@
   },
   "upload_source_maps": true,
   // Per-user token usage. Locally (vite preview in Docker) miniflare keeps it under .wrangler/state/v3/d1.
-  "d1_databases": [{ "binding": "USAGE_DB", "database_name": "bolt-usage", "database_id": "local-bolt-usage" }]
+  "d1_databases": [{ "binding": "USAGE_DB", "database_name": "bolt-usage", "database_id": "local-bolt-usage" }],
+  // Per-user chat history blobs. Locally miniflare keeps it under .wrangler/state/v3/r2.
+  "r2_buckets": [{ "binding": "HISTORY_BLOBS", "bucket_name": "bolt-history" }]
 }
