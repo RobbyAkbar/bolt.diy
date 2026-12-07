@@ -1,5 +1,6 @@
 import Cookies from 'js-cookie';
 import { useEffect, useMemo, useState } from 'react';
+import { toast } from 'react-toastify';
 import { Dialog, DialogDescription, DialogRoot, DialogTitle } from '~/components/ui/Dialog';
 import { Select } from '~/components/ui/Select';
 import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/apiKeys';
@@ -10,6 +11,7 @@ import { useMCPStore } from '~/lib/stores/mcp';
 import { DEFAULT_AVATARS, DEFAULT_AVATAR, updateProfile } from '~/lib/stores/profile';
 import { providersStore, updateProviderSettings } from '~/lib/stores/settings';
 import { setTheme, themeStore } from '~/lib/stores/theme';
+import { initUserSettings, saveSecret, serverKeysActive } from '~/lib/stores/userSettings';
 import { THEMES, type Theme } from '~/types/theme';
 import { PROVIDER_LIST } from '~/utils/constants';
 
@@ -114,19 +116,32 @@ export function FirstRunOnboarding() {
     setOpen(false);
   };
 
-  const saveApiKey = () => {
-    const current = Cookies.get('apiKeys');
+  const saveApiKey = async () => {
+    await initUserSettings();
 
-    let keys: Record<string, string> = {};
+    const trimmedKey = apiKey.trim();
 
-    try {
-      keys = current ? (JSON.parse(current) as Record<string, string>) : {};
-    } catch {
-      keys = {};
-    }
+    if (providerName && trimmedKey && serverKeysActive()) {
+      try {
+        await saveSecret(providerName, trimmedKey);
+        window.dispatchEvent(
+          new CustomEvent<ApiKeysUpdatedDetail>(API_KEYS_UPDATED_EVENT, { detail: { apiKeys: {}, providerName } }),
+        );
+      } catch {
+        toast.error('Could not save the key to your account.');
+      }
+    } else if (providerName && trimmedKey) {
+      const current = Cookies.get('apiKeys');
 
-    if (providerName && apiKey.trim()) {
-      const apiKeys = { ...keys, [providerName]: apiKey.trim() };
+      let keys: Record<string, string> = {};
+
+      try {
+        keys = current ? (JSON.parse(current) as Record<string, string>) : {};
+      } catch {
+        keys = {};
+      }
+
+      const apiKeys = { ...keys, [providerName]: trimmedKey };
       setSecureCookie('apiKeys', JSON.stringify(apiKeys), { expires: 365 });
       window.dispatchEvent(
         new CustomEvent<ApiKeysUpdatedDetail>(API_KEYS_UPDATED_EVENT, { detail: { apiKeys, providerName } }),
@@ -162,7 +177,7 @@ export function FirstRunOnboarding() {
     }
 
     if (step === 1) {
-      saveApiKey();
+      await saveApiKey();
     }
 
     if (step === 2) {

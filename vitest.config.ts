@@ -41,6 +41,7 @@ const DOM_TESTS = [
   'app/components/workbench/RunControls.spec.tsx',
   'app/components/workbench/terminal/RunLogTerminal.spec.tsx',
   'app/components/workbench/terminal/useRunLogTarget.spec.tsx',
+  'app/components/chat/APIKeyManager.spec.tsx',
   'app/components/workbench/WorkbenchReopenButton.spec.tsx',
   'app/components/header/Header.spec.tsx',
   'app/components/ui/Select.spec.tsx',
@@ -48,12 +49,14 @@ const DOM_TESTS = [
   'app/lib/hooks/useMessageParser.spec.ts',
   'app/lib/hooks/useDataOperations.spec.ts',
   'app/lib/persistence/useChatHistory.spec.tsx',
+  'app/lib/persistence/migrateSettingsToServer.spec.ts',
 
   // Browser storage / globals
   'app/lib/api/cookies.spec.ts',
   'app/lib/persistence/chatCache.spec.ts',
   'app/lib/services/importExportService.spec.ts',
   'app/lib/stores/previews.spec.ts',
+  'app/lib/stores/userSettings.spec.ts',
 
   /*
    * tests/ — every suite here is UI-facing.

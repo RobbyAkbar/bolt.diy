@@ -8,6 +8,13 @@ const toast = vi.hoisted(() =>
 vi.mock('react-toastify', () => ({ toast }));
 vi.mock('~/lib/hooks/useIndexedDB', () => ({ useIndexedDB: () => ({ db: null }) }));
 
+const keys = vi.hoisted(() => ({ saveSecret: vi.fn(async () => undefined), active: true }));
+vi.mock('~/lib/stores/userSettings', () => ({
+  initUserSettings: async () => null,
+  serverKeysActive: () => keys.active,
+  saveSecret: keys.saveSecret,
+}));
+
 const server = { kind: 'server', userId: 'u1' } as const;
 const messages = [{ id: 'm1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }];
 const serverChat = (id: string) => ({ id, urlId: id, messages, timestamp: '2026-12-07T00:00:00.000Z', revision: 1 });
@@ -78,5 +85,42 @@ describe('useDataOperations undo with server history', () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalledWith('Undo is not available for server-stored chats.', expect.anything());
+  });
+});
+
+describe('useDataOperations full settings import with keys on the account', () => {
+  const file = (body: unknown) => ({ name: 's.json', text: async () => JSON.stringify(body) }) as unknown as File;
+
+  beforeEach(() => {
+    keys.saveSecret.mockClear();
+    keys.active = true;
+    document.cookie = 'apiKeys=; path=/; max-age=0';
+  });
+
+  it.each([
+    ['v2 file', { _meta: { version: '2.0' }, providers: { apiKeys: JSON.stringify({ OpenAI: 'sk-1' }) } }],
+    ['legacy file', { apiKeys: JSON.stringify({ OpenAI: 'sk-1' }) }],
+  ])('%s uploads the keys and writes no cookie', async (_name, body) => {
+    const { result } = renderHook(() => useDataOperations({ customDb: server }));
+
+    await act(() => result.current.handleImportSettings(file(body)));
+
+    expect(keys.saveSecret).toHaveBeenCalledWith('OpenAI', 'sk-1');
+    expect(document.cookie).not.toContain('apiKeys');
+  });
+
+  it('without account keys the cookie is still written', async () => {
+    keys.active = false;
+
+    const { result } = renderHook(() => useDataOperations({ customDb: server }));
+
+    await act(() =>
+      result.current.handleImportSettings(
+        file({ _meta: { version: '2.0' }, providers: { apiKeys: '{"OpenAI":"sk-1"}' } }),
+      ),
+    );
+
+    expect(keys.saveSecret).not.toHaveBeenCalled();
+    expect(document.cookie).toContain('apiKeys');
   });
 });

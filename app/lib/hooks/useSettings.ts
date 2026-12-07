@@ -21,6 +21,7 @@ import {
   updateEventLogs,
   updatePromptId,
 } from '~/lib/stores/settings';
+import { userSettingsMode } from '~/lib/stores/userSettings';
 import type { IProviderSetting, ProviderInfo, IProviderConfig } from '~/types/model';
 
 export interface Settings {
@@ -169,14 +170,21 @@ export function useSettings(): UseSettingsReturn {
     [saveSettings],
   );
 
+  const settingsMode = useStore(userSettingsMode);
+
   useEffect(() => {
+    // The account holds provider settings in server mode; the cookie is only for local mode.
+    if (settingsMode !== 'local') {
+      return;
+    }
+
     const providers = providersStore.get();
     const providerSetting: Record<string, IProviderSetting> = {}; // preserve the entire settings object for each provider
     Object.keys(providers).forEach((provider) => {
       providerSetting[provider] = providers[provider].settings;
     });
     setSecureCookie('providers', JSON.stringify(providerSetting));
-  }, [providers]);
+  }, [providers, settingsMode]);
 
   return {
     ...settings,

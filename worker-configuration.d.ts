@@ -24,5 +24,6 @@ interface Env {
   USAGE_DB?: D1Database;
   HISTORY_BLOBS?: R2Bucket;
   AUTH_USER_HEADER?: string;
+  SECRETS_ENCRYPTION_KEY?: string;
   ADMIN_USERS?: string;
 }

@@ -6,6 +6,7 @@ import { useIndexedDB } from '~/lib/hooks/useIndexedDB';
 import { getAllChats, getChatById, saveChat } from '~/lib/persistence/chats';
 import { deleteById, isServerHistory, type HistoryDb } from '~/lib/persistence/db';
 import { ImportExportService } from '~/lib/services/importExportService';
+import { initUserSettings, saveSecret, serverKeysActive } from '~/lib/stores/userSettings';
 
 interface UseDataOperationsProps {
   /**
@@ -37,6 +38,39 @@ interface UseDataOperationsProps {
 /**
  * Hook for managing data operations in the DataTab
  */
+/** Uploads keys to the account one by one and returns how many failed. */
+async function saveKeysToAccount(entries: [string, string][]): Promise<number> {
+  let failed = 0;
+
+  for (const [name, value] of entries) {
+    try {
+      await saveSecret(name, value);
+    } catch {
+      failed++;
+    }
+  }
+
+  return failed;
+}
+
+/** Removes the apiKeys cookie payload from a settings file (v2 or legacy shape) and returns it parsed. */
+function takeApiKeys(data: any): Record<string, any> {
+  const holder = data?._meta?.version === '2.0' ? data.providers : data;
+  const raw = holder?.apiKeys;
+
+  if (raw === undefined || raw === null) {
+    return {};
+  }
+
+  delete holder.apiKeys;
+
+  try {
+    return typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch {
+    return {};
+  }
+}
+
 export function useDataOperations({
   onReloadSettings,
   onReloadChats,
@@ -469,7 +503,24 @@ export function useDataOperations({
 
         // Step 4: Import settings
         showProgress('Applying settings', 80);
+
+        await initUserSettings();
+
+        // On the account the file's keys are uploaded, never written to the cookie.
+        const accountKeys = serverKeysActive()
+          ? Object.entries(ImportExportService.parseAPIKeys(takeApiKeys(importedData)))
+          : [];
+
         await ImportExportService.importSettings(importedData);
+
+        const failedKeys = await saveKeysToAccount(accountKeys);
+
+        if (failedKeys > 0) {
+          toast.error(`Could not save ${failedKeys} of ${accountKeys.length} API keys to your account.`, {
+            position: 'bottom-right',
+            autoClose: 5000,
+          });
+        }
 
         // Step 5: Complete
         showProgress('Completing import', 100);
@@ -680,6 +731,33 @@ export function useDataOperations({
 
         // Step 3: Validate data
         showProgress('Validating API keys data', 60);
+
+        await initUserSettings();
+
+        if (serverKeysActive()) {
+          // Keys go to the account one by one; no key value stays in the browser and there is no undo snapshot.
+          const entries = Object.entries(ImportExportService.parseAPIKeys(importedData));
+
+          showProgress('Saving API keys to your account', 80);
+
+          const failed = await saveKeysToAccount(entries);
+
+          toast.dismiss('progress-toast');
+
+          if (failed > 0) {
+            toast.error(`Could not save ${failed} of ${entries.length} API keys to your account.`, {
+              position: 'bottom-right',
+              autoClose: 5000,
+            });
+          } else {
+            toast.success(`${entries.length} API keys saved to your account`, {
+              position: 'bottom-right',
+              autoClose: 5000,
+            });
+          }
+
+          return;
+        }
 
         // Get current API keys from cookies for potential undo
         const apiKeysStr = document.cookie.split(';').find((row) => row.trim().startsWith('apiKeys='));
@@ -937,6 +1015,11 @@ export function useDataOperations({
    * Export API keys to a JSON file
    */
   const handleExportAPIKeys = useCallback(async () => {
+    if (serverKeysActive()) {
+      toast.error("Saved keys can't be exported while signed in.");
+      return;
+    }
+
     setIsExporting(true);
     setProgressPercent(0);
 

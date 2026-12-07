@@ -1,7 +1,19 @@
+import { useStore } from '@nanostores/react';
 import Cookies from 'js-cookie';
 import React, { useState, useEffect, useCallback } from 'react';
+import { toast } from 'react-toastify';
 import { IconButton } from '~/components/ui/IconButton';
+import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/apiKeys';
 import { setSecureCookie } from '~/lib/api/secure-cookies';
+import {
+  initUserSettings,
+  keysEnabled,
+  removeSecret,
+  saveSecret,
+  secretsStore,
+  serverKeysActive,
+  userSettingsMode,
+} from '~/lib/stores/userSettings';
 import type { ProviderInfo } from '~/types/model';
 
 interface APIKeyManagerProps {
@@ -33,22 +45,34 @@ export function getApiKeysFromCookies() {
   return parsedKeys;
 }
 
+/** Writes the key cookie unless keys live on the account; waits for the mode so a pending page never leaks one. */
+export async function writeKeysCookie(keys: Record<string, string>, options?: { expires?: number }) {
+  await initUserSettings();
+
+  if (!serverKeysActive()) {
+    setSecureCookie('apiKeys', JSON.stringify(keys), options);
+  }
+}
+
 // eslint-disable-next-line @typescript-eslint/naming-convention
 export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, setApiKey }) => {
   const [isEditing, setIsEditing] = useState(false);
   const [tempKey, setTempKey] = useState(apiKey);
   const [isEnvKeySet, setIsEnvKeySet] = useState(false);
+  const mode = useStore(userSettingsMode);
+  const keysOn = useStore(keysEnabled);
+  const serverActive = mode === 'server' && keysOn;
+  const secret = useStore(secretsStore)[provider.name];
 
   // Reset states and load saved key when provider changes
   useEffect(() => {
-    // Load saved API key from cookies for this provider
-    const savedKeys = getApiKeysFromCookies();
-    const savedKey = savedKeys[provider.name] || '';
+    // On the account the browser never holds key values; otherwise load the saved key from cookies
+    const savedKey = serverActive ? '' : getApiKeysFromCookies()[provider.name] || '';
 
     setTempKey(savedKey);
     setApiKey(savedKey);
     setIsEditing(false);
-  }, [provider.name]);
+  }, [provider.name, serverActive]);
 
   const checkEnvApiKey = useCallback(async () => {
     // Check cache first
@@ -75,16 +99,60 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
     checkEnvApiKey();
   }, [checkEnvApiKey]);
 
-  const handleSave = () => {
+  const notifyKeysUpdated = () =>
+    window.dispatchEvent(
+      new CustomEvent<ApiKeysUpdatedDetail>(API_KEYS_UPDATED_EVENT, {
+        detail: { apiKeys: {}, providerName: provider.name },
+      }),
+    );
+
+  // In server mode the env-key endpoint counts the stored account key, so the cached answer goes stale on save/delete.
+  const recheckEnvKey = () => {
+    delete providerEnvKeyStatusCache[provider.name];
+    void checkEnvApiKey();
+  };
+
+  const handleSave = async () => {
+    if (serverActive) {
+      if (!tempKey.trim()) {
+        return;
+      }
+
+      try {
+        await saveSecret(provider.name, tempKey);
+      } catch {
+        toast.error('Could not save the key to your account.');
+        return;
+      }
+
+      setTempKey('');
+      setIsEditing(false);
+      recheckEnvKey();
+      notifyKeysUpdated();
+
+      return;
+    }
+
     // Save to parent state
     setApiKey(tempKey);
 
     // Save to cookies
     const currentKeys = getApiKeysFromCookies();
-    const newKeys = { ...currentKeys, [provider.name]: tempKey };
-    setSecureCookie('apiKeys', JSON.stringify(newKeys));
+    await writeKeysCookie({ ...currentKeys, [provider.name]: tempKey });
 
     setIsEditing(false);
+  };
+
+  const handleDelete = async () => {
+    try {
+      await removeSecret(provider.name);
+    } catch {
+      toast.error('Could not delete the key.');
+      return;
+    }
+
+    recheckEnvKey();
+    notifyKeysUpdated();
   };
 
   return (
@@ -94,7 +162,19 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
           <span className="text-sm font-medium text-bolt-elements-textSecondary">{provider?.name} API Key:</span>
           {!isEditing && (
             <div className="flex items-center gap-2">
-              {apiKey ? (
+              {serverActive && secret ? (
+                secret.unreadable ? (
+                  <>
+                    <div className="i-ph:x-circle-fill text-red-500 w-4 h-4" />
+                    <span className="text-xs text-red-500">Can't be read — enter it again</span>
+                  </>
+                ) : (
+                  <>
+                    <div className="i-ph:check-circle-fill text-green-500 w-4 h-4" />
+                    <span className="text-xs text-green-500">{secret.last4 ? `Saved (…${secret.last4})` : 'Set'}</span>
+                  </>
+                )
+              ) : apiKey ? (
                 <>
                   <div className="i-ph:check-circle-fill text-green-500 w-4 h-4" />
                   <span className="text-xs text-green-500">Set via UI</span>
@@ -144,7 +224,27 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
           </div>
         ) : (
           <>
-            {
+            {serverActive ? (
+              <>
+                <button
+                  onClick={() => {
+                    setTempKey('');
+                    setIsEditing(true);
+                  }}
+                  className="text-xs px-2 py-1 rounded bg-blue-500/10 hover:bg-blue-500/20 text-blue-500"
+                >
+                  {secret ? 'Replace' : 'Add'}
+                </button>
+                {secret && (
+                  <button
+                    onClick={handleDelete}
+                    className="text-xs px-2 py-1 rounded bg-red-500/10 hover:bg-red-500/20 text-red-500"
+                  >
+                    Delete
+                  </button>
+                )}
+              </>
+            ) : (
               <IconButton
                 onClick={() => setIsEditing(true)}
                 title="Edit API Key"
@@ -152,8 +252,8 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
               >
                 <div className="i-ph:pencil-simple w-4 h-4" />
               </IconButton>
-            }
-            {provider?.getApiKeyLink && !apiKey && (
+            )}
+            {provider?.getApiKeyLink && !(serverActive ? secret : apiKey) && (
               <IconButton
                 onClick={() => window.open(provider?.getApiKeyLink)}
                 title="Get API Key"

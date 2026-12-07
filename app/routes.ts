@@ -53,6 +53,8 @@ export default [
   { file: 'routes/api.system.disk-info.ts', path: '/api/system/disk-info' },
   { file: 'routes/api.system.git-info.ts', path: '/api/system/git-info' },
   { file: 'routes/api.update.ts', path: '/api/update' },
+  { file: 'routes/api.user-secrets.$name.ts', path: '/api/user-secrets/:name' },
+  { file: 'routes/api.user-settings.ts', path: '/api/user-settings' },
   { file: 'routes/api.vercel-deploy.ts', path: '/api/vercel-deploy' },
   { file: 'routes/api.vercel-user.ts', path: '/api/vercel-user' },
   { file: 'routes/api.web-search.ts', path: '/api/web-search' },

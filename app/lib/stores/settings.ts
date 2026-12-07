@@ -1,6 +1,7 @@
 import { atom, map } from 'nanostores';
 import { create } from 'zustand';
 import { toggleTheme } from './theme';
+import { initUserSettings, recordPendingChange, scheduleSettingsSave, userSettingsMode } from './userSettings';
 import { DEFAULT_TAB_CONFIG } from '~/components/@settings/core/constants';
 import type { TabVisibilityConfig, TabWindowConfig, UserTabConfig } from '~/components/@settings/core/types';
 import type { IProviderConfig, IProviderSetting } from '~/types/model';
@@ -126,6 +127,13 @@ const autoEnableConfiguredProviders = async () => {
     return;
   }
 
+  // auto_enabled_providers is per browser: only local mode uses it
+  await initUserSettings();
+
+  if (userSettingsMode.get() !== 'local') {
+    return;
+  }
+
   try {
     const configuredProviders = await fetchConfiguredProviders();
     const currentSettings = providersStore.get();
@@ -213,6 +221,20 @@ export const updateProviderSettings = (provider: string, settings: IProviderSett
 
   // Update the store with new settings
   providersStore.setKey(provider, updatedProvider);
+
+  const mode = userSettingsMode.get();
+
+  if (mode === 'pending') {
+    recordPendingChange(provider, settings);
+
+    return;
+  }
+
+  if (mode === 'server') {
+    scheduleSettingsSave();
+
+    return;
+  }
 
   // Save to localStorage
   const allSettings = providersStore.get();

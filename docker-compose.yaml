@@ -41,10 +41,11 @@ services:
     extra_hosts:
       - 'host.docker.internal:host-gateway'
     # The worker (workerd) does not see container env vars; build/server/.dev.vars (next to the built wrangler.json) is how the
-    # preview passes values in. Only the usage-monitoring vars are forwarded, so
-    # server API keys stay out of the worker exactly as before.
+    # preview passes values in. Only the usage/auth vars and the secrets master key
+    # are forwarded; the D1 volume holds encrypted credentials — back up the master
+    # key separately. Server API keys stay out of the worker exactly as before.
     command: >-
-      sh -c 'printf "AUTH_USER_HEADER=%s\nADMIN_USERS=%s\n" "$${AUTH_USER_HEADER:-}" "$${ADMIN_USERS:-}" > build/server/.dev.vars
+      sh -c 'printf "AUTH_USER_HEADER=%s\nADMIN_USERS=%s\nSECRETS_ENCRYPTION_KEY=%s\n" "$${AUTH_USER_HEADER:-}" "$${ADMIN_USERS:-}" "$${SECRETS_ENCRYPTION_KEY:-}" > build/server/.dev.vars
       && exec pnpm run dockerstart'
     profiles:
       - production
