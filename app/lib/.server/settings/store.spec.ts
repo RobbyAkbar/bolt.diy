@@ -34,6 +34,12 @@ describe('settings store', () => {
     expect(await getSettings(db, 'b')).toBeNull();
   });
 
+  it('a corrupt settings row reads as no settings', async () => {
+    await putSettings(db, 'a', { providers: {} });
+    await db.prepare("UPDATE user_settings SET settings = '{oops' WHERE user_id = 'a'").run();
+    expect(await getSettings(db, 'a')).toBeNull();
+  });
+
   it('parseSettings rejects bad shapes', () => {
     expect(parseSettings({ providers: [] })).toBeNull();
     expect(parseSettings({ providers: { OpenAI: 'x' } })).toBeNull();

@@ -9,6 +9,9 @@ export type RequestCredentials = {
   apiKeys: Record<string, string>;
   providerSettings: Record<string, IProviderSetting>;
   serverMode: boolean;
+
+  /** True when keys come from the account (server mode with a valid master key); false means cookie behaviour. */
+  keysOnAccount: boolean;
 };
 
 /* With per-user auth configured, keys and provider settings come from the account; cookies are never trusted. */
@@ -19,11 +22,12 @@ export async function getRequestCredentials(request: Request, context: unknown):
 
   if (env instanceof Response) {
     return env.status === 401
-      ? { apiKeys: {}, providerSettings: {}, serverMode: true }
+      ? { apiKeys: {}, providerSettings: {}, serverMode: true, keysOnAccount: false }
       : {
           apiKeys: getApiKeysFromCookie(cookieHeader),
           providerSettings: getProviderSettingsFromCookie(cookieHeader),
           serverMode: false,
+          keysOnAccount: false,
         };
   }
 
@@ -33,5 +37,6 @@ export async function getRequestCredentials(request: Request, context: unknown):
     apiKeys: mk ? await readSecrets(env.db, mk, env.userId) : getApiKeysFromCookie(cookieHeader),
     providerSettings: (await getSettings(env.db, env.userId))?.providers ?? {},
     serverMode: true,
+    keysOnAccount: !!mk,
   };
 }

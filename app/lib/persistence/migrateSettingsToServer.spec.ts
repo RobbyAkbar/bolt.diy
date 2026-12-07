@@ -16,6 +16,7 @@ vi.mock('~/lib/api/secure-cookies', () => ({ removeSecureCookie: api.removeSecur
 
 import {
   SETTINGS_MIGRATION_KEY,
+  findBrowserSettings,
   migrationPrompt,
   migrationResultMessage,
   pendingMigration,
@@ -98,6 +99,26 @@ describe('migrateSettingsToServer', () => {
 
     expect(api.putUserSecret.mock.calls).toEqual([['Anthropic', 'sk-2']]);
     expect(result).toEqual({ ok: true, saved: 1, uploadedSettings: true });
+  });
+
+  it('an unreadable server row is replaced by the browser key', async () => {
+    const res = await saveBrowserSettings('u1', found({ providers: null }), {
+      settings: null,
+      secrets: {
+        OpenAI: { last4: null, unreadable: true, updatedAt: 't' },
+        Anthropic: { last4: null, unreadable: false, updatedAt: 't' },
+      },
+    });
+
+    expect(api.putUserSecret).toHaveBeenCalledTimes(1);
+    expect(api.putUserSecret).toHaveBeenCalledWith('OpenAI', 'sk-1');
+    expect(res.saved).toBe(1);
+  });
+
+  it('keys the server would reject are ignored', () => {
+    setCookie('apiKeys', { 'bad name': 'sk-1', Blank: '   ', Huge: 'x'.repeat(4097), OpenAI: 'sk-ok' });
+
+    expect(findBrowserSettings().keys).toEqual({ OpenAI: 'sk-ok' });
   });
 
   it('settings uploaded only when the server has none', async () => {

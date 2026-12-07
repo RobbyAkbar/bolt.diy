@@ -91,7 +91,17 @@ export async function getSettings(db: D1Database, userId: string): Promise<Accou
     .bind(userId)
     .first<{ settings: string }>();
 
-  return row ? (JSON.parse(row.settings) as AccountSettings) : null;
+  if (!row) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(row.settings) as AccountSettings;
+  } catch {
+    console.warn('user settings unreadable');
+
+    return null;
+  }
 }
 
 export async function putSettings(db: D1Database, userId: string, settings: AccountSettings): Promise<void> {

@@ -106,6 +106,12 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
       }),
     );
 
+  // In server mode the env-key endpoint counts the stored account key, so the cached answer goes stale on save/delete.
+  const recheckEnvKey = () => {
+    delete providerEnvKeyStatusCache[provider.name];
+    void checkEnvApiKey();
+  };
+
   const handleSave = async () => {
     if (serverActive) {
       if (!tempKey.trim()) {
@@ -121,6 +127,7 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
 
       setTempKey('');
       setIsEditing(false);
+      recheckEnvKey();
       notifyKeysUpdated();
 
       return;
@@ -144,6 +151,7 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
       return;
     }
 
+    recheckEnvKey();
     notifyKeysUpdated();
   };
 
@@ -225,7 +233,7 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
                   }}
                   className="text-xs px-2 py-1 rounded bg-blue-500/10 hover:bg-blue-500/20 text-blue-500"
                 >
-                  Replace
+                  {secret ? 'Replace' : 'Add'}
                 </button>
                 {secret && (
                   <button
@@ -245,7 +253,7 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
                 <div className="i-ph:pencil-simple w-4 h-4" />
               </IconButton>
             )}
-            {provider?.getApiKeyLink && !apiKey && (
+            {provider?.getApiKeyLink && !(serverActive ? secret : apiKey) && (
               <IconButton
                 onClick={() => window.open(provider?.getApiKeyLink)}
                 title="Get API Key"

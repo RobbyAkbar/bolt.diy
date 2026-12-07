@@ -147,3 +147,11 @@ export async function removeSecret(name: string) {
   await deleteUserSecret(name);
   await refreshUserSettings();
 }
+
+/*
+ * Every page needs the mode (pending provider changes replay from it), not only the ones that mount the sync dialog.
+ * Deferred so it never runs while the settings.ts <-> userSettings.ts cycle is half-initialised.
+ */
+if (typeof window !== 'undefined') {
+  setTimeout(() => void initUserSettings(), 0);
+}

@@ -40,6 +40,7 @@ describe('getRequestCredentials', () => {
       apiKeys: { OpenAI: 'cookie-key' },
       providerSettings: { OpenAI: { baseUrl: 'http://evil' } },
       serverMode: false,
+      keysOnAccount: false,
     });
   });
 
@@ -47,11 +48,17 @@ describe('getRequestCredentials', () => {
     const c = await getRequestCredentials(req({ 'X-Auth-User': 'ann' }), ctx);
     expect(c.serverMode).toBe(true);
     expect(c.apiKeys.OpenAI).toBe('sk-server-xxxxxxxx');
+    expect(c.keysOnAccount).toBe(true);
     expect(c.providerSettings.OpenAI.baseUrl).toBeUndefined();
   });
 
   it('auth configured, no header -> empty maps even with cookies', async () => {
-    expect(await getRequestCredentials(req(), ctx)).toEqual({ apiKeys: {}, providerSettings: {}, serverMode: true });
+    expect(await getRequestCredentials(req(), ctx)).toEqual({
+      apiKeys: {},
+      providerSettings: {},
+      serverMode: true,
+      keysOnAccount: false,
+    });
   });
 
   it('no master key -> cookie keys, server provider settings', async () => {
@@ -61,6 +68,14 @@ describe('getRequestCredentials', () => {
     expect(c.apiKeys).toEqual({ OpenAI: 'cookie-key' });
     expect(c.providerSettings).toEqual({ OpenAI: { enabled: true } });
     expect(c.serverMode).toBe(true);
+    expect(c.keysOnAccount).toBe(false);
+  });
+
+  it('export-api-keys without a master key returns the cookie keys', async () => {
+    delete env.SECRETS_ENCRYPTION_KEY;
+
+    const res = await (exportLoader as any)({ request: req({ 'X-Auth-User': 'ann' }), context: ctx, params: {} });
+    expect(await res.json()).toEqual({ OpenAI: 'cookie-key' });
   });
 
   it('export-api-keys returns {} in server mode', async () => {

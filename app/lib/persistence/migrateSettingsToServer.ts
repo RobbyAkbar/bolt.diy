@@ -30,7 +30,8 @@ export function findBrowserSettings(): BrowserSettings {
   const keys: Record<string, string> = {};
 
   for (const [name, value] of Object.entries(parseJson(Cookies.get('apiKeys')) ?? {})) {
-    if (typeof value === 'string' && value) {
+    // Mirrors the server's secret limits (store.ts); anything else could never be stored and would fail the whole upload.
+    if (typeof value === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(name) && value.trim() && value.length <= 4096) {
       keys[name] = value;
     }
   }
@@ -106,7 +107,7 @@ export async function saveBrowserSettings(
 
   try {
     for (const [name, value] of Object.entries(found.keys)) {
-      if (!(name in server.secrets)) {
+      if (!server.secrets[name] || server.secrets[name].unreadable) {
         await putUserSecret(name, value);
         saved++;
       }

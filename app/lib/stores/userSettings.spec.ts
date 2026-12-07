@@ -53,6 +53,14 @@ describe('userSettings', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('leaves pending on its own, with no component mounted', async () => {
+    const { user } = await load(server);
+
+    expect(user.userSettingsMode.get()).toBe('pending');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(user.userSettingsMode.get()).toBe('server');
+  });
+
   it('server mode applies account providers', async () => {
     localStorage.setItem('provider_settings', JSON.stringify({ Anthropic: { settings: { enabled: true } } }));
 

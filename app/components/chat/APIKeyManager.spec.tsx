@@ -5,6 +5,15 @@ import { keysEnabled, secretsStore, userSettingsMode } from '~/lib/stores/userSe
 
 const mocks = vi.hoisted(() => ({ saveSecret: vi.fn(), removeSecret: vi.fn(), setSecureCookie: vi.fn() }));
 
+// userSettings.ts starts a real load on import and settings.ts a timer; either would flip the mode mid-test.
+vi.mock('~/lib/persistence/db', () => ({
+  openDatabase: () => new Promise(() => undefined),
+  isServerHistory: () => false,
+}));
+vi.mock('~/lib/stores/settings', () => ({
+  providersStore: { get: () => ({}), set: vi.fn() },
+  updateProviderSettings: vi.fn(),
+}));
 vi.mock('~/lib/stores/userSettings', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/lib/stores/userSettings')>()),
   saveSecret: mocks.saveSecret,
@@ -70,13 +79,43 @@ describe('APIKeyManager', () => {
 
   it('blank key is not saved', async () => {
     const { container } = renderManager();
-    fireEvent.click(screen.getByText('Replace'));
+    fireEvent.click(screen.getByText('Add'));
     fireEvent.change(container.querySelector('input[type="password"]')!, { target: { value: '   ' } });
     await act(async () => {
       fireEvent.click(screen.getByTitle('Save API Key'));
     });
     expect(mocks.saveSecret).not.toHaveBeenCalled();
     expect(container.querySelector('input[type="password"]')).toBeTruthy();
+  });
+
+  it('after Delete the env-key status is checked again', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ json: async () => ({ isSet: true }) })
+      .mockResolvedValue({ json: async () => ({ isSet: false }) });
+    vi.stubGlobal('fetch', fetchMock);
+    mocks.removeSecret.mockImplementation(async () => secretsStore.set({}));
+    secretsStore.set({ Foo: { last4: 'a1b2', unreadable: false, updatedAt: 'x' } });
+    render(<APIKeyManager provider={{ name: 'Foo' } as any} apiKey="" setApiKey={vi.fn()} />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      fireEvent.click(screen.getByText('Delete'));
+    });
+    await waitFor(() => expect(screen.getByText(/Not Set/)).toBeTruthy());
+    expect(screen.queryByText(/environment variable/)).toBeNull();
+  });
+
+  it('labels the button Add without a saved key, and hides Get API Key once one is saved', () => {
+    const withLink = { name: 'OpenAI', getApiKeyLink: 'http://x' } as any;
+    const { unmount } = render(<APIKeyManager provider={withLink} apiKey="" setApiKey={vi.fn()} />);
+    expect(screen.getByText('Add')).toBeTruthy();
+    expect(screen.getByTitle('Get API Key')).toBeTruthy();
+    unmount();
+
+    secretsStore.set({ OpenAI: { last4: 'a1b2', unreadable: false, updatedAt: 'x' } });
+    render(<APIKeyManager provider={withLink} apiKey="" setApiKey={vi.fn()} />);
+    expect(screen.getByText('Replace')).toBeTruthy();
+    expect(screen.queryByTitle('Get API Key')).toBeNull();
   });
 
   it('Delete removes the key from the account', async () => {
