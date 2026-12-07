@@ -64,6 +64,7 @@ export async function createChat(input: {
   description?: string;
   metadata?: IChatMetadata;
   timestamp?: string;
+  importKey?: string;
 }): Promise<ServerChat> {
   const post = () => send('/api/history', jsonInit('POST', input));
 
@@ -71,6 +72,12 @@ export async function createChat(input: {
   const response = await post().catch((error) => (error.status === 409 ? post() : Promise.reject(error)));
 
   return remember(await response!.json());
+}
+
+/** Idempotent per (user, importKey): re-sending a chat already imported returns the existing one. Returns the server id. */
+export async function importChat(chat: ChatHistoryItem, importKey: string): Promise<string> {
+  const { urlId, description, metadata, timestamp, messages } = chat;
+  return (await createChat({ messages, urlId, description, metadata, timestamp, importKey })).id;
 }
 
 export async function updateChat(

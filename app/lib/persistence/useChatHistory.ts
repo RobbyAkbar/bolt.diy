@@ -22,6 +22,7 @@ import {
   type IChatMetadata,
 } from './db';
 import { createMessage, getMessageAnnotations, getMessageText, hasMessageFlag, type AnyPart } from './messageMigration';
+import { migrateBrowserHistory } from './migrateToServer';
 import { captureGitArchive, fillBinaryContents, gitStateHash, restoreGitArchive } from './projectArchive';
 import type { Snapshot } from './types';
 import { runtime } from '~/lib/runtime-adapter';
@@ -45,6 +46,11 @@ export interface ChatHistoryItem {
 const persistenceEnabled = !import.meta.env.VITE_DISABLE_PERSISTENCE;
 
 export const db = persistenceEnabled ? await openDatabase() : undefined;
+
+// Module scope = once per page load; background, never blocks chat loading.
+if (typeof window !== 'undefined' && db && isServerHistory(db)) {
+  void migrateBrowserHistory(db);
+}
 
 export const chatId = atom<string | undefined>(undefined);
 export const description = atom<string | undefined>(undefined);
