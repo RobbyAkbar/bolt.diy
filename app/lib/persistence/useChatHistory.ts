@@ -555,10 +555,14 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
         const archive = await captureGitArchive(container.fs, container.workdir);
 
-        if (archive === 'too-large') {
+        if (archive && 'tooLarge' in archive) {
           warnOnce(`${chatRecordId}:git`, 'Git history is over 50 MB and was not saved to server.');
         } else if (archive) {
           await setGitArchive(db, chatRecordId, archive.bytes);
+        }
+
+        // Recorded for over-cap too, so an unchanged oversized .git is not re-zipped on every save.
+        if (archive) {
           uploadedGitHash.set(chatRecordId, archive.hash);
         }
       } catch (error) {

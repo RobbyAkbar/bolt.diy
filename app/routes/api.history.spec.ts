@@ -14,7 +14,15 @@ const setup = () => {
     fn({
       request: new Request(`http://x${path}`, {
         ...init,
-        headers: { ...(user ? { 'X-Auth-User': user } : {}), ...(init.headers as any) },
+        headers: {
+          ...(user ? { 'X-Auth-User': user } : {}),
+
+          // Browsers send Content-Length for fixed bodies; undici's Request does not add it.
+          ...(typeof init.body === 'string'
+            ? { 'Content-Length': String(new TextEncoder().encode(init.body).length) }
+            : {}),
+          ...(init.headers as any),
+        },
       }),
       context,
       params,
@@ -99,6 +107,90 @@ describe('history routes', () => {
     const big = [{ id: '1', role: 'user', content: 'x'.repeat(2_000_000) }];
     const res = await call(chatAction, 'ann', '/x', json({ messages: big, baseRevision: 1 }, 'PUT'), { id: chat.id });
     expect(res.status).toBe(413);
+  });
+
+  it('a repeated importKey returns the existing chat with existed: true', async () => {
+    const { call, json } = setup();
+    const body = { messages: [{ id: '1', role: 'user', content: 'hi' }], importKey: 'a:t1' };
+    const first = (await (await call(listAction, 'ann', '/api/history', json(body))).json()) as any;
+    const again = (await (await call(listAction, 'ann', '/api/history', json(body))).json()) as any;
+    expect(first.existed).toBeFalsy();
+    expect(again).toMatchObject({ id: first.id, existed: true });
+  });
+
+  it('oversized Content-Length is 413 on a blob PUT and on a JSON route, before reading', async () => {
+    const { call, create, json } = setup();
+    const chat = await create('ann');
+    const huge = { 'Content-Length': String(200 * 1024 * 1024) };
+
+    const blob = await call(
+      blobAction,
+      'ann',
+      '/x',
+      { method: 'PUT', body: 'x', headers: huge },
+      { id: chat.id, kind: 'snapshot' },
+    );
+    expect(blob.status).toBe(413);
+
+    const git = { 'Content-Length': String(56 * 1024 * 1024) };
+    expect(
+      (await call(blobAction, 'ann', '/x', { method: 'PUT', body: 'x', headers: git }, { id: chat.id, kind: 'git' }))
+        .status,
+    ).toBe(413);
+
+    const jsonRoute = await call(listAction, 'ann', '/api/history', {
+      ...json({ messages: [] }),
+      headers: { 'Content-Length': String(5 * 1024 * 1024) },
+    });
+    expect(jsonRoute.status).toBe(413);
+  });
+
+  it('missing Content-Length is 413', async () => {
+    const { call, create } = setup();
+    const chat = await create('ann');
+
+    const stream = new ReadableStream({
+      start(c) {
+        c.enqueue(new TextEncoder().encode('abc'));
+        c.close();
+      },
+    });
+
+    const res = await call(blobAction, 'ann', '/x', { method: 'PUT', body: stream, duplex: 'half' } as any, {
+      id: chat.id,
+      kind: 'git',
+    });
+    expect(res.status).toBe(413);
+  });
+
+  it('rejects badly shaped bodies with 400', async () => {
+    const { call, create, json } = setup();
+    const chat = await create('ann');
+    const put = (body: unknown) => call(chatAction, 'ann', '/x', json(body, 'PUT'), { id: chat.id });
+    const post = (body: unknown) => call(listAction, 'ann', '/api/history', json(body));
+
+    expect((await put({ messages: 'nope', baseRevision: 1 })).status).toBe(400);
+    expect((await put({ description: 5, baseRevision: 1 })).status).toBe(400);
+    expect((await put({ metadata: [], baseRevision: 1 })).status).toBe(400);
+    expect((await put({ baseRevision: Infinity })).status).toBe(400);
+    expect((await post({ messages: {} })).status).toBe(400);
+    expect((await post({ messages: [], description: 5 })).status).toBe(400);
+    expect((await post({ messages: [], timestamp: 'not a date' })).status).toBe(400);
+    expect((await post({ messages: [], metadata: null })).status).toBe(400);
+    expect(
+      (await call(chatAction, 'ann', '/x', json({ copy: { description: 'c', messages: 'x' } }), { id: chat.id }))
+        .status,
+    ).toBe(400);
+    expect(((await (await call(chatLoader, 'ann', '/x', {}, { id: chat.id })).json()) as any).messages).toHaveLength(1);
+  });
+
+  it('blob GET is private, no-store', async () => {
+    const { call, create } = setup();
+    const chat = await create('ann');
+    await call(blobAction, 'ann', '/x', { method: 'PUT', body: 'abc' }, { id: chat.id, kind: 'git' });
+
+    const got = await call(blobLoader, 'ann', '/x', {}, { id: chat.id, kind: 'git' });
+    expect(got.headers.get('Cache-Control')).toBe('private, no-store');
   });
 
   it('PUT updates, POST copies, DELETE removes', async () => {

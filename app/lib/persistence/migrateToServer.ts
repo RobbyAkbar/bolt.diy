@@ -32,8 +32,10 @@ export async function migrateBrowserHistory(
     // Sequential on purpose: keeps load on the server low.
     for (const chat of chats) {
       try {
-        const id = await server.importChat(chat, `${chat.id}:${chat.timestamp}`);
-        const snapshot = await getSnapshot(idb, chat.id);
+        const { id, existed } = await server.importChat(chat, `${chat.id}:${chat.timestamp}`);
+
+        // An existing chat came from an earlier run; its server snapshot may be newer than this browser's.
+        const snapshot = existed ? undefined : await getSnapshot(idb, chat.id);
 
         if (snapshot) {
           await setSnapshot(serverDb, id, snapshot);

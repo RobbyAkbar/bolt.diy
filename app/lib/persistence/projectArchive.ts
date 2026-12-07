@@ -113,7 +113,7 @@ export async function gitStateHash(fs: RuntimeFs, _workdir: string): Promise<str
 export async function captureGitArchive(
   fs: RuntimeFs,
   workdir: string,
-): Promise<{ bytes: Uint8Array; hash: string } | null | 'too-large'> {
+): Promise<{ bytes: Uint8Array; hash: string } | { tooLarge: true; hash: string } | null> {
   const hash = await gitStateHash(fs, workdir);
 
   if (hash === null) {
@@ -128,7 +128,7 @@ export async function captureGitArchive(
 
   const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 
-  return bytes.byteLength > MAX_GIT_ARCHIVE ? 'too-large' : { bytes, hash };
+  return bytes.byteLength > MAX_GIT_ARCHIVE ? { tooLarge: true, hash } : { bytes, hash };
 }
 
 /** Never overwrites: a sandbox volume that still has its .git wins over the archive. */

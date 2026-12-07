@@ -1,6 +1,6 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { createChat, listChats } from '~/lib/.server/history/chats';
-import { readJson, withHistory } from '~/lib/.server/history/http';
+import { invalidFields, isPlainObject, readJson, withHistory } from '~/lib/.server/history/http';
 
 export const loader = (args: LoaderFunctionArgs) =>
   withHistory(args, async (env) => Response.json(await listChats(env)));
@@ -11,13 +11,19 @@ export async function action(args: ActionFunctionArgs) {
   }
 
   return withHistory(args, async (env) => {
-    const body = await readJson<Parameters<typeof createChat>[1]>(args.request);
+    const body = await readJson<unknown>(args.request);
 
-    if (!body || !Array.isArray(body.messages)) {
+    if (!isPlainObject(body) || !Array.isArray(body.messages)) {
       return Response.json({ error: 'messages required' }, { status: 400 });
     }
 
-    const { messages, urlId, description, metadata, timestamp, importKey } = body;
+    const invalid = invalidFields(body);
+
+    if (invalid) {
+      return invalid;
+    }
+
+    const { messages, urlId, description, metadata, timestamp, importKey } = body as Parameters<typeof createChat>[1];
 
     return Response.json(await createChat(env, { messages, urlId, description, metadata, timestamp, importKey }));
   });

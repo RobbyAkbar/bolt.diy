@@ -74,10 +74,12 @@ export async function createChat(input: {
   return remember(await response!.json());
 }
 
-/** Idempotent per (user, importKey): re-sending a chat already imported returns the existing one. Returns the server id. */
-export async function importChat(chat: ChatHistoryItem, importKey: string): Promise<string> {
+/** Idempotent per (user, importKey): re-sending a chat already imported returns the existing one with `existed: true`. */
+export async function importChat(chat: ChatHistoryItem, importKey: string): Promise<{ id: string; existed: boolean }> {
   const { urlId, description, metadata, timestamp, messages } = chat;
-  return (await createChat({ messages, urlId, description, metadata, timestamp, importKey })).id;
+  const created = await createChat({ messages, urlId, description, metadata, timestamp, importKey });
+
+  return { id: created.id, existed: (created as { existed?: boolean }).existed === true };
 }
 
 export async function updateChat(

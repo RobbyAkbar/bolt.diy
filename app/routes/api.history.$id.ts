@@ -1,6 +1,6 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { copyChat, deleteChat, getChat, updateChat } from '~/lib/.server/history/chats';
-import { notFound, readJson, withHistory } from '~/lib/.server/history/http';
+import { invalidFields, isPlainObject, notFound, readJson, withHistory } from '~/lib/.server/history/http';
 
 export const loader = (args: LoaderFunctionArgs) =>
   withHistory(args, async (env) => {
@@ -25,15 +25,21 @@ export const action = (args: ActionFunctionArgs) =>
       return Response.json({ ok: true });
     }
 
-    const body = await readJson<any>(request);
+    const body = await readJson<unknown>(request);
 
-    if (!body) {
+    if (!isPlainObject(body)) {
       return Response.json({ error: 'invalid body' }, { status: 400 });
     }
 
     if (request.method === 'PUT') {
       if (typeof body.baseRevision !== 'number') {
         return Response.json({ error: 'baseRevision required' }, { status: 400 });
+      }
+
+      const invalid = invalidFields(body);
+
+      if (invalid) {
+        return invalid;
       }
 
       const { messages, description, metadata, baseRevision } = body;
@@ -43,8 +49,14 @@ export const action = (args: ActionFunctionArgs) =>
     }
 
     if (request.method === 'POST') {
-      if (typeof body.copy?.description !== 'string') {
+      if (!isPlainObject(body.copy) || typeof body.copy.description !== 'string') {
         return Response.json({ error: 'copy.description required' }, { status: 400 });
+      }
+
+      const invalid = invalidFields(body.copy);
+
+      if (invalid) {
+        return invalid;
       }
 
       const { description, messages, metadata } = body.copy;

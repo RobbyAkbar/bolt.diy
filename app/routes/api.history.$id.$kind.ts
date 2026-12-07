@@ -1,7 +1,9 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { getBlob, putBlob, type BlobKind } from '~/lib/.server/history/blobs';
 import { getChat } from '~/lib/.server/history/chats';
-import { notFound, withHistory } from '~/lib/.server/history/http';
+import { notFound, readBody, withHistory } from '~/lib/.server/history/http';
+
+const MAX_BYTES: Record<BlobKind, number> = { snapshot: 160 * 1024 * 1024, git: 55 * 1024 * 1024 };
 
 const isKind = (kind: string | undefined): kind is BlobKind => kind === 'snapshot' || kind === 'git';
 
@@ -12,7 +14,9 @@ export const loader = (args: LoaderFunctionArgs) =>
     const blob = chat && (await getBlob(env, chat.id, kind as BlobKind));
 
     return blob
-      ? new Response(await blob.arrayBuffer(), { headers: { 'Content-Type': 'application/octet-stream' } })
+      ? new Response(await blob.arrayBuffer(), {
+          headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'private, no-store' },
+        })
       : notFound();
   });
 
@@ -30,7 +34,8 @@ export const action = (args: ActionFunctionArgs) =>
       return notFound();
     }
 
-    await putBlob(env, chat.id, kind as BlobKind, await args.request.arrayBuffer());
+    const body = await readBody(args.request, MAX_BYTES[kind as BlobKind]);
+    await putBlob(env, chat.id, kind as BlobKind, body);
 
     return Response.json({ ok: true });
   });

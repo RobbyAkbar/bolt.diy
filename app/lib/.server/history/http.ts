@@ -23,7 +23,7 @@ export async function withHistory(
     }
 
     // Concurrent create lost the check-then-insert race on a unique index.
-    if (error instanceof Error && /unique/i.test(error.message)) {
+    if (error instanceof Error && /UNIQUE constraint failed/.test(error.message)) {
       return Response.json({ error: 'conflict, retry' }, { status: 409 });
     }
 
@@ -31,10 +31,52 @@ export async function withHistory(
   }
 }
 
+export const MAX_JSON_BYTES = 4 * 1024 * 1024;
+
+/* Shared Node/miniflare process: refuse unknown or oversized bodies before buffering them. Throws PayloadTooLargeError (413). */
+export async function readBody(request: Request, limit: number): Promise<ArrayBuffer> {
+  const length = Number(request.headers.get('Content-Length'));
+
+  if (!request.headers.has('Content-Length') || !(length <= limit)) {
+    throw new PayloadTooLargeError();
+  }
+
+  const body = await request.arrayBuffer();
+
+  if (body.byteLength > limit) {
+    throw new PayloadTooLargeError();
+  }
+
+  return body;
+}
+
 export async function readJson<T>(request: Request): Promise<T | null> {
+  const body = await readBody(request, MAX_JSON_BYTES);
+
   try {
-    return (await request.json()) as T;
+    return JSON.parse(new TextDecoder().decode(body)) as T;
   } catch {
     return null;
   }
+}
+
+export const isPlainObject = (value: unknown): value is Record<string, any> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isString = (value: unknown) => typeof value === 'string';
+
+const fieldChecks: Record<string, (value: unknown) => boolean> = {
+  messages: Array.isArray,
+  description: isString,
+  urlId: isString,
+  importKey: isString,
+  metadata: isPlainObject,
+  timestamp: (value) => isString(value) && !Number.isNaN(Date.parse(value as string)),
+  baseRevision: Number.isFinite,
+};
+
+/** 400 response for the first present-but-malformed known field, or null when the body is well shaped. */
+export function invalidFields(body: Record<string, unknown>): Response | null {
+  const bad = Object.keys(fieldChecks).find((key) => body[key] !== undefined && !fieldChecks[key](body[key]));
+  return bad ? Response.json({ error: `invalid ${bad}` }, { status: 400 }) : null;
 }

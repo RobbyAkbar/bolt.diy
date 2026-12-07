@@ -474,6 +474,35 @@ describe('useChatHistory chat switching', () => {
     }
   });
 
+  it('does not re-zip an unchanged .git that is over the cap', async () => {
+    vi.mocked(isServerHistory).mockReturnValue(true);
+    vi.mocked(fillBinaryContents).mockResolvedValue({ files: {}, skipped: [] });
+    vi.mocked(gitStateHash).mockResolvedValue('big');
+    vi.mocked(captureGitArchive).mockClear().mockResolvedValue({ tooLarge: true, hash: 'big' });
+
+    try {
+      routeId = undefined;
+
+      const useChatHistory = await importHook();
+      const { result } = renderHook(() => useChatHistory());
+      await waitFor(() => expect(result.current.ready).toBe(true));
+
+      const save = (id: string) =>
+        act(async () => {
+          await result.current.storeMessageHistory([
+            { id, role: 'assistant', content: 'built', parts: [{ type: 'text', text: 'built' }] } as any,
+          ]);
+        });
+
+      await save('big-1');
+      await save('big-2');
+      expect(captureGitArchive).toHaveBeenCalledTimes(1);
+      expect(setGitArchive).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(isServerHistory).mockReturnValue(false);
+    }
+  });
+
   it('does not autosave the chat being left while the workbench switches to another chat', async () => {
     vi.mocked(isServerHistory).mockReturnValue(true);
     vi.mocked(fillBinaryContents).mockResolvedValue({ files: {}, skipped: [] });

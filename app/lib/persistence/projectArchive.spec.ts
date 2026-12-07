@@ -167,7 +167,7 @@ describe('projectArchive', () => {
     expect(await gitStateHash(fs, WORKDIR)).toBeNull();
   });
 
-  it("captureGitArchive returns 'too-large' above 50 MB", async () => {
+  it('captureGitArchive returns tooLarge with the state hash above 50 MB', async () => {
     // Random bytes do not compress, so the zip stays above the cap.
     const noise = new Uint8Array(MAX_GIT_ARCHIVE + 1024);
 
@@ -177,14 +177,14 @@ describe('projectArchive', () => {
 
     const { fs } = memoryFs({ ...gitRepo, '.git/objects/pack/big.pack': noise });
 
-    expect(await captureGitArchive(fs, WORKDIR)).toBe('too-large');
+    expect(await captureGitArchive(fs, WORKDIR)).toEqual({ tooLarge: true, hash: await gitStateHash(fs, WORKDIR) });
   }, 30_000); // deflating 50 MB takes ~3 s alone, longer under the full parallel suite
 
   it('capture then restore recreates .git/HEAD and refs byte-identical', async () => {
     const source = memoryFs(gitRepo);
     const archive = await captureGitArchive(source.fs, WORKDIR);
 
-    if (!archive || archive === 'too-large') {
+    if (!archive || 'tooLarge' in archive) {
       throw new Error('expected an archive');
     }
 
@@ -215,7 +215,7 @@ describe('projectArchive', () => {
   it('works when readdir of a missing path returns [] instead of throwing', async () => {
     const archive = await captureGitArchive(memoryFs(gitRepo).fs, WORKDIR);
 
-    if (!archive || archive === 'too-large') {
+    if (!archive || 'tooLarge' in archive) {
       throw new Error('expected an archive');
     }
 
@@ -229,7 +229,7 @@ describe('projectArchive', () => {
   it('restoreGitArchive removes a partly written .git when a write fails', async () => {
     const archive = await captureGitArchive(memoryFs(gitRepo).fs, WORKDIR);
 
-    if (!archive || archive === 'too-large') {
+    if (!archive || 'tooLarge' in archive) {
       throw new Error('expected an archive');
     }
 
@@ -243,7 +243,7 @@ describe('projectArchive', () => {
   it('restoreGitArchive does nothing when .git already exists', async () => {
     const archive = await captureGitArchive(memoryFs(gitRepo).fs, WORKDIR);
 
-    if (!archive || archive === 'too-large') {
+    if (!archive || 'tooLarge' in archive) {
       throw new Error('expected an archive');
     }
 

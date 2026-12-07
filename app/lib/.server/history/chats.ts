@@ -113,14 +113,14 @@ export async function createChat(
     timestamp?: string;
     importKey?: string;
   },
-): Promise<ServerChat> {
+): Promise<ServerChat & { existed?: boolean }> {
   await ensureHistorySchema(env.db);
 
   if (input.importKey) {
     const existing = await findByImportKey(env, input.importKey);
 
     if (existing) {
-      return toChat(existing);
+      return { ...toChat(existing), existed: true };
     }
   }
 

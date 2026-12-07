@@ -22,7 +22,10 @@ export interface Chat {
  */
 export async function getAllChats(db: HistoryDb): Promise<Chat[]> {
   if (isServerHistory(db)) {
-    // The list carries no messages; callers here (export, stats, Data tab) need them.
+    /*
+     * The list carries no messages; callers here (export, stats, Data tab) need them.
+     * shortcut: one request per chat; add a bulk export endpoint if exports get slow.
+     */
     const chats = await Promise.all((await getAll(db)).map((summary) => getMessagesByIdRaw(db, summary.id)));
     return chats.filter(Boolean);
   }

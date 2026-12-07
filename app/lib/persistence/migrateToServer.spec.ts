@@ -30,9 +30,11 @@ const server = { kind: 'server', userId: 'u1' } as const;
 const store = new Map<string, string>();
 const fetchMock = vi.fn();
 
-const ok = (id: string) => new Response(JSON.stringify({ id, urlId: id, revision: 1 }), { status: 200 });
+const ok = (id: string, existed?: boolean) =>
+  new Response(JSON.stringify({ id, urlId: id, revision: 1, existed }), { status: 200 });
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.mocked((await import('./db')).setSnapshot).mockClear();
   store.clear();
   fetchMock.mockReset();
   getAll.mockReset().mockResolvedValue(chats);
@@ -67,6 +69,15 @@ describe('migrateBrowserHistory', () => {
     fetchMock.mockReset().mockImplementation(async (_u, init) => ok(JSON.parse(init.body).urlId));
     await migrateBrowserHistory(server);
     expect(bodies()).toEqual(['a:t1', 'b:t2']);
+  });
+
+  it('a rerun does not overwrite the snapshot of a chat the server already had', async () => {
+    const { migrateBrowserHistory } = await import('./migrateToServer');
+    const db = await import('./db');
+    fetchMock.mockImplementation(async (_u, init) => ok(JSON.parse(init.body).urlId, true));
+
+    expect(await migrateBrowserHistory(server)).toEqual({ migrated: 2, failed: 0 });
+    expect(db.setSnapshot).not.toHaveBeenCalled();
   });
 
   it('skips when the marker belongs to another user', async () => {
