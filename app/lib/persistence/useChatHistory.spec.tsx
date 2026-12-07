@@ -28,7 +28,7 @@ vi.mock('~/lib/stores/workbench', () => ({
   workbenchStore: {
     resetWorkbench,
     waitForExecutionQueue,
-    files: { get: () => ({}), set: setFiles },
+    files: { get: () => ({}), set: setFiles, listen: () => () => undefined },
     firstArtifact: undefined,
   },
 }));
