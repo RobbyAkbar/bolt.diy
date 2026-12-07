@@ -1,8 +1,10 @@
+import { useStore } from '@nanostores/react';
 import { generateId, type UIMessage } from 'ai';
 import { atom } from 'nanostores';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useLoaderData, useNavigate, useParams, useSearchParams, type NavigateFunction } from 'react-router';
 import { toast } from 'react-toastify';
+import { startAutoSnapshot } from './autoSnapshot';
 import { getCachedMessages, getCachedSnapshot, invalidateChatCache } from './chatCache';
 import { createChatSaveQueue } from './chatSaveQueue';
 import {
@@ -106,6 +108,10 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
   const messageHistoryGenerationRef = useRef(0);
   const persistenceRouteRef = useRef(mixedId);
   const persistenceMountedRef = useRef(false);
+
+  // Last stored message and summary of the open chat, for autosaves made outside an AI response.
+  const lastStoredRef = useRef<{ chatId: string; messageId: string; summary?: string } | undefined>(undefined);
+  const openChatId = useStore(chatId);
 
   useLayoutEffect(() => {
     persistenceMountedRef.current = true;
@@ -369,6 +375,11 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
             setUrlId(storedMessages.urlId);
             description.set(storedMessages.description);
             chatId.set(storedMessages.id);
+
+            const lastLoaded = storedMessages.messages[storedMessages.messages.length - 1];
+            lastStoredRef.current = lastLoaded
+              ? { chatId: storedMessages.id, messageId: lastLoaded.id, summary }
+              : undefined;
             chatMetadata.set(storedMessages.metadata);
           } else {
             navigate('/', { replace: true });
@@ -535,6 +546,27 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
     },
     [db],
   );
+
+  useEffect(() => {
+    if (!db || !isServerHistory(db) || !openChatId) {
+      return undefined;
+    }
+
+    return startAutoSnapshot({
+      save: async () => {
+        const last = lastStoredRef.current;
+
+        if (last?.chatId === openChatId) {
+          await takeSnapshot(openChatId, last.messageId, workbenchStore.files.get(), last.summary);
+        }
+      },
+      subscribeFiles: (cb) => workbenchStore.files.listen(cb),
+      gitHash: async () => {
+        const container = await runtime;
+        return gitStateHash(container.fs, container.workdir);
+      },
+    });
+  }, [openChatId, takeSnapshot]);
 
   const restoreSnapshot = useCallback(
     async (snapshot?: Snapshot, isCurrentLoad: () => boolean = () => true, chatRecordId?: string) => {
@@ -798,6 +830,12 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
          * cache as soon as it commits even when this job is now stale.
          */
         invalidateChatCache(finalChatId);
+        lastStoredRef.current = {
+          chatId: finalChatId,
+          messageId: messages[messages.length - 1].id,
+          summary:
+            chatSummary ?? (lastStoredRef.current?.chatId === finalChatId ? lastStoredRef.current.summary : undefined),
+        };
 
         if (urlId) {
           invalidateChatCache(urlId);
