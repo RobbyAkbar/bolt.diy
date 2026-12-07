@@ -68,6 +68,17 @@ describe('APIKeyManager', () => {
     expect(mocks.setSecureCookie).not.toHaveBeenCalled();
   });
 
+  it('blank key is not saved', async () => {
+    const { container } = renderManager();
+    fireEvent.click(screen.getByText('Replace'));
+    fireEvent.change(container.querySelector('input[type="password"]')!, { target: { value: '   ' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('Save API Key'));
+    });
+    expect(mocks.saveSecret).not.toHaveBeenCalled();
+    expect(container.querySelector('input[type="password"]')).toBeTruthy();
+  });
+
   it('Delete removes the key from the account', async () => {
     secretsStore.set({ OpenAI: { last4: 'a1b2', unreadable: false, updatedAt: 'x' } });
     renderManager();

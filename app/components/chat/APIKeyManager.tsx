@@ -108,6 +108,10 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
 
   const handleSave = async () => {
     if (serverActive) {
+      if (!tempKey.trim()) {
+        return;
+      }
+
       try {
         await saveSecret(provider.name, tempKey);
       } catch {

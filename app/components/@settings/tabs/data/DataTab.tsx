@@ -2,10 +2,10 @@ import { useStore } from '@nanostores/react';
 import { motion } from 'framer-motion';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { toast } from 'react-toastify';
+import { deleteAllApiKeys } from './deleteAllApiKeys';
 import { Button } from '~/components/ui/Button';
 import { Card, CardHeader, CardTitle, CardDescription, CardFooter } from '~/components/ui/Card';
 import { ConfirmationDialog, SelectionDialog } from '~/components/ui/Dialog';
-import { removeSecureCookie } from '~/lib/api/secure-cookies';
 import { useDataOperations } from '~/lib/hooks/useDataOperations';
 import { getAllChats, type Chat } from '~/lib/persistence/chats';
 import { openDatabase, type HistoryDb } from '~/lib/persistence/db';
@@ -202,11 +202,12 @@ export function DataTab() {
     handleResetChats().finally(() => setIsDeleting(false));
   }, [handleResetChats]);
 
-  const handleDeleteAllAPIKeys = useCallback(() => {
-    removeSecureCookie('apiKeys', { path: '/' });
+  const handleDeleteAllAPIKeys = useCallback(async () => {
     setShowDeleteAPIKeysConfirm(false);
-    toast.success('All saved API keys were deleted');
-    window.location.reload();
+
+    if (await deleteAllApiKeys()) {
+      window.location.reload();
+    }
   }, []);
 
   return (
