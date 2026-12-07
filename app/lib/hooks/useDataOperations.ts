@@ -4,7 +4,7 @@ import { toast } from 'react-toastify';
 import { setSecureCookie } from '~/lib/api/secure-cookies';
 import { useIndexedDB } from '~/lib/hooks/useIndexedDB';
 import { getAllChats, getChatById, saveChat } from '~/lib/persistence/chats';
-import type { HistoryDb } from '~/lib/persistence/db';
+import { deleteById, isServerHistory, type HistoryDb } from '~/lib/persistence/db';
 import { ImportExportService } from '~/lib/services/importExportService';
 
 interface UseDataOperationsProps {
@@ -594,7 +594,10 @@ export function useDataOperations({
         showProgress('Preparing database transaction', 70);
 
         const currentChats = await ImportExportService.exportAllChats(db);
-        setLastOperation({ type: 'import-chats', data: { previous: currentChats } });
+
+        // Filled as chats are saved, so a partial import can still be undone.
+        const importedIds: string[] = [];
+        setLastOperation({ type: 'import-chats', data: { previous: currentChats, importedIds } });
 
         // Step 5: Import chats
         showProgress(`Importing ${validatedChats.length} chats`, 80);
@@ -602,7 +605,7 @@ export function useDataOperations({
         let processed = 0;
 
         for (const chat of validatedChats) {
-          await saveChat(db, chat);
+          importedIds.push(await saveChat(db, chat));
           processed++;
 
           if (processed % 5 === 0 || processed === validatedChats.length) {
@@ -1051,12 +1054,22 @@ export function useDataOperations({
         }
 
         case 'import-chats': {
-          // Delete imported chats and restore previous state
-          await ImportExportService.deleteAllChats(db);
+          if (isServerHistory(db)) {
+            /*
+             * Delete only what the import created: deleting a server chat also deletes its snapshot and git
+             * archive, which re-creating the previous chats could not bring back.
+             */
+            for (const id of lastOperation.data.importedIds) {
+              await deleteById(db, id);
+            }
+          } else {
+            // Delete imported chats and restore previous state
+            await ImportExportService.deleteAllChats(db);
 
-          // Reimport previous chats
-          for (const chat of lastOperation.data.previous.chats) {
-            await saveChat(db, chat);
+            // Reimport previous chats
+            for (const chat of lastOperation.data.previous.chats) {
+              await saveChat(db, chat);
+            }
           }
 
           // Dismiss progress toast before showing success toast
@@ -1094,6 +1107,17 @@ export function useDataOperations({
         }
 
         case 'reset-chats': {
+          // The reset already deleted the server chats' snapshots and git archives; re-creating messages alone would mislead.
+          if (isServerHistory(db)) {
+            toast.dismiss('progress-toast');
+            toast.error('Undo is not available for server-stored chats.', {
+              position: 'bottom-right',
+              autoClose: 3000,
+            });
+
+            break;
+          }
+
           // Restore previous chats
           for (const chat of lastOperation.data.previous.chats) {
             await saveChat(db, chat);

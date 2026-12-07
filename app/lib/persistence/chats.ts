@@ -82,14 +82,14 @@ export async function getChatById(db: HistoryDb, id: string): Promise<Chat | nul
  * Save a chat to the database
  * @param db The IndexedDB database instance
  * @param chat The chat to save
- * @returns A promise that resolves when the chat is saved
+ * @returns A promise that resolves to the saved chat's id (a new id on the server)
  */
-export async function saveChat(db: HistoryDb, chat: Chat): Promise<void> {
+export async function saveChat(db: HistoryDb, chat: Chat): Promise<string> {
   if (isServerHistory(db)) {
     // Imports become new server chats; the server assigns the id and a unique urlId.
     const { messages, urlId, description, metadata, timestamp } = chat;
 
-    return server.createChat({ messages, urlId, description, metadata, timestamp }).then(() => undefined);
+    return (await server.createChat({ messages, urlId, description, metadata, timestamp })).id;
   }
 
   return new Promise((resolve, reject) => {
@@ -98,7 +98,7 @@ export async function saveChat(db: HistoryDb, chat: Chat): Promise<void> {
     const request = store.put(chat);
 
     request.onsuccess = () => {
-      resolve();
+      resolve(chat.id);
     };
 
     request.onerror = () => {

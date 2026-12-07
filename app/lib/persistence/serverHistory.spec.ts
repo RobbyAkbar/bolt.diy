@@ -83,6 +83,7 @@ describe('openDatabase', () => {
 
     expect(await db.openDatabase()).toBeUndefined();
     expect(open).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith('History unavailable — not signed in.');
   });
 });
 
