@@ -34,8 +34,12 @@ export async function migrateBrowserHistory(
       try {
         const { id, existed } = await server.importChat(chat, `${chat.id}:${chat.timestamp}`);
 
-        // An existing chat came from an earlier run; its server snapshot may be newer than this browser's.
-        const snapshot = existed ? undefined : await getSnapshot(idb, chat.id);
+        /*
+         * An existing chat came from an earlier run: keep its server snapshot (may be newer), but retry
+         * the upload when that run failed before storing one.
+         */
+        const snapshot =
+          existed && (await server.getBlob(id, 'snapshot')) ? undefined : await getSnapshot(idb, chat.id);
 
         if (snapshot) {
           await setSnapshot(serverDb, id, snapshot);

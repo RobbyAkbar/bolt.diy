@@ -71,12 +71,28 @@ describe('migrateBrowserHistory', () => {
     expect(bodies()).toEqual(['a:t1', 'b:t2']);
   });
 
-  it('a rerun does not overwrite the snapshot of a chat the server already had', async () => {
+  it("a rerun re-uploads an existing chat's snapshot only when the server has none", async () => {
     const { migrateBrowserHistory } = await import('./migrateToServer');
     const db = await import('./db');
-    fetchMock.mockImplementation(async (_u, init) => ok(JSON.parse(init.body).urlId, true));
 
-    expect(await migrateBrowserHistory(server)).toEqual({ migrated: 2, failed: 0 });
+    const run = async (serverHasSnapshot: boolean) => {
+      vi.mocked(db.setSnapshot).mockClear();
+      fetchMock.mockReset().mockImplementation(async (_u, init) => {
+        if (!init?.method) {
+          return serverHasSnapshot ? new Response('gz', { status: 200 }) : new Response('{}', { status: 404 });
+        }
+
+        return ok(JSON.parse(init.body).urlId, true);
+      });
+
+      expect(await migrateBrowserHistory(server)).toEqual({ migrated: 2, failed: 0 });
+      store.clear();
+    };
+
+    await run(false);
+    expect(db.setSnapshot).toHaveBeenCalledWith(server, 'a', snap);
+
+    await run(true);
     expect(db.setSnapshot).not.toHaveBeenCalled();
   });
 
