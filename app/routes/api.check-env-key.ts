@@ -1,5 +1,5 @@
 import type { LoaderFunction } from 'react-router';
-import { getApiKeysFromCookie } from '~/lib/api/cookies';
+import { getRequestCredentials } from '~/lib/.server/settings/credentials';
 import { LLMManager } from '~/lib/modules/llm/manager';
 
 export const loader: LoaderFunction = async ({ context, request }) => {
@@ -20,8 +20,7 @@ export const loader: LoaderFunction = async ({ context, request }) => {
   const envVarName = providerInstance.config.apiTokenKey;
 
   // Get API keys from cookie
-  const cookieHeader = request.headers.get('Cookie');
-  const apiKeys = getApiKeysFromCookie(cookieHeader);
+  const { apiKeys } = await getRequestCredentials(request, context);
 
   /*
    * Check API key in order of precedence:
