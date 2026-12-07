@@ -1,4 +1,5 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
+import { gzipText } from '~/lib/.server/history/blobs';
 import { copyChat, deleteChat, getChat, updateChat } from '~/lib/.server/history/chats';
 import { invalidFields, isPlainObject, notFound, readJson, withHistory } from '~/lib/.server/history/http';
 
@@ -43,7 +44,8 @@ export const action = (args: ActionFunctionArgs) =>
       }
 
       const { messages, description, metadata, baseRevision } = body;
-      const result = await updateChat(env, chat.id, { messages, description, metadata, baseRevision });
+      const messagesGz = Array.isArray(messages) ? await gzipText(JSON.stringify(messages)) : undefined;
+      const result = await updateChat(env, chat.id, { messagesGz, description, metadata, baseRevision });
 
       return result ? Response.json(result) : notFound();
     }
@@ -60,7 +62,8 @@ export const action = (args: ActionFunctionArgs) =>
       }
 
       const { description, messages, metadata } = body.copy;
-      const copy = await copyChat(env, chat.id, { description, messages, metadata });
+      const messagesGz = Array.isArray(messages) ? await gzipText(JSON.stringify(messages)) : undefined;
+      const copy = await copyChat(env, chat.id, { description, messagesGz, metadata });
 
       return copy ? Response.json(copy) : notFound();
     }

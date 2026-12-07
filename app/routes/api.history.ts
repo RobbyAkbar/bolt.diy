@@ -1,4 +1,5 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
+import { gzipText } from '~/lib/.server/history/blobs';
 import { createChat, listChats } from '~/lib/.server/history/chats';
 import { invalidFields, isPlainObject, readJson, withHistory } from '~/lib/.server/history/http';
 
@@ -23,8 +24,24 @@ export async function action(args: ActionFunctionArgs) {
       return invalid;
     }
 
-    const { messages, urlId, description, metadata, timestamp, importKey } = body as Parameters<typeof createChat>[1];
+    const { messages, urlId, description, metadata, timestamp, importKey } = body as {
+      messages: unknown[];
+      urlId?: string;
+      description?: string;
+      metadata?: any;
+      timestamp?: string;
+      importKey?: string;
+    };
 
-    return Response.json(await createChat(env, { messages, urlId, description, metadata, timestamp, importKey }));
+    return Response.json(
+      await createChat(env, {
+        messagesGz: await gzipText(JSON.stringify(messages)),
+        urlId,
+        description,
+        metadata,
+        timestamp,
+        importKey,
+      }),
+    );
   });
 }

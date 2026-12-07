@@ -1,21 +1,15 @@
-import type { UIMessage } from 'ai';
-import { copyBlobs, deleteBlobs } from './blobs';
+import { copyBlobs, deleteChatObjects, getMessagesObject, gzipText, pruneMessages, putMessages } from './blobs';
 import { ensureHistorySchema, type HistoryEnv } from './users';
 import type { IChatMetadata } from '~/lib/persistence/db';
 
-export type ServerChat = {
+export type ChatSummary = {
   id: string;
   urlId: string;
   description?: string;
   metadata?: IChatMetadata;
-  messages: UIMessage[];
   timestamp: string;
   revision: number;
 };
-export type ChatSummary = Omit<ServerChat, 'messages'>;
-
-// D1 rows cap near 2 MB; leave room for the other columns.
-const MAX_MESSAGES_BYTES = 1_800_000;
 
 export class PayloadTooLargeError extends Error {
   constructor() {
@@ -29,7 +23,8 @@ type Row = {
   url_id: string;
   description: string | null;
   metadata: string | null;
-  messages?: string;
+  messages: string | null;
+  messages_key: string | null;
   timestamp: string;
   revision: number;
 };
@@ -45,20 +40,25 @@ const toSummary = (row: Row): ChatSummary => ({
   revision: row.revision,
 });
 
-const toChat = (row: Row): ServerChat => ({ ...toSummary(row), messages: JSON.parse(row.messages!) });
-
-function serializeMessages(messages: UIMessage[]): string {
-  const json = JSON.stringify(messages);
-
-  if (new TextEncoder().encode(json).length > MAX_MESSAGES_BYTES) {
-    throw new PayloadTooLargeError();
-  }
-
-  return json;
-}
-
 const findByImportKey = (env: HistoryEnv, importKey: string) =>
   env.db.prepare('SELECT * FROM chats WHERE user_id = ? AND import_key = ?').bind(env.userId, importKey).first<Row>();
+
+async function findRow(env: HistoryEnv, idOrUrlId: string): Promise<Row | null> {
+  await ensureHistorySchema(env.db);
+
+  const byId = await env.db
+    .prepare('SELECT * FROM chats WHERE user_id = ? AND id = ?')
+    .bind(env.userId, idOrUrlId)
+    .first<Row>();
+
+  return (
+    byId ??
+    (await env.db
+      .prepare('SELECT * FROM chats WHERE user_id = ? AND url_id = ?')
+      .bind(env.userId, idOrUrlId)
+      .first<Row>())
+  );
+}
 
 export async function listChats(env: HistoryEnv): Promise<ChatSummary[]> {
   await ensureHistorySchema(env.db);
@@ -71,21 +71,34 @@ export async function listChats(env: HistoryEnv): Promise<ChatSummary[]> {
   return results.map(toSummary);
 }
 
-export async function getChat(env: HistoryEnv, idOrUrlId: string): Promise<ServerChat | null> {
-  await ensureHistorySchema(env.db);
+export async function getChat(env: HistoryEnv, idOrUrlId: string): Promise<ChatSummary | null> {
+  const row = await findRow(env, idOrUrlId);
 
-  const byId = await env.db
-    .prepare('SELECT * FROM chats WHERE user_id = ? AND id = ?')
-    .bind(env.userId, idOrUrlId)
-    .first<Row>();
-  const row =
-    byId ??
-    (await env.db
-      .prepare('SELECT * FROM chats WHERE user_id = ? AND url_id = ?')
-      .bind(env.userId, idOrUrlId)
-      .first<Row>());
+  return row ? toSummary(row) : null;
+}
 
-  return row ? toChat(row) : null;
+export async function readMessages(
+  env: HistoryEnv,
+  idOrUrlId: string,
+): Promise<{ body: ArrayBuffer; revision: number } | null> {
+  let row = await findRow(env, idOrUrlId);
+
+  for (let attempt = 0; row; attempt++) {
+    if (!row.messages_key) {
+      return { body: await gzipText(row.messages ?? '[]'), revision: row.revision };
+    }
+
+    const object = await getMessagesObject(env, row.messages_key);
+
+    if (object) {
+      return { body: await object.arrayBuffer(), revision: row.revision };
+    }
+
+    // A concurrent save may have flipped the pointer and pruned the old blob: re-read the row once.
+    row = attempt === 0 ? await findRow(env, row.id) : null;
+  }
+
+  return null;
 }
 
 async function uniqueUrlId(env: HistoryEnv, wanted: string): Promise<string> {
@@ -103,69 +116,68 @@ async function uniqueUrlId(env: HistoryEnv, wanted: string): Promise<string> {
   }
 }
 
-export async function createChat(
-  env: HistoryEnv,
-  input: {
-    messages: UIMessage[];
-    urlId?: string;
-    description?: string;
-    metadata?: IChatMetadata;
-    timestamp?: string;
-    importKey?: string;
-  },
-): Promise<ServerChat & { existed?: boolean }> {
+type NewChat = {
+  messagesGz?: ArrayBuffer;
+  urlId?: string;
+  description?: string;
+  metadata?: IChatMetadata;
+  timestamp?: string;
+  importKey?: string;
+};
+
+// messagesGz is optional here only so copyChat can clone a chat that has no messages.
+async function insertChat(env: HistoryEnv, input: NewChat): Promise<ChatSummary & { existed?: boolean }> {
   await ensureHistorySchema(env.db);
 
   if (input.importKey) {
     const existing = await findByImportKey(env, input.importKey);
 
     if (existing) {
-      return { ...toChat(existing), existed: true };
+      return { ...toSummary(existing), existed: true };
     }
   }
 
-  const messages = serializeMessages(input.messages);
   const id = crypto.randomUUID();
   const urlId = await uniqueUrlId(env, input.urlId || id);
   const now = new Date().toISOString();
   const timestamp = input.timestamp ?? now;
+  const key = input.messagesGz ? await putMessages(env, id, input.messagesGz) : null;
 
-  await env.db
-    .prepare(
-      'INSERT INTO chats (id, user_id, url_id, description, metadata, messages, timestamp, revision, import_key, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)',
-    )
-    .bind(
-      id,
-      env.userId,
-      urlId,
-      input.description ?? null,
-      input.metadata ? JSON.stringify(input.metadata) : null,
-      messages,
-      timestamp,
-      input.importKey ?? null,
-      now,
-    )
-    .run();
+  try {
+    await env.db
+      .prepare(
+        'INSERT INTO chats (id, user_id, url_id, description, metadata, messages_key, timestamp, revision, import_key, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)',
+      )
+      .bind(
+        id,
+        env.userId,
+        urlId,
+        input.description ?? null,
+        input.metadata ? JSON.stringify(input.metadata) : null,
+        key,
+        timestamp,
+        input.importKey ?? null,
+        now,
+      )
+      .run();
+  } catch (error) {
+    await pruneMessages(env, id, null);
+    throw error;
+  }
 
-  return {
-    id,
-    urlId,
-    description: input.description,
-    metadata: input.metadata,
-    messages: input.messages,
-    timestamp,
-    revision: 1,
-  };
+  return { id, urlId, description: input.description, metadata: input.metadata, timestamp, revision: 1 };
 }
+
+export const createChat = (env: HistoryEnv, input: NewChat & { messagesGz: ArrayBuffer }) => insertChat(env, input);
 
 export async function updateChat(
   env: HistoryEnv,
   id: string,
-  patch: { messages?: UIMessage[]; description?: string; metadata?: IChatMetadata; baseRevision: number },
-): Promise<{ chat: ServerChat; conflict: boolean } | null> {
+  patch: { messagesGz?: ArrayBuffer; description?: string; metadata?: IChatMetadata; baseRevision: number },
+): Promise<{ chat: ChatSummary; conflict: boolean } | null> {
   await ensureHistorySchema(env.db);
 
-  const messages = patch.messages ? serializeMessages(patch.messages) : null;
+  const key = patch.messagesGz ? await putMessages(env, id, patch.messagesGz) : null;
 
   /*
    * One atomic statement: the revision is bumped in SQL so concurrent saves cannot both claim the same one.
@@ -173,30 +185,36 @@ export async function updateChat(
    */
   const row = await env.db
     .prepare(
-      'UPDATE chats SET description = COALESCE(?, description), metadata = COALESCE(?, metadata), messages = COALESCE(?, messages), revision = revision + 1, updated_at = ? WHERE user_id = ? AND id = ? RETURNING *',
+      'UPDATE chats SET description = COALESCE(?, description), metadata = COALESCE(?, metadata), messages_key = COALESCE(?, messages_key), messages = CASE WHEN ? IS NULL THEN messages ELSE NULL END, revision = revision + 1, updated_at = ? WHERE user_id = ? AND id = ? RETURNING *',
     )
     .bind(
       patch.description ?? null,
       patch.metadata ? JSON.stringify(patch.metadata) : null,
-      messages,
+      key,
+      key,
       new Date().toISOString(),
       env.userId,
       id,
     )
     .first<Row>();
 
-  return row ? { chat: toChat(row), conflict: row.revision - 1 !== patch.baseRevision } : null;
+  if (key) {
+    // No row means the chat was deleted meanwhile: drop what we just wrote.
+    await pruneMessages(env, id, row?.messages_key ?? null);
+  }
+
+  return row ? { chat: toSummary(row), conflict: !!key && row.revision - 1 !== patch.baseRevision } : null;
 }
 
 export async function deleteChat(env: HistoryEnv, id: string): Promise<boolean> {
-  const current = await getChat(env, id);
+  const current = await findRow(env, id);
 
   if (!current || current.id !== id) {
     return false;
   }
 
   await env.db.prepare('DELETE FROM chats WHERE user_id = ? AND id = ?').bind(env.userId, id).run();
-  await deleteBlobs(env, id);
+  await deleteChatObjects(env, id);
 
   return true;
 }
@@ -204,18 +222,26 @@ export async function deleteChat(env: HistoryEnv, id: string): Promise<boolean> 
 export async function copyChat(
   env: HistoryEnv,
   id: string,
-  input: { description: string; messages?: UIMessage[]; metadata?: IChatMetadata },
-): Promise<ServerChat | null> {
-  const source = await getChat(env, id);
+  input: { description: string; messagesGz?: ArrayBuffer; metadata?: IChatMetadata },
+): Promise<ChatSummary | null> {
+  const source = await findRow(env, id);
 
   if (!source || source.id !== id) {
     return null;
   }
 
-  const copy = await createChat(env, {
-    messages: input.messages ?? source.messages,
+  let messagesGz = input.messagesGz;
+
+  if (!messagesGz && source.messages_key) {
+    messagesGz = await (await getMessagesObject(env, source.messages_key))?.arrayBuffer();
+  } else if (!messagesGz && source.messages) {
+    messagesGz = await gzipText(source.messages);
+  }
+
+  const copy = await insertChat(env, {
+    messagesGz,
     description: input.description,
-    metadata: input.metadata ?? source.metadata,
+    metadata: input.metadata ?? toSummary(source).metadata,
   });
   await copyBlobs(env, id, copy.id);
 

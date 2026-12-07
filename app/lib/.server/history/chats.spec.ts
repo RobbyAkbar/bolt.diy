@@ -1,75 +1,220 @@
 import type { UIMessage } from 'ai';
 import { describe, expect, it } from 'vitest';
-import { getBlob, putBlob } from './blobs';
-import { copyChat, createChat, deleteChat, getChat, PayloadTooLargeError, updateChat } from './chats';
+import { getBlob, gzipText, messagesPrefix, putBlob } from './blobs';
+import { copyChat, createChat, deleteChat, getChat, readMessages, updateChat } from './chats';
 import { createTestR2 } from './test-r2';
 import type { HistoryEnv } from './users';
 import { createTestD1 } from '~/lib/.server/usage/test-d1';
 
 const msgs = (text = 'hi'): UIMessage[] => [{ id: 'm1', role: 'user', parts: [{ type: 'text', text }] }];
+const gz = (m: UIMessage[]) => gzipText(JSON.stringify(m));
 
 function setup() {
   const db = createTestD1();
   const blobs = createTestR2();
   const as = (userId: string): HistoryEnv => ({ db, blobs, userId });
 
-  return { alice: as('alice'), bob: as('bob') };
+  return { db, blobs, alice: as('alice'), bob: as('bob') };
 }
 
 const bytes = (n: number) => new TextEncoder().encode('x'.repeat(n)).buffer as ArrayBuffer;
 
+async function read(env: HistoryEnv, id: string): Promise<UIMessage[] | null> {
+  const res = await readMessages(env, id);
+
+  if (!res) {
+    return null;
+  }
+
+  const stream = new Blob([res.body]).stream().pipeThrough(new DecompressionStream('gzip'));
+
+  return JSON.parse(await new Response(stream).text());
+}
+
+const keysUnder = async (env: HistoryEnv, chatId: string) =>
+  (await env.blobs.list({ prefix: messagesPrefix(env.userId, chatId) })).objects.map((o) => o.key);
+
+const mk = async (env: HistoryEnv, m = msgs(), extra: { urlId?: string; importKey?: string } = {}) =>
+  createChat(env, { messagesGz: await gz(m), ...extra });
+
 describe('server chat store', () => {
   it('createChat suffixes colliding urlIds per user', async () => {
     const { alice, bob } = setup();
-    expect((await createChat(alice, { messages: msgs(), urlId: 'app' })).urlId).toBe('app');
-    expect((await createChat(alice, { messages: msgs(), urlId: 'app' })).urlId).toBe('app-2');
-    expect((await createChat(bob, { messages: msgs(), urlId: 'app' })).urlId).toBe('app');
+    expect((await mk(alice, msgs(), { urlId: 'app' })).urlId).toBe('app');
+    expect((await mk(alice, msgs(), { urlId: 'app' })).urlId).toBe('app-2');
+    expect((await mk(bob, msgs(), { urlId: 'app' })).urlId).toBe('app');
   });
 
-  it("bob cannot get, update, delete or copy alice's chat", async () => {
+  it("bob cannot get, update, delete, copy or read alice's chat", async () => {
     const { alice, bob } = setup();
-    const chat = await createChat(alice, { messages: msgs() });
+    const chat = await mk(alice);
     expect(await getChat(bob, chat.id)).toBeNull();
     expect(await updateChat(bob, chat.id, { baseRevision: 1, description: 'x' })).toBeNull();
     expect(await deleteChat(bob, chat.id)).toBe(false);
     expect(await copyChat(bob, chat.id, { description: 'x' })).toBeNull();
+    expect(await readMessages(bob, chat.id)).toBeNull();
     expect(await getChat(alice, chat.id)).not.toBeNull();
   });
 
-  it('updateChat increments revision and flags conflict on stale baseRevision', async () => {
-    const { alice } = setup();
-    const chat = await createChat(alice, { messages: msgs() });
-    expect(chat.revision).toBe(1);
-
-    const first = await updateChat(alice, chat.id, { baseRevision: 1, messages: msgs('two') });
-    expect(first).toMatchObject({ conflict: false, chat: { revision: 2 } });
-
-    const second = await updateChat(alice, chat.id, { baseRevision: 1, description: 'd' });
-    expect(second).toMatchObject({ conflict: true, chat: { revision: 3, description: 'd' } });
-    expect((await getChat(alice, chat.id))?.messages).toEqual(msgs('two'));
+  it('create stores messages as a blob and leaves the column NULL', async () => {
+    const { db, alice } = setup();
+    const chat = await mk(alice, msgs('blob'));
+    const row = await db.prepare('SELECT messages, messages_key FROM chats WHERE id = ?').bind(chat.id).first<any>();
+    expect(row.messages).toBeNull();
+    expect(row.messages_key).toBeTruthy();
+    expect(await alice.blobs.get(row.messages_key)).not.toBeNull();
+    expect(await read(alice, chat.id)).toEqual(msgs('blob'));
   });
 
-  it('createChat with an existing importKey returns the existing chat', async () => {
+  it('update swaps the pointer and prunes the old blob', async () => {
     const { alice } = setup();
-    const a = await createChat(alice, { messages: msgs(), importKey: 'k' });
-    const b = await createChat(alice, { messages: msgs('other'), importKey: 'k' });
-    expect(b.id).toBe(a.id);
-    expect(b.messages).toEqual(msgs());
+    const chat = await mk(alice);
+    await updateChat(alice, chat.id, { baseRevision: 1, messagesGz: await gz(msgs('two')) });
+    expect(await keysUnder(alice, chat.id)).toHaveLength(1);
+    expect(await read(alice, chat.id)).toEqual(msgs('two'));
   });
 
-  it('deleteChat removes both blobs', async () => {
+  it('an orphan from a lost race is pruned on the next save', async () => {
     const { alice } = setup();
-    const chat = await createChat(alice, { messages: msgs() });
+    const chat = await mk(alice);
+    await alice.blobs.put(`${messagesPrefix('alice', chat.id)}orphan.json.gz`, await gz(msgs('lost')));
+    await updateChat(alice, chat.id, { baseRevision: 1, messagesGz: await gz(msgs('two')) });
+    expect(await keysUnder(alice, chat.id)).toHaveLength(1);
+    expect(await read(alice, chat.id)).toEqual(msgs('two'));
+  });
+
+  it('update on a deleted chat returns null and leaves no blob', async () => {
+    const { alice } = setup();
+    const chat = await mk(alice);
+    await deleteChat(alice, chat.id);
+    expect(await updateChat(alice, chat.id, { baseRevision: 1, messagesGz: await gz(msgs('x')) })).toBeNull();
+    expect((await alice.blobs.list()).objects).toHaveLength(0);
+  });
+
+  it('metadata-only update keeps messages and never reports conflict', async () => {
+    const { alice } = setup();
+    const chat = await mk(alice, msgs('keep'));
+    await updateChat(alice, chat.id, { baseRevision: 1, description: 'a' });
+
+    const res = await updateChat(alice, chat.id, { baseRevision: 1, description: 'd' });
+    expect(res).toMatchObject({ conflict: false, chat: { revision: 3, description: 'd' } });
+    expect(await read(alice, chat.id)).toEqual(msgs('keep'));
+  });
+
+  it('update with messages and stale baseRevision reports conflict', async () => {
+    const { alice } = setup();
+    const chat = await mk(alice);
+    expect(await updateChat(alice, chat.id, { baseRevision: 1, messagesGz: await gz(msgs('2')) })).toMatchObject({
+      conflict: false,
+      chat: { revision: 2 },
+    });
+    expect(await updateChat(alice, chat.id, { baseRevision: 1, messagesGz: await gz(msgs('3')) })).toMatchObject({
+      conflict: true,
+      chat: { revision: 3 },
+    });
+  });
+
+  it('legacy row reads through readMessages and moves on its next save', async () => {
+    const { db, alice } = setup();
+    await getChat(alice, 'warm');
+    await db
+      .prepare(
+        "INSERT INTO chats (id, user_id, url_id, messages, timestamp, revision, updated_at) VALUES ('L', 'alice', 'L', ?, 't', 1, 't')",
+      )
+      .bind(JSON.stringify(msgs('old')))
+      .run();
+    expect(await read(alice, 'L')).toEqual(msgs('old'));
+
+    await updateChat(alice, 'L', { baseRevision: 1, messagesGz: await gz(msgs('new')) });
+
+    const row = await db.prepare("SELECT messages, messages_key FROM chats WHERE id = 'L'").first<any>();
+    expect(row.messages).toBeNull();
+    expect(row.messages_key).toBeTruthy();
+    expect(await read(alice, 'L')).toEqual(msgs('new'));
+  });
+
+  it('chat with no messages reads as []; empty array round-trips', async () => {
+    const { db, alice } = setup();
+    await getChat(alice, 'warm');
+    await db
+      .prepare(
+        "INSERT INTO chats (id, user_id, url_id, timestamp, revision, updated_at) VALUES ('E', 'alice', 'E', 't', 1, 't')",
+      )
+      .run();
+    expect(await read(alice, 'E')).toEqual([]);
+
+    const chat = await mk(alice, []);
+    expect(await read(alice, chat.id)).toEqual([]);
+  });
+
+  it('readMessages retries once when the pointed object vanished', async () => {
+    const { alice } = setup();
+    const chat = await mk(alice, msgs('old'));
+    const realGet = alice.blobs.get.bind(alice.blobs);
+
+    let first = true;
+    alice.blobs.get = (async (key: string) => {
+      if (first) {
+        first = false;
+
+        // A concurrent save flips the pointer and prunes the old blob before this read lands.
+        await updateChat(alice, chat.id, { baseRevision: 1, messagesGz: await gz(msgs('new')) });
+      }
+
+      return realGet(key);
+    }) as typeof alice.blobs.get;
+    expect(await read(alice, chat.id)).toEqual(msgs('new'));
+  });
+
+  it('readMessages returns null when the object is gone for good', async () => {
+    const { alice } = setup();
+    const chat = await mk(alice);
+    await alice.blobs.delete(await keysUnder(alice, chat.id));
+    expect(await readMessages(alice, chat.id)).toBeNull();
+  });
+
+  it('copy without messages copies the blob bytes; copy of a legacy chat gzips the column', async () => {
+    const { db, alice } = setup();
+    const chat = await mk(alice, msgs('src'));
+    const copy = (await copyChat(alice, chat.id, { description: 'c' }))!;
+    expect(await read(alice, copy.id)).toEqual(msgs('src'));
+    expect(await keysUnder(alice, copy.id)).toHaveLength(1);
+    expect(await keysUnder(alice, chat.id)).toHaveLength(1);
+
+    await db
+      .prepare(
+        "INSERT INTO chats (id, user_id, url_id, messages, timestamp, revision, updated_at) VALUES ('L', 'alice', 'L', ?, 't', 1, 't')",
+      )
+      .bind(JSON.stringify(msgs('legacy')))
+      .run();
+
+    const legacyCopy = (await copyChat(alice, 'L', { description: 'c' }))!;
+    expect(await read(alice, legacyCopy.id)).toEqual(msgs('legacy'));
+  });
+
+  it('copy with messages uses them', async () => {
+    const { alice } = setup();
+    const chat = await mk(alice);
+    const copy = (await copyChat(alice, chat.id, { description: 'c', messagesGz: await gz(msgs('fork')) }))!;
+    expect(await read(alice, copy.id)).toEqual(msgs('fork'));
+  });
+
+  it('delete removes every object of the chat and nothing of other chats', async () => {
+    const { alice } = setup();
+    const chat = await mk(alice);
+    const other = await mk(alice);
     await putBlob(alice, chat.id, 'snapshot', bytes(3));
     await putBlob(alice, chat.id, 'git', bytes(3));
     expect(await deleteChat(alice, chat.id)).toBe(true);
     expect(await getBlob(alice, chat.id, 'snapshot')).toBeNull();
     expect(await getBlob(alice, chat.id, 'git')).toBeNull();
+    expect(await keysUnder(alice, chat.id)).toHaveLength(0);
+    expect(await keysUnder(alice, other.id)).toHaveLength(1);
   });
 
-  it('copyChat copies both blobs', async () => {
+  it('copyChat copies snapshot and git blobs', async () => {
     const { alice } = setup();
-    const chat = await createChat(alice, { messages: msgs() });
+    const chat = await mk(alice);
     await putBlob(alice, chat.id, 'snapshot', bytes(3));
     await putBlob(alice, chat.id, 'git', bytes(5));
 
@@ -80,49 +225,35 @@ describe('server chat store', () => {
     expect(await getBlob(alice, chat.id, 'git')).not.toBeNull();
   });
 
-  it('createChat throws PayloadTooLargeError above 1_800_000 bytes', async () => {
+  it('import hit returns existed and writes no blob', async () => {
     const { alice } = setup();
-    await expect(createChat(alice, { messages: msgs('x'.repeat(1_800_000)) })).rejects.toBeInstanceOf(
-      PayloadTooLargeError,
-    );
+    const a = await mk(alice, msgs(), { importKey: 'k' });
+    const before = (await alice.blobs.list()).objects.length;
+    const b = await mk(alice, msgs('other'), { importKey: 'k' });
+    expect(b).toMatchObject({ id: a.id, existed: true });
+    expect((await alice.blobs.list()).objects).toHaveLength(before);
+    expect(await read(alice, a.id)).toEqual(msgs());
   });
 
   it('concurrent updates from the same base revision: the second reports a conflict', async () => {
     const { alice } = setup();
-    const chat = await createChat(alice, { messages: msgs() });
+    const chat = await mk(alice);
 
     const [a, b] = await Promise.all([
-      updateChat(alice, chat.id, { baseRevision: 1, description: 'a' }),
-      updateChat(alice, chat.id, { baseRevision: 1, description: 'b' }),
+      updateChat(alice, chat.id, { baseRevision: 1, messagesGz: await gz(msgs('a')) }),
+      updateChat(alice, chat.id, { baseRevision: 1, messagesGz: await gz(msgs('b')) }),
     ]);
     expect([a!.chat.revision, b!.chat.revision].sort()).toEqual([2, 3]);
     expect([a!.conflict, b!.conflict].sort()).toEqual([false, true]);
+    expect(await keysUnder(alice, chat.id)).toHaveLength(1);
   });
 
-  it('measures the limit in UTF-8 bytes of the serialized messages', async () => {
+  it('a 2 MB message list saves and reads back identically', async () => {
     const { alice } = setup();
-    const overhead = new TextEncoder().encode(JSON.stringify(msgs(''))).length;
 
-    // 3-byte chars: 700k chars is well under 1.8M characters but 2.1M bytes.
-    await expect(createChat(alice, { messages: msgs('€'.repeat(700_000)) })).rejects.toBeInstanceOf(
-      PayloadTooLargeError,
-    );
-    await expect(createChat(alice, { messages: msgs('x'.repeat(1_800_000 - overhead + 1)) })).rejects.toBeInstanceOf(
-      PayloadTooLargeError,
-    );
-    await expect(createChat(alice, { messages: msgs('x'.repeat(1_800_000 - overhead)) })).resolves.toBeTruthy();
-  });
-
-  it('updateChat and copyChat throw PayloadTooLargeError on oversized messages', async () => {
-    const { alice } = setup();
-    const chat = await createChat(alice, { messages: msgs() });
-    const big = msgs('x'.repeat(1_800_000));
-    await expect(updateChat(alice, chat.id, { baseRevision: 1, messages: big })).rejects.toBeInstanceOf(
-      PayloadTooLargeError,
-    );
-    await expect(copyChat(alice, chat.id, { description: 'c', messages: big })).rejects.toBeInstanceOf(
-      PayloadTooLargeError,
-    );
-    expect((await getChat(alice, chat.id))?.revision).toBe(1);
+    // Incompressible-ish text so the blob itself is large, well over the old 1.8 MB cap.
+    const text = Array.from({ length: 2_000_000 / 8 }, (_, i) => (i * 2654435761).toString(36).padEnd(8, 'z')).join('');
+    const chat = await mk(alice, msgs(text));
+    expect(await read(alice, chat.id)).toEqual(msgs(text));
   });
 });
