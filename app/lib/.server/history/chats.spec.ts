@@ -1,0 +1,89 @@
+import type { UIMessage } from 'ai';
+import { describe, expect, it } from 'vitest';
+import { getBlob, putBlob } from './blobs';
+import { copyChat, createChat, deleteChat, getChat, PayloadTooLargeError, updateChat } from './chats';
+import { createTestR2 } from './test-r2';
+import type { HistoryEnv } from './users';
+import { createTestD1 } from '~/lib/.server/usage/test-d1';
+
+const msgs = (text = 'hi'): UIMessage[] => [{ id: 'm1', role: 'user', parts: [{ type: 'text', text }] }];
+
+function setup() {
+  const db = createTestD1();
+  const blobs = createTestR2();
+  const as = (userId: string): HistoryEnv => ({ db, blobs, userId });
+
+  return { alice: as('alice'), bob: as('bob') };
+}
+
+const bytes = (n: number) => new TextEncoder().encode('x'.repeat(n)).buffer as ArrayBuffer;
+
+describe('server chat store', () => {
+  it('createChat suffixes colliding urlIds per user', async () => {
+    const { alice, bob } = setup();
+    expect((await createChat(alice, { messages: msgs(), urlId: 'app' })).urlId).toBe('app');
+    expect((await createChat(alice, { messages: msgs(), urlId: 'app' })).urlId).toBe('app-2');
+    expect((await createChat(bob, { messages: msgs(), urlId: 'app' })).urlId).toBe('app');
+  });
+
+  it("bob cannot get, update, delete or copy alice's chat", async () => {
+    const { alice, bob } = setup();
+    const chat = await createChat(alice, { messages: msgs() });
+    expect(await getChat(bob, chat.id)).toBeNull();
+    expect(await updateChat(bob, chat.id, { baseRevision: 1, description: 'x' })).toBeNull();
+    expect(await deleteChat(bob, chat.id)).toBe(false);
+    expect(await copyChat(bob, chat.id, { description: 'x' })).toBeNull();
+    expect(await getChat(alice, chat.id)).not.toBeNull();
+  });
+
+  it('updateChat increments revision and flags conflict on stale baseRevision', async () => {
+    const { alice } = setup();
+    const chat = await createChat(alice, { messages: msgs() });
+    expect(chat.revision).toBe(1);
+
+    const first = await updateChat(alice, chat.id, { baseRevision: 1, messages: msgs('two') });
+    expect(first).toMatchObject({ conflict: false, chat: { revision: 2 } });
+
+    const second = await updateChat(alice, chat.id, { baseRevision: 1, description: 'd' });
+    expect(second).toMatchObject({ conflict: true, chat: { revision: 3, description: 'd' } });
+    expect((await getChat(alice, chat.id))?.messages).toEqual(msgs('two'));
+  });
+
+  it('createChat with an existing importKey returns the existing chat', async () => {
+    const { alice } = setup();
+    const a = await createChat(alice, { messages: msgs(), importKey: 'k' });
+    const b = await createChat(alice, { messages: msgs('other'), importKey: 'k' });
+    expect(b.id).toBe(a.id);
+    expect(b.messages).toEqual(msgs());
+  });
+
+  it('deleteChat removes both blobs', async () => {
+    const { alice } = setup();
+    const chat = await createChat(alice, { messages: msgs() });
+    await putBlob(alice, chat.id, 'snapshot', bytes(3));
+    await putBlob(alice, chat.id, 'git', bytes(3));
+    expect(await deleteChat(alice, chat.id)).toBe(true);
+    expect(await getBlob(alice, chat.id, 'snapshot')).toBeNull();
+    expect(await getBlob(alice, chat.id, 'git')).toBeNull();
+  });
+
+  it('copyChat copies both blobs', async () => {
+    const { alice } = setup();
+    const chat = await createChat(alice, { messages: msgs() });
+    await putBlob(alice, chat.id, 'snapshot', bytes(3));
+    await putBlob(alice, chat.id, 'git', bytes(5));
+
+    const copy = (await copyChat(alice, chat.id, { description: 'copy' }))!;
+    expect(copy.id).not.toBe(chat.id);
+    expect((await (await getBlob(alice, copy.id, 'snapshot'))!.arrayBuffer()).byteLength).toBe(3);
+    expect((await (await getBlob(alice, copy.id, 'git'))!.arrayBuffer()).byteLength).toBe(5);
+    expect(await getBlob(alice, chat.id, 'git')).not.toBeNull();
+  });
+
+  it('createChat throws PayloadTooLargeError above 1_800_000 bytes', async () => {
+    const { alice } = setup();
+    await expect(createChat(alice, { messages: msgs('x'.repeat(1_800_000)) })).rejects.toBeInstanceOf(
+      PayloadTooLargeError,
+    );
+  });
+});
