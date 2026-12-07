@@ -34,6 +34,14 @@ describe('useGit getFs', () => {
     expect('code' in plain).toBe(false);
   });
 
+  it('stats the workdir itself as a directory (git checkout walks it as `<workdir>/.`)', async () => {
+    const fs = fsOver({ readdir: vi.fn().mockResolvedValue([]) });
+
+    for (const path of ['/home/project/.', '/home/project']) {
+      expect((await fs.stat(path)).isDirectory()).toBe(true);
+    }
+  });
+
   it('applies to the other fs calls isomorphic-git checks codes on', async () => {
     const fs = fsOver({
       rm: vi.fn().mockRejectedValue(webcontainerError("ENOENT: no such file or directory, rm 'x'")),
