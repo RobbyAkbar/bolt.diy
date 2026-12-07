@@ -64,3 +64,6 @@ test-results-summary.txt
 
 # built manual (Dockerfile docs stage)
 public/docs
+
+# per-host compose overrides (kept locally, never committed)
+docker-compose.override.yml
