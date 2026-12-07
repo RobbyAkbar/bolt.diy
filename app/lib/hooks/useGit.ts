@@ -321,8 +321,11 @@ export const getFs = (
           };
         }
 
-        const resp = await webcontainer.fs.readdir(dirPath, { withFileTypes: true });
-        const fileInfo = resp.find((x) => x.name === fileName);
+        // The workdir has no entry in any listing; git's checkout walk stats it as `<workdir>/.`.
+        const fileInfo =
+          relativePath === '.' || relativePath === ''
+            ? { isFile: () => false, isDirectory: () => true }
+            : (await webcontainer.fs.readdir(dirPath, { withFileTypes: true })).find((x) => x.name === fileName);
 
         if (!fileInfo) {
           const err = new Error(`ENOENT: no such file or directory, stat '${path}'`) as NodeJS.ErrnoException;
