@@ -56,6 +56,12 @@ export const chatId = atom<string | undefined>(undefined);
 export const description = atom<string | undefined>(undefined);
 export const chatMetadata = atom<IChatMetadata | undefined>(undefined);
 
+/*
+ * Route id of a chat just imported from a repository cloned into the workdir. Its first load keeps the
+ * workdir instead of emptying it, so the clone's .git (which no message carries) survives.
+ */
+let workdirHandoff: string | undefined;
+
 // Per chat record id: the .git state last uploaded, and which over-cap warnings were already shown.
 const uploadedGitHash = new Map<string, string>();
 
@@ -234,7 +240,16 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
              * messages, the artifacts and the container never describe different
              * chats.
              */
+            const keepWorkdir =
+              loadedChatIdRef.current === undefined &&
+              workdirHandoff !== undefined &&
+              (workdirHandoff === storedMessages.urlId || workdirHandoff === storedMessages.id);
+
             if (switchedChat) {
+              workdirHandoff = undefined;
+            }
+
+            if (switchedChat && !keepWorkdir) {
               await serializeFilesystemTransition(async () => {
                 if (isCurrentLoad()) {
                   await workbenchStore.resetWorkbench(isCurrentLoad);
@@ -929,13 +944,19 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
         console.log(error);
       }
     },
-    importChat: async (description: string, messages: UIMessage[], metadata?: IChatMetadata) => {
+    importChat: async (
+      description: string,
+      messages: UIMessage[],
+      metadata?: IChatMetadata,
+      options?: { workdirReady?: boolean },
+    ) => {
       if (!db) {
         return;
       }
 
       try {
         const newId = await createChatFromMessages(db, description, messages, withActiveRuntime(metadata));
+        workdirHandoff = options?.workdirReady ? newId : undefined;
         navigate(`/chat/${newId}`);
         toast.success('Chat imported successfully');
       } catch (error) {

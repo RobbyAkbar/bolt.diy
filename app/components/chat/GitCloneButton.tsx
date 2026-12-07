@@ -44,7 +44,12 @@ const MAX_TOTAL_SIZE = 500 * 1024; // 500KB total limit
 
 interface GitCloneButtonProps {
   className?: string;
-  importChat?: (description: string, messages: UIMessage[], metadata?: IChatMetadata) => Promise<void>;
+  importChat?: (
+    description: string,
+    messages: UIMessage[],
+    metadata?: IChatMetadata,
+    options?: { workdirReady?: boolean },
+  ) => Promise<void>;
 }
 
 export default function GitCloneButton({ importChat, className }: GitCloneButtonProps) {
@@ -150,7 +155,8 @@ ${escapeBoltTags(file.content)}
           messages.push(commandsMessage);
         }
 
-        await importChat(`Git Project:${repoUrl.split('/').slice(-1)[0]}`, messages);
+        // The clone is already in the workdir; keeping it preserves its .git.
+        await importChat(`Git Project:${repoUrl.split('/').slice(-1)[0]}`, messages, undefined, { workdirReady: true });
       }
     } catch (error) {
       console.error('Error during import:', error);
