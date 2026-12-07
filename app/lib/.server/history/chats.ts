@@ -185,11 +185,14 @@ export async function updateChat(
    */
   const row = await env.db
     .prepare(
-      'UPDATE chats SET description = COALESCE(?, description), metadata = COALESCE(?, metadata), messages_key = COALESCE(?, messages_key), messages = CASE WHEN ? IS NULL THEN messages ELSE NULL END, revision = revision + 1, updated_at = ? WHERE user_id = ? AND id = ? RETURNING *',
+      'UPDATE chats SET description = COALESCE(?, description), metadata = COALESCE(?, metadata), messages = CASE WHEN ? IS NOT NULL AND (messages_key IS NULL OR ? > messages_key) THEN NULL ELSE messages END, messages_key = CASE WHEN ? IS NOT NULL AND (messages_key IS NULL OR ? > messages_key) THEN ? ELSE messages_key END, revision = revision + 1, updated_at = ? WHERE user_id = ? AND id = ? RETURNING *',
     )
     .bind(
       patch.description ?? null,
       patch.metadata ? JSON.stringify(patch.metadata) : null,
+      key,
+      key,
+      key,
       key,
       key,
       new Date().toISOString(),
@@ -198,12 +201,16 @@ export async function updateChat(
     )
     .first<Row>();
 
-  if (key) {
-    // No row means the chat was deleted meanwhile: drop what we just wrote.
-    await pruneMessages(env, id, row?.messages_key ?? null);
+  // A save whose key lost the race (or whose chat was deleted) must not leave its own blob behind.
+  const lost = !!key && row?.messages_key !== key;
+
+  if (key && lost) {
+    await env.blobs.delete(key);
+  } else if (key) {
+    await pruneMessages(env, id, key);
   }
 
-  return row ? { chat: toSummary(row), conflict: !!key && row.revision - 1 !== patch.baseRevision } : null;
+  return row ? { chat: toSummary(row), conflict: lost || (!!key && row.revision - 1 !== patch.baseRevision) } : null;
 }
 
 export async function deleteChat(env: HistoryEnv, id: string): Promise<boolean> {

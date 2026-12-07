@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { deleteChatObjects, gzipText, messagesPrefix, pruneMessages, putBlob, putMessages } from './blobs';
 import { createTestR2 } from './test-r2';
 
@@ -17,13 +17,22 @@ describe('messages blobs', () => {
     expect(a).not.toBe(b);
   });
 
-  it('pruneMessages keeps only the given key', async () => {
+  it('pruneMessages deletes keys older than the current one and keeps newer ones', async () => {
     const env = mk();
+    const now = vi.spyOn(Date, 'now');
+    now.mockReturnValue(1000);
+
     const a = await putMessages(env, 'c1', await gz('a'));
+    now.mockReturnValue(2000);
+
     const b = await putMessages(env, 'c1', await gz('b'));
+    now.mockReturnValue(3000);
+
+    const c = await putMessages(env, 'c1', await gz('c'));
+    now.mockRestore();
     await pruneMessages(env, 'c1', b);
-    expect(await keys(env)).toEqual([b]);
-    expect(a).not.toBe(b);
+    expect(await keys(env)).toEqual([b, c]);
+    expect(a < b && b < c).toBe(true);
   });
 
   it('pruneMessages(null) removes all', async () => {

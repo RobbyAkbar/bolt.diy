@@ -1,6 +1,6 @@
 import type { UIMessage } from 'ai';
-import { describe, expect, it } from 'vitest';
-import { getBlob, gzipText, messagesPrefix, putBlob } from './blobs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getBlob, gzipText, messagesPrefix, putBlob, putMessages, pruneMessages } from './blobs';
 import { copyChat, createChat, deleteChat, getChat, readMessages, updateChat } from './chats';
 import { createTestR2 } from './test-r2';
 import type { HistoryEnv } from './users';
@@ -9,7 +9,13 @@ import { createTestD1 } from '~/lib/.server/usage/test-d1';
 const msgs = (text = 'hi'): UIMessage[] => [{ id: 'm1', role: 'user', parts: [{ type: 'text', text }] }];
 const gz = (m: UIMessage[]) => gzipText(JSON.stringify(m));
 
+// Blob keys sort by write time; a strictly increasing clock keeps same-millisecond writes ordered.
+afterEach(() => vi.restoreAllMocks());
+
 function setup() {
+  let t = Date.now();
+  vi.spyOn(Date, 'now').mockImplementation(() => ++t);
+
   const db = createTestD1();
   const blobs = createTestR2();
   const as = (userId: string): HistoryEnv => ({ db, blobs, userId });
@@ -77,7 +83,7 @@ describe('server chat store', () => {
   it('an orphan from a lost race is pruned on the next save', async () => {
     const { alice } = setup();
     const chat = await mk(alice);
-    await alice.blobs.put(`${messagesPrefix('alice', chat.id)}orphan.json.gz`, await gz(msgs('lost')));
+    await alice.blobs.put(`${messagesPrefix('alice', chat.id)}0000000000001-orphan.json.gz`, await gz(msgs('lost')));
     await updateChat(alice, chat.id, { baseRevision: 1, messagesGz: await gz(msgs('two')) });
     expect(await keysUnder(alice, chat.id)).toHaveLength(1);
     expect(await read(alice, chat.id)).toEqual(msgs('two'));
@@ -246,6 +252,35 @@ describe('server chat store', () => {
     expect([a!.chat.revision, b!.chat.revision].sort()).toEqual([2, 3]);
     expect([a!.conflict, b!.conflict].sort()).toEqual([false, true]);
     expect(await keysUnder(alice, chat.id)).toHaveLength(1);
+
+    const winner = (await readMessages(alice, chat.id))!;
+    expect(await read(alice, chat.id)).toEqual(msgs('b'));
+    expect(winner.revision).toBe(3);
+  });
+
+  it('a stale save with an older key does not move the pointer, reports conflict, and leaves no blob of its own', async () => {
+    const { alice } = setup();
+    const chat = await mk(alice, msgs('v1'));
+    const stale = await gz(msgs('stale'));
+
+    // The stale writer's key is minted first; a newer save lands before its UPDATE runs.
+    const realNow = Date.now;
+    const old = realNow() - 10_000;
+    vi.spyOn(Date, 'now').mockReturnValue(old);
+
+    const res = await updateChat(alice, chat.id, { baseRevision: 1, messagesGz: stale });
+    expect(res).toMatchObject({ conflict: true, chat: { revision: 2 } });
+    expect(await read(alice, chat.id)).toEqual(msgs('v1'));
+    expect(await keysUnder(alice, chat.id)).toHaveLength(1);
+  });
+
+  it('prune never deletes a key newer than the current pointer', async () => {
+    const { alice } = setup();
+    const chat = await mk(alice);
+    const current = (await keysUnder(alice, chat.id))[0]!;
+    const newer = await putMessages(alice, chat.id, await gz(msgs('newer')));
+    await pruneMessages(alice, chat.id, current);
+    expect((await keysUnder(alice, chat.id)).sort()).toEqual([current, newer]);
   });
 
   it('a 2 MB message list saves and reads back identically', async () => {
