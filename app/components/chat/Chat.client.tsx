@@ -41,6 +41,7 @@ import { usePluginStore } from '~/lib/stores/plugins';
 import { streamingState } from '~/lib/stores/streaming';
 import { supabaseConnection } from '~/lib/stores/supabase';
 import { clearTerminalContext, terminalContextAttachments } from '~/lib/stores/terminalContext';
+import { accountSelection, keysEnabled, saveSelection, userSettingsMode } from '~/lib/stores/userSettings';
 import { workbenchStore } from '~/lib/stores/workbench';
 import type { LlmErrorAlertType } from '~/types/actions';
 import type { ProgressAnnotation } from '~/types/context';
@@ -222,6 +223,10 @@ export const ChatImpl = memo(
     const { showChat } = useStore(chatStore);
     const [animationScope, animate] = useAnimate();
     const [apiKeys, setApiKeys] = useState<Record<string, string>>({});
+    const accountMode = useStore(userSettingsMode);
+    const accountKeysEnabled = useStore(keysEnabled);
+    const { provider: accountSelectedProvider, model: accountSelectedModel } = useStore(accountSelection);
+    const serverActive = accountMode === 'server' && accountKeysEnabled;
     const [chatMode, setChatMode] = useState<'discuss' | 'build'>('build');
     const terminalContexts = useStore(terminalContextAttachments);
     const [agentMode, setAgentMode] = useState(() => Cookies.get('agentMode') === 'true');
@@ -1198,11 +1203,9 @@ export const ChatImpl = memo(
     );
 
     useEffect(() => {
-      const storedApiKeys = Cookies.get('apiKeys');
+      const storedApiKeys = serverActive ? undefined : Cookies.get('apiKeys');
 
-      if (storedApiKeys) {
-        setApiKeys(JSON.parse(storedApiKeys));
-      }
+      setApiKeys(storedApiKeys ? JSON.parse(storedApiKeys) : {});
 
       const handleApiKeysUpdated = (event: Event) => {
         const { apiKeys } = (event as CustomEvent<ApiKeysUpdatedDetail>).detail;
@@ -1212,16 +1215,35 @@ export const ChatImpl = memo(
       window.addEventListener(API_KEYS_UPDATED_EVENT, handleApiKeysUpdated);
 
       return () => window.removeEventListener(API_KEYS_UPDATED_EVENT, handleApiKeysUpdated);
-    }, []);
+    }, [serverActive]);
+
+    // Once the account's settings are loaded, its selected model/provider replaces the browser's cached one.
+    useEffect(() => {
+      if (accountMode !== 'server' || !accountSelectedProvider) {
+        return;
+      }
+
+      const accountProvider = PROVIDER_LIST.find((p) => p.name === accountSelectedProvider);
+
+      if (accountProvider) {
+        setProvider(accountProvider as ProviderInfo);
+
+        if (accountSelectedModel) {
+          setModel(accountSelectedModel);
+        }
+      }
+    }, [accountMode, accountSelectedProvider, accountSelectedModel]);
 
     const handleModelChange = (newModel: string) => {
       setModel(newModel);
       setSecureCookie('selectedModel', newModel, { expires: 30 });
+      saveSelection(provider.name, newModel);
     };
 
     const handleProviderChange = (newProvider: ProviderInfo) => {
       setProvider(newProvider);
       setSecureCookie('selectedProvider', newProvider.name, { expires: 30 });
+      saveSelection(newProvider.name, model);
     };
 
     const append = useCallback((message: UIMessage) => sendChatMessage(message), [sendChatMessage]);

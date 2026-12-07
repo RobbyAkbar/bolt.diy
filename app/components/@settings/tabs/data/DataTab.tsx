@@ -1,3 +1,4 @@
+import { useStore } from '@nanostores/react';
 import { motion } from 'framer-motion';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { toast } from 'react-toastify';
@@ -8,6 +9,7 @@ import { removeSecureCookie } from '~/lib/api/secure-cookies';
 import { useDataOperations } from '~/lib/hooks/useDataOperations';
 import { getAllChats, type Chat } from '~/lib/persistence/chats';
 import { openDatabase, type HistoryDb } from '~/lib/persistence/db';
+import { keysEnabled, userSettingsMode } from '~/lib/stores/userSettings';
 import { classNames } from '~/utils/classNames';
 
 // Create a custom hook to connect to the boltHistory database
@@ -95,6 +97,10 @@ export function DataTab() {
 
   const [availableChats, setAvailableChats] = useState<ExtendedChat[]>([]);
   const [chatItems, setChatItems] = useState<ChatItem[]>([]);
+
+  const accountMode = useStore(userSettingsMode);
+  const accountKeysEnabled = useStore(keysEnabled);
+  const keysOnAccount = accountMode === 'server' && accountKeysEnabled;
 
   // Data operations hook with boltHistory database
   const {
@@ -587,6 +593,23 @@ export function DataTab() {
               </motion.div>
             </CardFooter>
           </Card>
+
+          {keysOnAccount && (
+            <Card className="bg-bolt-elements-background-depth-2">
+              <CardHeader>
+                <div className="flex items-center mb-2">
+                  <div className="i-ph-download-duotone w-5 h-5 text-accent-500 mr-2" />
+                  <CardTitle className="text-lg">Export API Keys</CardTitle>
+                </div>
+                <CardDescription>Saved keys can't be exported while signed in.</CardDescription>
+              </CardHeader>
+              <CardFooter>
+                <Button disabled variant="outline" size="sm" className="w-full justify-center cursor-not-allowed">
+                  Export Keys
+                </Button>
+              </CardFooter>
+            </Card>
+          )}
 
           <Card className="bg-bolt-elements-background-depth-2 transition-colors hover:bg-bolt-elements-background-depth-3">
             <CardHeader>

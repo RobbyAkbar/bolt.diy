@@ -38,6 +38,7 @@ const DOM_TESTS = [
   'app/routes.spec.tsx',
   'app/components/chat/Artifact.spec.tsx',
   'app/components/chat/ImportZipButton.spec.tsx',
+  'app/components/chat/APIKeyManager.spec.tsx',
   'app/components/workbench/WorkbenchReopenButton.spec.tsx',
   'app/components/header/Header.spec.tsx',
   'app/components/ui/Select.spec.tsx',

@@ -204,8 +204,12 @@ export class ImportExportService {
       return storedApiKeys ? JSON.parse(storedApiKeys) : {};
     })();
 
-    // Validate and save each key
-    const newKeys = { ...existingKeys };
+    return { ...existingKeys, ...ImportExportService.parseAPIKeys(keys) };
+  }
+
+  /** Validates an imported keys file and returns only its usable keys, keyed by provider name. */
+  static parseAPIKeys(keys: Record<string, any>): Record<string, string> {
+    const newKeys: Record<string, string> = {};
     Object.entries(keys).forEach(([key, value]) => {
       // Skip comment fields
       if (key.startsWith('_')) {
