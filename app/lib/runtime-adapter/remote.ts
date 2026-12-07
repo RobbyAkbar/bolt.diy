@@ -207,7 +207,9 @@ export function createRemoteRuntime(options: Options): Runtime {
 
         try {
           const buffer = (await fs.readFile(event.path)) as Uint8Array;
-          return buffer.byteLength <= MAX_WATCH_CONTENT_BYTES ? { ...event, buffer } : event;
+          return buffer.byteLength <= MAX_WATCH_CONTENT_BYTES
+            ? { ...event, buffer }
+            : { ...event, contentOmitted: true as const };
         } catch {
           return event; // deleted again before we could read it
         }

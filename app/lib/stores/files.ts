@@ -781,7 +781,7 @@ export class FilesStore {
       }
     };
 
-    for (const { type, path, buffer } of events.flat(2)) {
+    for (const { type, path, buffer, contentOmitted } of events.flat(2)) {
       // remove any trailing slashes
       const sanitizedPath = path.replace(/\/+$/g, '');
       const files = nextFiles ?? currentFiles;
@@ -814,7 +814,8 @@ export class FilesStore {
            * The reason we do this is because we don't want to display binary files
            * in the editor nor allow to edit them.
            */
-          const isBinary = isBinaryFile(buffer);
+          // Unknown bytes count as binary: kept out of the editor and never restored as an empty file.
+          const isBinary = Boolean(contentOmitted) || isBinaryFile(buffer);
           const content = isBinary ? '' : this.#decodeFileContent(buffer);
 
           if (previous?.type !== 'file' || previous.content !== content || previous.isBinary !== isBinary) {
