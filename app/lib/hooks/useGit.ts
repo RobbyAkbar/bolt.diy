@@ -181,7 +181,23 @@ export function useGit() {
   return { ready, gitClone };
 }
 
-const getFs = (webcontainer: Runtime, record: MutableRefObject<Record<string, { data: any; encoding?: string }>>) => ({
+// WebContainer's fs rejects with bare Errors ("ENOENT: ..."); isomorphic-git needs Node's `code` to treat them as missing.
+const withErrnoCode = (error: unknown) => {
+  if (error instanceof Error && !(error as NodeJS.ErrnoException).code) {
+    const code = /^(E[A-Z]+):/.exec(error.message)?.[1];
+
+    if (code) {
+      (error as NodeJS.ErrnoException).code = code;
+    }
+  }
+
+  return error;
+};
+
+export const getFs = (
+  webcontainer: Runtime,
+  record: MutableRefObject<Record<string, { data: any; encoding?: string }>>,
+) => ({
   promises: {
     readFile: async (path: string, options: any) => {
       const encoding = options?.encoding;
@@ -192,7 +208,7 @@ const getFs = (webcontainer: Runtime, record: MutableRefObject<Record<string, { 
 
         return result;
       } catch (error) {
-        throw error;
+        throw withErrnoCode(error);
       }
     },
     writeFile: async (path: string, data: any, options: any = {}) => {
@@ -216,7 +232,7 @@ const getFs = (webcontainer: Runtime, record: MutableRefObject<Record<string, { 
           return result;
         }
       } catch (error) {
-        throw error;
+        throw withErrnoCode(error);
       }
     },
     mkdir: async (path: string, options: any) => {
@@ -227,7 +243,7 @@ const getFs = (webcontainer: Runtime, record: MutableRefObject<Record<string, { 
 
         return result;
       } catch (error) {
-        throw error;
+        throw withErrnoCode(error);
       }
     },
     readdir: async (path: string, options: any) => {
@@ -238,7 +254,7 @@ const getFs = (webcontainer: Runtime, record: MutableRefObject<Record<string, { 
 
         return result;
       } catch (error) {
-        throw error;
+        throw withErrnoCode(error);
       }
     },
     rm: async (path: string, options: any) => {
@@ -249,7 +265,7 @@ const getFs = (webcontainer: Runtime, record: MutableRefObject<Record<string, { 
 
         return result;
       } catch (error) {
-        throw error;
+        throw withErrnoCode(error);
       }
     },
     rmdir: async (path: string, options: any) => {
@@ -260,7 +276,7 @@ const getFs = (webcontainer: Runtime, record: MutableRefObject<Record<string, { 
 
         return result;
       } catch (error) {
-        throw error;
+        throw withErrnoCode(error);
       }
     },
     unlink: async (path: string) => {
@@ -269,7 +285,7 @@ const getFs = (webcontainer: Runtime, record: MutableRefObject<Record<string, { 
       try {
         return await webcontainer.fs.rm(relativePath, { recursive: false });
       } catch (error) {
-        throw error;
+        throw withErrnoCode(error);
       }
     },
     stat: async (path: string) => {
