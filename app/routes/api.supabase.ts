@@ -1,11 +1,11 @@
 import type { ActionFunction } from 'react-router';
-import { getApiKeysFromCookie } from '~/lib/api/cookies';
+import { getRequestCredentials } from '~/lib/.server/settings/credentials';
 import { withSecurity } from '~/lib/security';
 import type { SupabaseProject } from '~/types/supabase';
 
 export const loader = withSecurity(
   async ({ request, context }) => {
-    const apiKeys = getApiKeysFromCookie(request.headers.get('Cookie'));
+    const { apiKeys } = await getRequestCredentials(request, context);
     const env = context?.cloudflare?.env as { VITE_SUPABASE_ACCESS_TOKEN?: string } | undefined;
 
     const token = [

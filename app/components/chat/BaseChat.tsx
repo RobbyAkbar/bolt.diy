@@ -3,7 +3,7 @@ import * as Tooltip from '@radix-ui/react-tooltip';
 import type { UIMessage } from 'ai';
 import React, { lazy, Suspense, type RefCallback, useEffect, useState } from 'react';
 import { ClientOnly } from 'remix-utils/client-only';
-import { getApiKeysFromCookies } from './APIKeyManager';
+import { getApiKeysFromCookies, writeKeysCookie } from './APIKeyManager';
 import styles from './BaseChat.module.scss';
 import ChatAlert from './ChatAlert';
 import { ChatBox } from './ChatBox';
@@ -21,7 +21,7 @@ import { Menu } from '~/components/sidebar/Menu.client';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import { WorkbenchReopenButton } from '~/components/workbench/WorkbenchReopenButton';
 import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/apiKeys';
-import { removeSecureCookie, setSecureCookie } from '~/lib/api/secure-cookies';
+import { removeSecureCookie } from '~/lib/api/secure-cookies';
 
 const LazyWorkbench = lazy(() =>
   import('~/components/workbench/Workbench.client').then((m) => ({ default: m.Workbench })),
@@ -29,6 +29,7 @@ const LazyWorkbench = lazy(() =>
 import { StickToBottom, useStickToBottomContext } from '~/lib/hooks';
 import type { ModelInfo } from '~/lib/modules/llm/types';
 import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
+import { keysEnabled, serverKeysActive, userSettingsMode } from '~/lib/stores/userSettings';
 import { workbenchStore } from '~/lib/stores/workbench';
 import type { ActionAlert, DeployAlert, LlmErrorAlertType } from '~/types/actions';
 import type { ProgressAnnotation } from '~/types/context';
@@ -139,7 +140,14 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     ref,
   ) => {
     const TEXTAREA_MAX_HEIGHT = chatStarted ? 400 : 200;
-    const [apiKeys, setApiKeys] = useState<Record<string, string>>(getApiKeysFromCookies());
+
+    const [apiKeys, setApiKeys] = useState<Record<string, string>>(() =>
+      serverKeysActive() ? {} : getApiKeysFromCookies(),
+    );
+
+    const accountMode = useStore(userSettingsMode);
+    const accountKeysEnabled = useStore(keysEnabled);
+    const serverActive = accountMode === 'server' && accountKeysEnabled;
     const [modelList, setModelList] = useState<ModelInfo[]>([]);
     const [isModelSettingsCollapsed, setIsModelSettingsCollapsed] = useState(false);
     const [isListening, setIsListening] = useState(false);
@@ -202,7 +210,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         let parsedApiKeys: Record<string, string> | undefined = {};
 
         try {
-          parsedApiKeys = getApiKeysFromCookies();
+          parsedApiKeys = serverActive ? {} : getApiKeysFromCookies();
           setApiKeys(parsedApiKeys);
         } catch (error) {
           console.error('Error loading API keys from cookies:', error);
@@ -233,12 +241,14 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             setIsModelLoading(undefined);
           });
       }
-    }, [providerList]);
+    }, [providerList, serverActive]);
 
     const onApiKeysChange = async (providerName: string, apiKey: string) => {
-      const newApiKeys = { ...apiKeys, [providerName]: apiKey };
-      setApiKeys(newApiKeys);
-      setSecureCookie('apiKeys', JSON.stringify(newApiKeys));
+      if (!serverKeysActive()) {
+        const newApiKeys = { ...apiKeys, [providerName]: apiKey };
+        setApiKeys(newApiKeys);
+        void writeKeysCookie(newApiKeys);
+      }
 
       setIsModelLoading(providerName);
 

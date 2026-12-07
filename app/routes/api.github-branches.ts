@@ -1,4 +1,4 @@
-import { getApiKeysFromCookie } from '~/lib/api/cookies';
+import { getRequestCredentials } from '~/lib/.server/settings/credentials';
 import { withSecurity } from '~/lib/security';
 
 interface GitHubBranch {
@@ -48,8 +48,7 @@ async function githubBranchesLoader({ request, context }: { request: Request; co
       }
 
       // Get API keys from cookies (server-side only)
-      const cookieHeader = request.headers.get('Cookie');
-      const apiKeys = getApiKeysFromCookie(cookieHeader);
+      const { apiKeys } = await getRequestCredentials(request, context);
 
       // Try to get GitHub token from various sources
       githubToken =

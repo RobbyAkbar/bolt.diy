@@ -1,11 +1,10 @@
-import { getApiKeysFromCookie } from '~/lib/api/cookies';
+import { getRequestCredentials } from '~/lib/.server/settings/credentials';
 import { withSecurity } from '~/lib/security';
 
 async function githubUserLoader({ request, context }: { request: Request; context: any }) {
   try {
     // Get API keys from cookies (server-side only)
-    const cookieHeader = request.headers.get('Cookie');
-    const apiKeys = getApiKeysFromCookie(cookieHeader);
+    const { apiKeys } = await getRequestCredentials(request, context);
 
     // Try to get GitHub token from various sources
     const githubToken =
@@ -94,8 +93,7 @@ async function githubUserAction({ request, context }: { request: Request; contex
     }
 
     // Get API keys from cookies (server-side only)
-    const cookieHeader = request.headers.get('Cookie');
-    const apiKeys = getApiKeysFromCookie(cookieHeader);
+    const { apiKeys } = await getRequestCredentials(request, context);
 
     // Try to get GitHub token from various sources
     const githubToken =
