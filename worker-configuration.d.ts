@@ -22,6 +22,7 @@ interface Env {
   AWS_BEDROCK_CONFIG: string;
   // Per-user usage monitoring (see docs/superpowers/specs/2026-11-27-per-user-api-usage-design.md)
   USAGE_DB?: D1Database;
+  HISTORY_BLOBS?: R2Bucket;
   AUTH_USER_HEADER?: string;
   ADMIN_USERS?: string;
 }

@@ -2,6 +2,7 @@ import { type UIMessage } from 'ai';
 import Cookies from 'js-cookie';
 import { removeSecureCookie, setSecureCookie } from '~/lib/api/secure-cookies';
 import { getAllChats, deleteChat } from '~/lib/persistence/chats';
+import type { HistoryDb } from '~/lib/persistence/db';
 
 interface ExtendedMessage extends UIMessage {
   name?: string;
@@ -18,7 +19,7 @@ export class ImportExportService {
    * @param db The IndexedDB database instance
    * @returns A promise that resolves to the export data
    */
-  static async exportAllChats(db: IDBDatabase): Promise<{ chats: any[]; exportDate: string }> {
+  static async exportAllChats(db: HistoryDb): Promise<{ chats: any[]; exportDate: string }> {
     if (!db) {
       throw new Error('Database not initialized');
     }
@@ -280,7 +281,7 @@ export class ImportExportService {
    * Reset all settings to default values
    * @param db The IndexedDB database instance
    */
-  static async resetAllSettings(db: IDBDatabase): Promise<void> {
+  static async resetAllSettings(db: HistoryDb): Promise<void> {
     // 1. Clear all localStorage items related to application settings
     const localStorageKeysToPreserve: string[] = ['debug_mode']; // Keys to preserve if needed
 
@@ -342,7 +343,7 @@ export class ImportExportService {
    * Delete all chats from the database
    * @param db The IndexedDB database instance
    */
-  static async deleteAllChats(db: IDBDatabase): Promise<void> {
+  static async deleteAllChats(db: HistoryDb): Promise<void> {
     // Clear chat history from localStorage
     localStorage.removeItem('bolt_chat_history');
 

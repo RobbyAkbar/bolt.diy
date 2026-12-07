@@ -77,7 +77,6 @@ export function FirstRunOnboarding() {
 
         const db = await openDatabase();
         const existingChats = db ? await getAll(db) : [];
-        db?.close();
 
         if (!active) {
           return;

@@ -20,6 +20,7 @@ import { SettingsButton, HelpButton } from '~/components/ui/SettingsButton';
 import { ThemeSwitch } from '~/components/ui/ThemeSwitch';
 import { useSearchFilter } from '~/lib/hooks/useSearchFilter';
 import { db, deleteById, getAll, chatId, type ChatHistoryItem, useChatHistory } from '~/lib/persistence';
+import { historyMigrated } from '~/lib/persistence/migrateToServer';
 import { DEFAULT_AVATAR, profileStore } from '~/lib/stores/profile';
 import { classNames } from '~/utils/classNames';
 import { cubicEasingFn } from '~/utils/easings';
@@ -81,6 +82,7 @@ export const Menu = () => {
   const [isDocumentationOpen, setIsDocumentationOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<string | undefined>(undefined);
   const profile = useStore(profileStore);
+  const migrationRuns = useStore(historyMigrated);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedItems, setSelectedItems] = useState<string[]>([]);
 
@@ -277,7 +279,7 @@ export const Menu = () => {
     if (open) {
       loadEntries();
     }
-  }, [open, loadEntries]);
+  }, [open, loadEntries, migrationRuns]);
 
   // Exit selection mode when sidebar is closed
   useEffect(() => {

@@ -1,5 +1,7 @@
 import type { UIMessage } from 'ai';
+import { toast } from 'react-toastify';
 import { migrateLegacyMessages } from './messageMigration';
+import * as server from './serverHistory';
 import type { Snapshot } from './types'; // Import Snapshot type
 import type { ChatHistoryItem } from './useChatHistory';
 import { createScopedLogger } from '~/utils/logger';
@@ -18,8 +20,46 @@ export interface IChatMetadata {
 
 const logger = createScopedLogger('ChatHistory');
 
-// this is used at the top level and never rejects
-export async function openDatabase(): Promise<IDBDatabase | undefined> {
+/** Signed-in user's chats live on the server (/api/history); everyone else keeps IndexedDB. */
+export type ServerHistory = { kind: 'server'; userId: string };
+export type HistoryDb = IDBDatabase | ServerHistory;
+
+export function isServerHistory(db: HistoryDb): db is ServerHistory {
+  return 'kind' in db && db.kind === 'server';
+}
+
+let opened: Promise<HistoryDb | undefined> | undefined;
+
+// this is used at the top level and never rejects; memoized, so callers must not close the result
+export function openDatabase(): Promise<HistoryDb | undefined> {
+  opened ??= resolveHistoryDb();
+  return opened;
+}
+
+async function resolveHistoryDb(): Promise<HistoryDb | undefined> {
+  // No browser (SSR, node): nothing to ask the server for, and IndexedDB reports itself unavailable.
+  if (typeof indexedDB === 'undefined') {
+    return openIndexedDb();
+  }
+
+  try {
+    const response = await fetch('/api/history/me');
+
+    if (response.ok) {
+      const { userId } = (await response.json()) as { userId: string | null };
+      return userId ? { kind: 'server', userId } : openIndexedDb();
+    }
+  } catch (error) {
+    logger.error(error);
+  }
+
+  // Auth is configured but we are not signed in: writing to IndexedDB instead would hide chats from the server.
+  toast.error('History unavailable — not signed in.');
+
+  return undefined;
+}
+
+export async function openIndexedDb(): Promise<IDBDatabase | undefined> {
   if (typeof indexedDB === 'undefined') {
     console.error('indexedDB is not available in this environment.');
     return undefined;
@@ -58,7 +98,12 @@ export async function openDatabase(): Promise<IDBDatabase | undefined> {
   });
 }
 
-export async function getAll(db: IDBDatabase): Promise<ChatHistoryItem[]> {
+export async function getAll(db: HistoryDb): Promise<ChatHistoryItem[]> {
+  if (isServerHistory(db)) {
+    // Summaries only: the sidebar needs no messages; callers that do fetch each chat.
+    return (await server.listChats()).map((summary) => ({ ...summary, messages: [] }));
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('chats', 'readonly');
     const store = transaction.objectStore('chats');
@@ -91,7 +136,7 @@ export function migrateChatMessages(chat: ChatHistoryItem): ChatHistoryItem {
 }
 
 export async function setMessages(
-  db: IDBDatabase,
+  db: HistoryDb,
   id: string,
   messages: UIMessage[],
   urlId?: string,
@@ -99,6 +144,11 @@ export async function setMessages(
   timestamp?: string,
   metadata?: IChatMetadata,
 ): Promise<void> {
+  if (isServerHistory(db)) {
+    // The server keeps the urlId and timestamp it assigned at creation.
+    return server.updateChat(id, { messages, description, metadata });
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('chats', 'readwrite');
     const store = transaction.objectStore('chats');
@@ -124,11 +174,16 @@ export async function setMessages(
   });
 }
 
-export async function getMessages(db: IDBDatabase, id: string): Promise<ChatHistoryItem> {
+export async function getMessages(db: HistoryDb, id: string): Promise<ChatHistoryItem> {
+  if (isServerHistory(db)) {
+    // The server resolves an id or a urlId in one lookup.
+    return migrateChatMessages((await server.getChat(id)) as ChatHistoryItem);
+  }
+
   return (await getMessagesById(db, id)) || (await getMessagesByUrlId(db, id));
 }
 
-export async function getMessagesByUrlId(db: IDBDatabase, id: string): Promise<ChatHistoryItem> {
+export async function getMessagesByUrlId(db: HistoryDb, id: string): Promise<ChatHistoryItem> {
   return migrateChatMessages(await getMessagesByUrlIdRaw(db, id));
 }
 
@@ -138,7 +193,11 @@ export async function getMessagesByUrlId(db: IDBDatabase, id: string): Promise<C
  * rewrite a pre-v7 chat's messages into the v5 shape and drop `content`,
  * `annotations` and any unknown fields from the original record.
  */
-export async function getMessagesByUrlIdRaw(db: IDBDatabase, id: string): Promise<ChatHistoryItem> {
+export async function getMessagesByUrlIdRaw(db: HistoryDb, id: string): Promise<ChatHistoryItem> {
+  if (isServerHistory(db)) {
+    return (await server.getChat(id)) as ChatHistoryItem;
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('chats', 'readonly');
     const store = transaction.objectStore('chats');
@@ -150,11 +209,15 @@ export async function getMessagesByUrlIdRaw(db: IDBDatabase, id: string): Promis
   });
 }
 
-export async function getMessagesById(db: IDBDatabase, id: string): Promise<ChatHistoryItem> {
+export async function getMessagesById(db: HistoryDb, id: string): Promise<ChatHistoryItem> {
   return migrateChatMessages(await getMessagesByIdRaw(db, id));
 }
 
-export async function getMessagesByIdRaw(db: IDBDatabase, id: string): Promise<ChatHistoryItem> {
+export async function getMessagesByIdRaw(db: HistoryDb, id: string): Promise<ChatHistoryItem> {
+  if (isServerHistory(db)) {
+    return (await server.getChat(id)) as ChatHistoryItem;
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('chats', 'readonly');
     const store = transaction.objectStore('chats');
@@ -165,7 +228,12 @@ export async function getMessagesByIdRaw(db: IDBDatabase, id: string): Promise<C
   });
 }
 
-export async function deleteById(db: IDBDatabase, id: string): Promise<void> {
+export async function deleteById(db: HistoryDb, id: string): Promise<void> {
+  if (isServerHistory(db)) {
+    // The server also removes the chat's snapshot and git archive.
+    return server.deleteChat(id);
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(['chats', 'snapshots'], 'readwrite'); // Add snapshots store to transaction
     const chatStore = transaction.objectStore('chats');
@@ -216,13 +284,19 @@ export async function deleteById(db: IDBDatabase, id: string): Promise<void> {
  * concurrent creator observes the ID written by the previous transaction.
  */
 export async function createChatWithNextId(
-  db: IDBDatabase,
+  db: HistoryDb,
   messages: UIMessage[],
   urlId?: string,
   description?: string,
   metadata?: IChatMetadata,
   ensureUrlId = false,
 ): Promise<{ id: string; urlId?: string }> {
+  if (isServerHistory(db)) {
+    // The server allocates the id and always makes the urlId unique.
+    const { id, urlId: finalUrlId } = await server.createChat({ messages, urlId, description, metadata });
+    return { id, urlId: finalUrlId };
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('chats', 'readwrite');
     const store = transaction.objectStore('chats');
@@ -313,7 +387,12 @@ export async function createChatWithNextId(
   });
 }
 
-export async function getUrlId(db: IDBDatabase, id: string): Promise<string> {
+export async function getUrlId(db: HistoryDb, id: string): Promise<string> {
+  if (isServerHistory(db)) {
+    // The server resolves urlId collisions when the chat is created.
+    return id;
+  }
+
   const idList = await getUrlIds(db);
 
   if (!idList.includes(id)) {
@@ -354,7 +433,7 @@ async function getUrlIds(db: IDBDatabase): Promise<string[]> {
   });
 }
 
-export async function forkChat(db: IDBDatabase, chatId: string, messageId: string): Promise<string> {
+export async function forkChat(db: HistoryDb, chatId: string, messageId: string): Promise<string> {
   const chat = await getMessagesByIdRaw(db, chatId);
 
   if (!chat) {
@@ -370,13 +449,14 @@ export async function forkChat(db: IDBDatabase, chatId: string, messageId: strin
 
   // Get messages up to and including the selected message
   const messages = chat.messages.slice(0, messageIndex + 1);
+  const description = chat.description ? `${chat.description} (fork)` : 'Forked chat';
 
-  return createChatFromMessages(
-    db,
-    chat.description ? `${chat.description} (fork)` : 'Forked chat',
-    messages,
-    copyRuntime(chat.metadata),
-  );
+  if (isServerHistory(db)) {
+    // `{}` rather than undefined: the server would otherwise copy the source's metadata (git url, Netlify site).
+    return server.copyChat(chat.id, { description, messages, metadata: copyRuntime(chat.metadata) ?? {} });
+  }
+
+  return createChatFromMessages(db, description, messages, copyRuntime(chat.metadata));
 }
 
 /** A copy of a Remote project is a Remote project with its own, new sandbox. */
@@ -384,18 +464,24 @@ export function copyRuntime(metadata: IChatMetadata | undefined): IChatMetadata 
   return metadata?.runtime === 'remote' ? { runtime: 'remote', runtimeKey: crypto.randomUUID() } : undefined;
 }
 
-export async function duplicateChat(db: IDBDatabase, id: string): Promise<string> {
+export async function duplicateChat(db: HistoryDb, id: string): Promise<string> {
   const chat = await getMessagesByIdRaw(db, id);
 
   if (!chat) {
     throw new Error('Chat not found');
   }
 
-  return createChatFromMessages(db, `${chat.description || 'Chat'} (copy)`, chat.messages, copyRuntime(chat.metadata));
+  const description = `${chat.description || 'Chat'} (copy)`;
+
+  if (isServerHistory(db)) {
+    return server.copyChat(chat.id, { description, metadata: copyRuntime(chat.metadata) ?? {} });
+  }
+
+  return createChatFromMessages(db, description, chat.messages, copyRuntime(chat.metadata));
 }
 
 export async function createChatFromMessages(
-  db: IDBDatabase,
+  db: HistoryDb,
   description: string,
   messages: UIMessage[],
   metadata?: IChatMetadata,
@@ -405,7 +491,7 @@ export async function createChatFromMessages(
   return created.urlId!;
 }
 
-export async function updateChatDescription(db: IDBDatabase, id: string, description: string): Promise<void> {
+export async function updateChatDescription(db: HistoryDb, id: string, description: string): Promise<void> {
   const chat = await getMessagesByIdRaw(db, id);
 
   if (!chat) {
@@ -420,7 +506,7 @@ export async function updateChatDescription(db: IDBDatabase, id: string, descrip
 }
 
 export async function updateChatMetadata(
-  db: IDBDatabase,
+  db: HistoryDb,
   id: string,
   metadata: IChatMetadata | undefined,
 ): Promise<void> {
@@ -433,7 +519,11 @@ export async function updateChatMetadata(
   await setMessages(db, id, chat.messages, chat.urlId, chat.description, chat.timestamp, metadata);
 }
 
-export async function getSnapshot(db: IDBDatabase, chatId: string): Promise<Snapshot | undefined> {
+export async function getSnapshot(db: HistoryDb, chatId: string): Promise<Snapshot | undefined> {
+  if (isServerHistory(db)) {
+    return server.getSnapshot(chatId);
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('snapshots', 'readonly');
     const store = transaction.objectStore('snapshots');
@@ -444,7 +534,11 @@ export async function getSnapshot(db: IDBDatabase, chatId: string): Promise<Snap
   });
 }
 
-export async function setSnapshot(db: IDBDatabase, chatId: string, snapshot: Snapshot): Promise<void> {
+export async function setSnapshot(db: HistoryDb, chatId: string, snapshot: Snapshot): Promise<void> {
+  if (isServerHistory(db)) {
+    return server.setSnapshot(chatId, snapshot);
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('snapshots', 'readwrite');
     const store = transaction.objectStore('snapshots');
@@ -457,7 +551,12 @@ export async function setSnapshot(db: IDBDatabase, chatId: string, snapshot: Sna
   });
 }
 
-export async function deleteSnapshot(db: IDBDatabase, chatId: string): Promise<void> {
+export async function deleteSnapshot(db: HistoryDb, chatId: string): Promise<void> {
+  if (isServerHistory(db)) {
+    // The history API has no blob delete; deleteById removes blobs with their chat.
+    throw new Error('Deleting a snapshot alone is not supported for server history');
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('snapshots', 'readwrite');
     const store = transaction.objectStore('snapshots');
@@ -473,4 +572,15 @@ export async function deleteSnapshot(db: IDBDatabase, chatId: string): Promise<v
       }
     };
   });
+}
+
+/** The project's .git as a zip; kept on the server only, IndexedDB has none. */
+export async function getGitArchive(db: HistoryDb, chatId: string): Promise<Uint8Array | undefined> {
+  return isServerHistory(db) ? server.getBlob(chatId, 'git') : undefined;
+}
+
+export async function setGitArchive(db: HistoryDb, chatId: string, bytes: Uint8Array): Promise<void> {
+  if (isServerHistory(db)) {
+    await server.putBlob(chatId, 'git', bytes);
+  }
 }

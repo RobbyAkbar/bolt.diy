@@ -1,9 +1,10 @@
 /**
- * Functions for managing chat data in IndexedDB
+ * Functions for managing chat data in IndexedDB (or server history for signed-in users)
  */
 
 import type { UIMessage } from 'ai';
-import type { IChatMetadata } from './db'; // Import IChatMetadata
+import { deleteById, getAll, getMessagesByIdRaw, isServerHistory, type HistoryDb, type IChatMetadata } from './db';
+import * as server from './serverHistory';
 
 export interface Chat {
   id: string;
@@ -19,7 +20,16 @@ export interface Chat {
  * @param db The IndexedDB database instance
  * @returns A promise that resolves to an array of chats
  */
-export async function getAllChats(db: IDBDatabase): Promise<Chat[]> {
+export async function getAllChats(db: HistoryDb): Promise<Chat[]> {
+  if (isServerHistory(db)) {
+    /*
+     * The list carries no messages; callers here (export, stats, Data tab) need them.
+     * shortcut: one request per chat; add a bulk export endpoint if exports get slow.
+     */
+    const chats = await Promise.all((await getAll(db)).map((summary) => getMessagesByIdRaw(db, summary.id)));
+    return chats.filter(Boolean);
+  }
+
   console.log(`getAllChats: Using database '${db.name}', version ${db.version}`);
 
   return new Promise((resolve, reject) => {
@@ -51,7 +61,11 @@ export async function getAllChats(db: IDBDatabase): Promise<Chat[]> {
  * @param id The ID of the chat to get
  * @returns A promise that resolves to the chat or null if not found
  */
-export async function getChatById(db: IDBDatabase, id: string): Promise<Chat | null> {
+export async function getChatById(db: HistoryDb, id: string): Promise<Chat | null> {
+  if (isServerHistory(db)) {
+    return (await getMessagesByIdRaw(db, id)) || null;
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(['chats'], 'readonly');
     const store = transaction.objectStore('chats');
@@ -71,16 +85,23 @@ export async function getChatById(db: IDBDatabase, id: string): Promise<Chat | n
  * Save a chat to the database
  * @param db The IndexedDB database instance
  * @param chat The chat to save
- * @returns A promise that resolves when the chat is saved
+ * @returns A promise that resolves to the saved chat's id (a new id on the server)
  */
-export async function saveChat(db: IDBDatabase, chat: Chat): Promise<void> {
+export async function saveChat(db: HistoryDb, chat: Chat): Promise<string> {
+  if (isServerHistory(db)) {
+    // Imports become new server chats; the server assigns the id and a unique urlId.
+    const { messages, urlId, description, metadata, timestamp } = chat;
+
+    return (await server.createChat({ messages, urlId, description, metadata, timestamp })).id;
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(['chats'], 'readwrite');
     const store = transaction.objectStore('chats');
     const request = store.put(chat);
 
     request.onsuccess = () => {
-      resolve();
+      resolve(chat.id);
     };
 
     request.onerror = () => {
@@ -95,7 +116,11 @@ export async function saveChat(db: IDBDatabase, chat: Chat): Promise<void> {
  * @param id The ID of the chat to delete
  * @returns A promise that resolves when the chat is deleted
  */
-export async function deleteChat(db: IDBDatabase, id: string): Promise<void> {
+export async function deleteChat(db: HistoryDb, id: string): Promise<void> {
+  if (isServerHistory(db)) {
+    return deleteById(db, id);
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(['chats'], 'readwrite');
     const store = transaction.objectStore('chats');
@@ -116,7 +141,15 @@ export async function deleteChat(db: IDBDatabase, id: string): Promise<void> {
  * @param db The IndexedDB database instance
  * @returns A promise that resolves when all chats are deleted
  */
-export async function deleteAllChats(db: IDBDatabase): Promise<void> {
+export async function deleteAllChats(db: HistoryDb): Promise<void> {
+  if (isServerHistory(db)) {
+    return getAll(db).then(async (chats) => {
+      for (const chat of chats) {
+        await deleteById(db, chat.id);
+      }
+    });
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(['chats'], 'readwrite');
     const store = transaction.objectStore('chats');

@@ -7,12 +7,12 @@ import { ConfirmationDialog, SelectionDialog } from '~/components/ui/Dialog';
 import { removeSecureCookie } from '~/lib/api/secure-cookies';
 import { useDataOperations } from '~/lib/hooks/useDataOperations';
 import { getAllChats, type Chat } from '~/lib/persistence/chats';
-import { openDatabase } from '~/lib/persistence/db';
+import { openDatabase, type HistoryDb } from '~/lib/persistence/db';
 import { classNames } from '~/utils/classNames';
 
 // Create a custom hook to connect to the boltHistory database
 function useBoltHistoryDB() {
-  const [db, setDb] = useState<IDBDatabase | null>(null);
+  const [db, setDb] = useState<HistoryDb | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
 
@@ -30,13 +30,8 @@ function useBoltHistoryDB() {
       }
     };
 
+    // openDatabase is shared and memoized: the connection must stay open.
     initDB();
-
-    return () => {
-      if (db) {
-        db.close();
-      }
-    };
   }, []);
 
   return { db, isLoading, error };
@@ -142,12 +137,6 @@ export function DataTab() {
   // Load available chats
   useEffect(() => {
     if (db) {
-      console.log('Loading chats from boltHistory database', {
-        name: db.name,
-        version: db.version,
-        objectStoreNames: Array.from(db.objectStoreNames),
-      });
-
       getAllChats(db)
         .then((chats) => {
           console.log('Found chats:', chats.length);
@@ -327,12 +316,6 @@ export function DataTab() {
                           toast.error('Database not available');
                           return;
                         }
-
-                        console.log('Database information:', {
-                          name: db.name,
-                          version: db.version,
-                          objectStoreNames: Array.from(db.objectStoreNames),
-                        });
 
                         if (availableChats.length === 0) {
                           toast.warning('No chats available to export');
