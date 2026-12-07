@@ -121,7 +121,10 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
       }
 
       const failed = output.isError === true || (typeof output.exitCode === 'number' && output.exitCode !== 0);
-      const commandResult = name === 'project_run_command' || name === 'project_get_process_output';
+
+      const commandResult =
+        name === 'project_run_command' || name === 'project_get_process_output' || name === 'project_run';
+
       const processId = typeof output.processId === 'string' ? output.processId : undefined;
       const input = commandResult ? (getToolInput(part) as Record<string, unknown> | undefined) : undefined;
       const purpose = output.purpose ?? (name === 'project_run_command' ? input?.purpose : undefined);
@@ -303,7 +306,8 @@ export function getAgentCompletionProblems(progress: ReturnType<typeof getAgentL
   return problems;
 }
 
-export function getAgentLoopInstructions(progress: ReturnType<typeof getAgentLoopProgress>) {
+/** `remote`: the chat runs on the Remote runtime, where servers start from .rakit/run.json via project_run. */
+export function getAgentLoopInstructions(progress: ReturnType<typeof getAgentLoopProgress>, remote = false) {
   if (progress.status === 'inactive') {
     return '';
   }
@@ -327,7 +331,9 @@ export function getAgentLoopInstructions(progress: ReturnType<typeof getAgentLoo
   const nextAction = progress.installingProcessId
     ? `Poll the dependency install with project_get_process_output and processId ${JSON.stringify(progress.installingProcessId)}. Wait for exit code 0 before starting the app or running checks.`
     : progress.needsCommandRepair && !progress.retryCreatePath
-      ? 'Recover the failed command. Use its process output to check whether dependencies finished installing. Retry the dev server or check with project_run_command after the cause is resolved.'
+      ? remote
+        ? 'Recover the failed command. Use its process output to check whether dependencies finished installing. After the cause is resolved, update .rakit/run.json if needed and start the app with project_run with action "up", or retry the check with project_run_command.'
+        : 'Recover the failed command. Use its process output to check whether dependencies finished installing. Retry the dev server or check with project_run_command after the cause is resolved.'
       : progress.needsRepair
         ? progress.retryCreatePath
           ? `Create ${JSON.stringify(progress.retryCreatePath)} with project_write_file. Its earlier write failed validation before saving. Send path and complete valid content with real line breaks. Split long code into smaller complete files if needed. Use a numbered patch only after the file exists.`
@@ -335,14 +341,16 @@ export function getAgentLoopInstructions(progress: ReturnType<typeof getAgentLoo
         : !progress.edited
           ? 'Follow the plan for the existing project. Use project_run_command when you need to install dependencies or check the project before editing. Use project_write_file to create files or replace a starter placeholder with complete source. For targeted edits, use project_replace_lines after a numbered read. Implement the requested changes before reporting completion.'
           : !progress.ran
-            ? 'Run the changed app or program now with project_run_command and purpose="run". Inspect its output.'
+            ? remote
+              ? 'Run the changed app now: write or update .rakit/run.json, then call project_run with action "up". Inspect its status.'
+              : 'Run the changed app or program now with project_run_command and purpose="run". Inspect its output.'
             : !progress.tested
               ? 'Run the smallest relevant check now with project_run_command and purpose="test". Prefer an existing project script that checks the changed source. Wait for exit code 0; repair failures before continuing.'
               : progress.plan?.requiresPreview && !progress.previewReady
                 ? 'Start or inspect the app preview now. Confirm it is running before completing.'
                 : 'Call agent_complete alone and report every recorded criterion by its exact ID. The server attaches evidence from successful project tool calls automatically; do not provide process IDs, command names, or guessed evidence IDs.';
 
-  return `Follow the recorded plan. Inspect any remaining relevant files, then use targeted patches. Run the app/program with purpose run; use an existing live server for follow-up UI edits. Run the smallest relevant available checks with purpose test and wait for exit code 0. If a check fails, inspect its output, patch the cause, and rerun the check. Any edit after a passing check requires fresh verification. Call agent_complete alone and report each planned criterion by its exact ID; the server attaches evidence from successful project tool calls automatically. A plan or started process alone is not completion. If no automated test script exists, use an available typecheck, lint, focused runtime assertion, or smoke check and explain its limits; do not invent passing tests. If work cannot proceed, report outcome blocked with a concrete reason.
+  return `Follow the recorded plan. Inspect any remaining relevant files, then use targeted patches. Run the app/program ${remote ? 'with project_run' : 'with purpose run'}; use an existing live server for follow-up UI edits. Run the smallest relevant available checks with purpose test and wait for exit code 0. If a check fails, inspect its output, patch the cause, and rerun the check. Any edit after a passing check requires fresh verification. Call agent_complete alone and report each planned criterion by its exact ID; the server attaches evidence from successful project tool calls automatically. A plan or started process alone is not completion. If no automated test script exists, use an available typecheck, lint, focused runtime assertion, or smoke check and explain its limits; do not invent passing tests. If work cannot proceed, report outcome blocked with a concrete reason.
 NEXT REQUIRED ACTION: ${nextAction}
 Do not send a prose response while this action is pending. Remaining task steps: ${MAX_AGENT_STEPS - progress.steps}. Confirmed: plan=${Boolean(progress.plan)}, edits=${progress.edited}, run=${progress.ran}, passing check after latest changes=${progress.tested}, preview=${progress.previewReady}.
 Recorded criteria: ${JSON.stringify(progress.plan?.criteria ?? [])}. Report each criterion by its exact ID; the server attaches successful project tool-call evidence automatically.`;

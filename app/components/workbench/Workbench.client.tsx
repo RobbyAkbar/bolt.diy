@@ -10,6 +10,7 @@ import { Group, Panel, Separator } from 'react-resizable-panels';
 import { toast } from 'react-toastify';
 import { EditorPanel } from './EditorPanel';
 import type { ElementInfo } from './Inspector';
+import { RunControls } from './RunControls';
 import { DEFAULT_TERMINAL_SIZE, TerminalTabs } from './terminal/TerminalTabs';
 
 import { ExportChatButton } from '~/components/chat/chatExportAndImport/ExportChatButton';
@@ -45,6 +46,7 @@ interface WorkspaceProps {
   selectedElement?: ElementInfo | null;
   setSelectedElement?: (element: ElementInfo | null) => void;
   exportChat?: () => void;
+  sendMessage?: (text: string) => void;
 }
 
 const viewTransition = { ease: cubicEasingFn };
@@ -300,6 +302,7 @@ export const Workbench = memo(
     selectedElement,
     setSelectedElement,
     exportChat,
+    sendMessage,
   }: WorkspaceProps) => {
     renderLogger.trace('Workbench');
 
@@ -452,6 +455,7 @@ export const Workbench = memo(
                   />
                   <Slider selected={selectedView} options={sliderOptions} setSelected={setSelectedView} />
                   <div className="ml-auto" />
+                  <RunControls sendMessage={(text) => sendMessage?.(text)} />
                   {selectedView === 'code' && (
                     <div className="flex overflow-y-auto">
                       {/* Export Chat Button */}

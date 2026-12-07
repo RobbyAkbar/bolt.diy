@@ -289,7 +289,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
         const projectTools =
           chatMode === 'build'
             ? Object.fromEntries(
-                getProjectToolNames(webSearchEnabled).map((name) => [name, projectToolDefinitions[name]]),
+                getProjectToolNames(webSearchEnabled, runtime).map((name) => [name, projectToolDefinitions[name]]),
               )
             : {};
 

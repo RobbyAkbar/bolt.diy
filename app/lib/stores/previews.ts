@@ -7,6 +7,32 @@ export interface PreviewInfo {
   baseUrl: string;
 }
 
+/** Index of the preview on the preferred port, or undefined when there is none. */
+export function pickPreviewIndex(previews: { port: number }[], preferredPort: number | undefined) {
+  const i = previews.findIndex((p) => p.port === preferredPort);
+
+  return i === -1 ? undefined : i;
+}
+
+/**
+ * Apply the preferred port once per appearance: `applied` is the port already applied. It resets while the
+ * preferred preview is absent (e.g. after Stop), so the next Run selects it again, but unrelated list changes
+ * never override a manual pick.
+ */
+export function applyPreferredPort(
+  previews: { port: number }[],
+  preferredPort: number | undefined,
+  applied: number | undefined,
+) {
+  const index = pickPreviewIndex(previews, preferredPort);
+
+  if (index === undefined) {
+    return { applied: undefined };
+  }
+
+  return applied === preferredPort ? { applied } : { index, applied: preferredPort };
+}
+
 // Create a broadcast channel for preview updates
 const PREVIEW_CHANNEL = 'preview-updates';
 
@@ -20,6 +46,9 @@ export class PreviewsStore {
   #REFRESH_DELAY = 300;
 
   previews = atom<PreviewInfo[]>([]);
+
+  /** Port the Run feature wants shown; the preview pane selects it when available. */
+  preferredPort = atom<number | undefined>(undefined);
 
   constructor(webcontainerPromise: Promise<Runtime>) {
     this.#webcontainer = webcontainerPromise;

@@ -560,6 +560,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     selectedElement={selectedElement}
                     setSelectedElement={setSelectedElement}
                     exportChat={exportChat}
+                    sendMessage={(text) => sendMessage?.({} as any, text)}
                   />
                 </Suspense>
               )}

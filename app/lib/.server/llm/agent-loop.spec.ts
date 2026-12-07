@@ -191,6 +191,22 @@ describe('agent plan and completion tools', () => {
     expect(editing.activeTools).toContain('project_run_command');
   });
 
+  it('gives Remote run guidance when project_run is a task tool', () => {
+    const planned: AnyMessage[] = [
+      user,
+      {
+        role: 'assistant',
+        parts: [part('agent_plan', { plan }), part('project_patch_file', { patched: true }, 'edit')],
+      },
+    ];
+    const step = (names: string[]) =>
+      createAgentLoopTools(planned, true, true, names).prepareStep({ steps: [], initialInstructions: 'Base.' })
+        .instructions as string;
+
+    expect(step(['project_run_command', 'project_run'])).toContain('project_run with action "up"');
+    expect(step(['project_run_command'])).toContain('project_run_command and purpose="run"');
+  });
+
   it('keeps commands available after exit 127 and later unrelated edit errors', () => {
     const loop = createAgentLoopTools(
       [

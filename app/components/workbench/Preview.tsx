@@ -7,6 +7,7 @@ import { PortDropdown } from './PortDropdown';
 import { ScreenshotSelector } from './ScreenshotSelector';
 import { IconButton } from '~/components/ui/IconButton';
 import { ExpoQrModal } from '~/components/workbench/ExpoQrModal';
+import { applyPreferredPort } from '~/lib/stores/previews';
 import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
 import { workbenchStore } from '~/lib/stores/workbench';
 
@@ -64,6 +65,7 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
   const [isFullscreen, setIsFullscreen] = useState(false);
   const hasSelectedPreview = useRef(false);
   const previews = useStore(workbenchStore.previews);
+  const preferredPort = useStore(workbenchStore.preferredPort);
   const activePreview = previews[activePreviewIndex];
   const [displayPath, setDisplayPath] = useState('/');
   const [iframeUrl, setIframeUrl] = useState<string | undefined>();
@@ -128,6 +130,19 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
       setActivePreviewIndex(minPortIndex);
     }
   }, [previews, findMinPortIndex]);
+
+  // Select the Run preview port once each time it appears; later list changes keep the user's manual pick.
+  const appliedPort = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    const r = applyPreferredPort(previews, preferredPort, appliedPort.current);
+    appliedPort.current = r.applied;
+
+    if (r.index !== undefined) {
+      hasSelectedPreview.current = true;
+      setActivePreviewIndex(r.index);
+    }
+  }, [previews, preferredPort]);
 
   const reloadPreview = () => {
     if (iframeRef.current) {

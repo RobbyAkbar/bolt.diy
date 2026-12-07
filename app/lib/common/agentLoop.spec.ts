@@ -91,6 +91,25 @@ describe('agent build loop', () => {
     expect(finished.needsCommandRepair).toBe(false);
     expect(finished.status).toBe('ready');
   });
+  it('tells a Remote chat to run the app with project_run and run.json', () => {
+    const notRun = getAgentLoopProgress([user, response(planned, edited)], true);
+    const failing = result('project_get_process_output', { purpose: 'run', exitCode: 1, isError: true });
+    const recovery = getAgentLoopProgress([user, response(planned, edited, failing)], true);
+
+    expect(getAgentLoopInstructions(notRun)).toContain('project_run_command and purpose="run"');
+    expect(getAgentLoopInstructions(recovery)).toContain('Retry the dev server or check with project_run_command');
+
+    for (const progress of [notRun, recovery]) {
+      const remote = getAgentLoopInstructions(progress, true).split('NEXT REQUIRED ACTION: ')[1].split('\n')[0];
+
+      expect(remote).toContain('.rakit/run.json');
+      expect(remote).toContain('project_run with action "up"');
+      expect(remote).not.toContain('purpose="run"');
+      expect(remote).not.toContain('dev server');
+      expect(getAgentLoopInstructions(progress, true)).not.toContain('with purpose run');
+    }
+  });
+
   it('retains the failed creation path after an invalid attempt to patch it', () => {
     const path = 'src/PomodoroTimer.tsx';
     const failedWrite = result('project_write_file', { isError: true, retryCreatePath: path });
@@ -129,6 +148,14 @@ describe('agent build loop', () => {
       expect(progress.tested).toBe(false);
       expect(progress.status).toBe('pending');
     }
+  });
+
+  it('treats a failed project_run as a failed command and uses its previewReady', () => {
+    const failed = result('project_run', { isError: true, error: 'api failed', previewReady: false });
+    const ok = result('project_run', { previewReady: true });
+
+    expect(getAgentLoopProgress([user, response(planned, edited, failed)], true).previewReady).toBe(false);
+    expect(getAgentLoopProgress([user, response(planned, edited, failed, ok)], true).previewReady).toBe(true);
   });
 
   it('repairs failed checks and requires a fresh passing result after the repair', () => {
