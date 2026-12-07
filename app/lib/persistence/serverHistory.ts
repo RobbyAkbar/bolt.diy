@@ -23,6 +23,21 @@ const jsonInit = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+async function gzipJson(value: unknown): Promise<Blob> {
+  return new Response(new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+}
+
+/** Writes that carry messages go as multipart: `meta` JSON plus the gzipped `messages`; no Content-Type so fetch sets the boundary. */
+async function multipartInit(method: string, meta: unknown, messages: UIMessage[]): Promise<RequestInit> {
+  const body = new FormData();
+  body.append('meta', JSON.stringify(meta));
+  body.append('messages', await gzipJson(messages), 'messages.gz');
+
+  return { method, body };
+}
+
+const READ_ERROR = 'Could not read this chat from the server.';
+
 /** Throws on any non-2xx except a 404 when `allowMissing`, which returns undefined. */
 async function send(url: string, init?: RequestInit, allowMissing = false): Promise<Response | undefined> {
   const response = await fetch(url, init);
@@ -43,7 +58,7 @@ async function send(url: string, init?: RequestInit, allowMissing = false): Prom
   throw Object.assign(new Error(error || `History request failed (${response.status})`), { status: response.status });
 }
 
-function remember(chat: ServerChat): ServerChat {
+function remember<T extends { id: string; revision: number }>(chat: T): T {
   // Revisions only grow, so a slow response never moves the base backwards.
   revisions.set(chat.id, Math.max(chat.revision, revisions.get(chat.id) ?? 0));
   return chat;
@@ -53,9 +68,37 @@ export async function listChats(): Promise<ServerChatSummary[]> {
   return (await send('/api/history'))!.json();
 }
 
-export async function getChat(idOrUrlId: string): Promise<ServerChat | undefined> {
+async function getRow(idOrUrlId: string): Promise<ServerChatSummary | undefined> {
   const response = await send(chatPath(idOrUrlId), undefined, true);
   return response ? remember(await response.json()) : undefined;
+}
+
+export async function getChat(idOrUrlId: string): Promise<ServerChat | undefined> {
+  const row = await getRow(idOrUrlId);
+
+  if (!row) {
+    return undefined;
+  }
+
+  // A row without a readable messages blob is a read failure, never an empty chat (a save would wipe it).
+  const response = await send(`${chatPath(row.id)}/messages`, undefined, true);
+
+  if (!response) {
+    throw new Error(READ_ERROR);
+  }
+
+  let messages: UIMessage[];
+
+  try {
+    const stream = response.body!.pipeThrough(new DecompressionStream('gzip'));
+    messages = await new Response(stream).json();
+  } catch {
+    throw new Error(READ_ERROR);
+  }
+
+  const revision = Number(response.headers.get('X-Revision')) || row.revision;
+
+  return remember({ ...row, messages, revision });
 }
 
 export async function createChat(input: {
@@ -66,12 +109,13 @@ export async function createChat(input: {
   timestamp?: string;
   importKey?: string;
 }): Promise<ServerChat> {
-  const post = () => send('/api/history', jsonInit('POST', input));
+  const { messages, ...meta } = input;
+  const post = async () => send('/api/history', await multipartInit('POST', meta, messages));
 
   // 409 = another create took the same urlId between the server's check and insert; a retry picks the next one.
   const response = await post().catch((error) => (error.status === 409 ? post() : Promise.reject(error)));
 
-  return remember(await response!.json());
+  return { ...remember<ServerChatSummary>(await response!.json()), messages };
 }
 
 /** Idempotent per (user, importKey): re-sending a chat already imported returns the existing one with `existed: true`. */
@@ -86,14 +130,21 @@ export async function updateChat(
   id: string,
   patch: { messages?: UIMessage[]; description?: string; metadata?: IChatMetadata },
 ): Promise<void> {
-  const baseRevision = revisions.get(id) ?? (await getChat(id))?.revision;
+  const baseRevision = revisions.get(id) ?? (await getRow(id))?.revision;
 
   if (baseRevision === undefined) {
     throw new Error('Chat not found');
   }
 
-  const response = await send(chatPath(id), jsonInit('PUT', { ...patch, baseRevision }));
-  const { chat, conflict } = (await response!.json()) as { chat: ServerChat; conflict: boolean };
+  const { messages, ...rest } = patch;
+  const meta = { ...rest, baseRevision };
+
+  const response = await send(
+    chatPath(id),
+    messages ? await multipartInit('PUT', meta, messages) : jsonInit('PUT', meta),
+  );
+
+  const { chat, conflict } = (await response!.json()) as { chat: ServerChatSummary; conflict: boolean };
   remember(chat);
 
   if (conflict) {
@@ -111,8 +162,14 @@ export async function copyChat(
   id: string,
   copy: { description: string; messages?: UIMessage[]; metadata?: IChatMetadata },
 ): Promise<string> {
-  const response = await send(chatPath(id), jsonInit('POST', { copy }));
-  return remember(await response!.json()).urlId;
+  const { messages, ...meta } = copy;
+
+  const response = await send(
+    chatPath(id),
+    messages ? await multipartInit('POST', { copy: meta }, messages) : jsonInit('POST', { copy: meta }),
+  );
+
+  return remember((await response!.json()) as ServerChatSummary).urlId;
 }
 
 export async function getBlob(chatId: string, kind: BlobKind): Promise<Uint8Array | undefined> {

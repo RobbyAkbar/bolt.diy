@@ -45,13 +45,15 @@ beforeEach(async () => {
   });
 });
 
-const bodies = () => fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body).importKey);
+// Creates are multipart; the JSON fields live in the `meta` part.
+const metaOf = (init: { body: FormData }) => JSON.parse(init.body.get('meta') as string);
+const bodies = () => fetchMock.mock.calls.map(([, init]) => metaOf(init).importKey);
 
 describe('migrateBrowserHistory', () => {
   it('uploads every chat with its snapshot and sets the marker', async () => {
     const { migrateBrowserHistory, MIGRATION_KEY } = await import('./migrateToServer');
     const db = await import('./db');
-    fetchMock.mockImplementation(async (_u, init) => ok(JSON.parse(init.body).urlId));
+    fetchMock.mockImplementation(async (_u, init) => ok(metaOf(init).urlId));
 
     expect(await migrateBrowserHistory(server)).toEqual({ migrated: 2, failed: 0 });
     expect(bodies()).toEqual(['a:t1', 'b:t2']);
@@ -66,7 +68,7 @@ describe('migrateBrowserHistory', () => {
     expect(await migrateBrowserHistory(server)).toEqual({ migrated: 1, failed: 1 });
     expect(store.has(MIGRATION_KEY)).toBe(false);
 
-    fetchMock.mockReset().mockImplementation(async (_u, init) => ok(JSON.parse(init.body).urlId));
+    fetchMock.mockReset().mockImplementation(async (_u, init) => ok(metaOf(init).urlId));
     await migrateBrowserHistory(server);
     expect(bodies()).toEqual(['a:t1', 'b:t2']);
   });
@@ -82,7 +84,7 @@ describe('migrateBrowserHistory', () => {
           return serverHasSnapshot ? new Response('gz', { status: 200 }) : new Response('{}', { status: 404 });
         }
 
-        return ok(JSON.parse(init.body).urlId, true);
+        return ok(metaOf(init).urlId, true);
       });
 
       expect(await migrateBrowserHistory(server)).toEqual({ migrated: 2, failed: 0 });

@@ -492,6 +492,16 @@ export async function createChatFromMessages(
 }
 
 export async function updateChatDescription(db: HistoryDb, id: string, description: string): Promise<void> {
+  if (isServerHistory(db)) {
+    if (!description.trim()) {
+      throw new Error('Description cannot be empty');
+    }
+
+    await server.updateChat(id, { description });
+
+    return;
+  }
+
   const chat = await getMessagesByIdRaw(db, id);
 
   if (!chat) {
@@ -510,6 +520,11 @@ export async function updateChatMetadata(
   id: string,
   metadata: IChatMetadata | undefined,
 ): Promise<void> {
+  if (isServerHistory(db)) {
+    await server.updateChat(id, { metadata });
+    return;
+  }
+
   const chat = await getMessagesByIdRaw(db, id);
 
   if (!chat) {

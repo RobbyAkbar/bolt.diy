@@ -37,7 +37,15 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const created = serverChat(`new${chats.size}`);
     chats.set(created.id, created);
 
-    return json(created);
+    const { messages: _messages, ...summary } = created;
+
+    return json(summary);
+  }
+
+  if (url.endsWith('/messages') && method === 'GET') {
+    const stream = new Blob([JSON.stringify(messages)]).stream().pipeThrough(new CompressionStream('gzip'));
+
+    return new Response(await new Response(stream).arrayBuffer(), { headers: { 'X-Revision': '1' } });
   }
 
   if (method === 'DELETE') {
@@ -45,7 +53,7 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     return json({ ok: true });
   }
 
-  return chats.has(id) ? json(chats.get(id)) : json({ error: 'Not found' }, 404);
+  return chats.has(id) ? json({ ...chats.get(id), messages: undefined }) : json({ error: 'Not found' }, 404);
 });
 
 const importFile = {

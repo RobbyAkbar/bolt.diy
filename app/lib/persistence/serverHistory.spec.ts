@@ -6,6 +6,39 @@ vi.mock('react-toastify', () => ({ toast }));
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
+const gzip = async (value: unknown) =>
+  new Uint8Array(
+    await new Response(
+      new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream('gzip')),
+    ).arrayBuffer(),
+  );
+
+const gunzip = async (blob: Blob) =>
+  JSON.parse(await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).text());
+
+/** Decodes a multipart request the way the server does. */
+const decode = async (url: string, init: RequestInit) => {
+  const form = await new Request(`http://x${url}`, init).formData();
+
+  return { meta: JSON.parse(form.get('meta') as string), messages: await gunzip(form.get('messages') as Blob) };
+};
+
+const summary = (revision: number) => {
+  const { messages: _messages, ...rest } = chat(revision);
+
+  return rest;
+};
+
+/** Row JSON then the gzipped messages, as GET /api/history/:id and /messages answer. */
+const readChat = async (revision: number, messages: unknown = chat(revision).messages, headerRevision = revision) => {
+  fetchMock.mockResolvedValueOnce(json(summary(revision)));
+  fetchMock.mockResolvedValueOnce(
+    new Response(await gzip(messages), {
+      headers: { 'Content-Type': 'application/gzip', 'X-Revision': String(headerRevision) },
+    }),
+  );
+};
+
 const chat = (revision: number) => ({
   id: 'c1',
   urlId: 'c1',
@@ -24,6 +57,12 @@ async function load() {
   const db = await import('./db');
 
   return { db, server: { kind: 'server', userId: 'u1' } as const };
+}
+
+async function fresh() {
+  vi.resetModules();
+
+  return import('./serverHistory');
 }
 
 beforeEach(() => {
@@ -90,40 +129,40 @@ describe('openDatabase', () => {
 describe('server setMessages', () => {
   it('sends baseRevision from the last read and toasts on conflict', async () => {
     const { db, server } = await load();
-    fetchMock.mockResolvedValueOnce(json(chat(3)));
+    await readChat(3);
     await db.getMessages(server, 'c1');
 
-    fetchMock.mockResolvedValueOnce(json({ chat: chat(5), conflict: true }));
+    fetchMock.mockResolvedValueOnce(json({ chat: summary(5), conflict: true }));
     await db.setMessages(server, 'c1', chat(3).messages as any, 'c1', 'd');
 
-    const [url, init] = fetchMock.mock.calls[1];
+    const [url, init] = fetchMock.mock.calls[2];
     expect(url).toBe('/api/history/c1');
     expect(init.method).toBe('PUT');
-    expect(JSON.parse(init.body)).toMatchObject({ baseRevision: 3, description: 'd' });
+    expect((await decode(url, init)).meta).toMatchObject({ baseRevision: 3, description: 'd' });
     expect(toast.warning).toHaveBeenCalledWith('This project was changed in another browser; this save replaced it.');
 
     // The next save builds on the revision the server returned.
-    fetchMock.mockResolvedValueOnce(json({ chat: chat(6), conflict: false }));
+    fetchMock.mockResolvedValueOnce(json({ chat: summary(6), conflict: false }));
     await db.setMessages(server, 'c1', chat(3).messages as any);
-    expect(JSON.parse(fetchMock.mock.calls[2][1].body).baseRevision).toBe(5);
+    expect((await decode('/api/history/c1', fetchMock.mock.calls[3][1])).meta.baseRevision).toBe(5);
   });
 
   it('throws and keeps the revision on 500', async () => {
     const { db, server } = await load();
-    fetchMock.mockResolvedValueOnce(json(chat(3)));
+    await readChat(3);
     await db.getMessages(server, 'c1');
 
     fetchMock.mockResolvedValueOnce(json({ error: 'boom' }, 500));
     await expect(db.setMessages(server, 'c1', [])).rejects.toThrow();
 
-    fetchMock.mockResolvedValueOnce(json({ chat: chat(4), conflict: false }));
+    fetchMock.mockResolvedValueOnce(json({ chat: summary(4), conflict: false }));
     await db.setMessages(server, 'c1', []);
-    expect(JSON.parse(fetchMock.mock.calls[2][1].body).baseRevision).toBe(3);
+    expect((await decode('/api/history/c1', fetchMock.mock.calls[3][1])).meta.baseRevision).toBe(3);
   });
 
   it("toasts 'Chat too large to save to server.' on 413", async () => {
     const { db, server } = await load();
-    fetchMock.mockResolvedValueOnce(json(chat(3)));
+    await readChat(3);
     await db.getMessages(server, 'c1');
 
     fetchMock.mockResolvedValueOnce(json({ error: 'Chat too large to save to server.' }, 413));
@@ -132,10 +171,113 @@ describe('server setMessages', () => {
   });
 });
 
+describe('server messages blob', () => {
+  const msgs = (text: string) => [{ id: 'm1', role: 'user', parts: [{ type: 'text', text }] }];
+
+  it('updateChat with messages sends multipart whose messages part gunzips to the list', async () => {
+    const { db, server } = await load();
+    await readChat(3);
+    await db.getMessages(server, 'c1');
+
+    fetchMock.mockResolvedValueOnce(json({ chat: summary(4), conflict: false }));
+    await db.setMessages(server, 'c1', msgs('yo') as any, 'c1', 'd');
+
+    const [url, init] = fetchMock.mock.calls[2];
+    expect(init.body).toBeInstanceOf(FormData);
+    expect(init.headers).toBeUndefined();
+    expect(await decode(url, init)).toEqual({ meta: { description: 'd', baseRevision: 3 }, messages: msgs('yo') });
+  });
+
+  it('updateChat without messages sends JSON', async () => {
+    const s = await fresh();
+    await readChat(3);
+    await s.getChat('c1');
+
+    fetchMock.mockResolvedValueOnce(json({ chat: summary(4), conflict: false }));
+    await s.updateChat('c1', { description: 'new' });
+
+    const init = fetchMock.mock.calls[2][1];
+    expect(init.headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(JSON.parse(init.body)).toEqual({ description: 'new', baseRevision: 3 });
+  });
+
+  it('getChat fetches the row, then messages, and uses X-Revision as the base for the next save', async () => {
+    const s = await fresh();
+    await readChat(3, msgs('hi'), 7);
+
+    const got = await s.getChat('c1');
+    expect(fetchMock.mock.calls.map(([u]) => u)).toEqual(['/api/history/c1', '/api/history/c1/messages']);
+    expect(got).toMatchObject({ id: 'c1', revision: 7, messages: msgs('hi') });
+
+    fetchMock.mockResolvedValueOnce(json({ chat: summary(8), conflict: false }));
+    await s.updateChat('c1', { messages: msgs('x') as any });
+    expect((await decode('/api/history/c1', fetchMock.mock.calls[2][1])).meta.baseRevision).toBe(7);
+  });
+
+  it('getChat returns undefined for a missing row without asking for messages', async () => {
+    const s = await fresh();
+    fetchMock.mockResolvedValueOnce(json({ error: 'Not found' }, 404));
+    expect(await s.getChat('nope')).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('non-ASCII messages round-trip byte-identical', async () => {
+    const s = await fresh();
+    const text = 'Halo dunia \u{1F680} \u4F60\u597D \u3053\u3093\u306B\u3061\u306F';
+    fetchMock.mockResolvedValueOnce(json({ ...summary(1), id: 'n1' }));
+    await s.createChat({ messages: msgs(text) as any });
+
+    const { messages } = await decode('/api/history', fetchMock.mock.calls[0][1]);
+    expect(JSON.stringify(messages)).toBe(JSON.stringify(msgs(text)));
+
+    await readChat(1, messages);
+    expect((await s.getChat('c1'))!.messages).toEqual(msgs(text));
+  });
+
+  it('getChat throws on a corrupt gzip and sends no PUT', async () => {
+    const s = await fresh();
+    fetchMock.mockResolvedValueOnce(json(summary(1)));
+    fetchMock.mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3, 4]), { headers: { 'X-Revision': '1' } }));
+
+    await expect(s.getChat('c1')).rejects.toThrow('Could not read this chat from the server.');
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
+  });
+
+  it('getChat throws when the row exists but messages 404', async () => {
+    const s = await fresh();
+    fetchMock.mockResolvedValueOnce(json(summary(1))).mockResolvedValueOnce(json({ error: 'Not found' }, 404));
+    await expect(s.getChat('c1')).rejects.toThrow('Could not read this chat from the server.');
+  });
+
+  it('renaming in server mode sends no messages', async () => {
+    const { db, server } = await load();
+    fetchMock.mockResolvedValueOnce(json(summary(3))); // updateChat reads the row only
+    fetchMock.mockResolvedValueOnce(json({ chat: summary(4), conflict: false }));
+    await db.updateChatDescription(server, 'c1', 'renamed');
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const [, init] = fetchMock.mock.calls[1];
+    expect(init.method).toBe('PUT');
+    expect(JSON.parse(init.body)).toEqual({ description: 'renamed', baseRevision: 3 });
+  });
+
+  it('copyChat with messages sends multipart with the copy in meta', async () => {
+    const s = await fresh();
+    fetchMock.mockResolvedValueOnce(json({ ...summary(1), urlId: 'c2' }));
+
+    expect(await s.copyChat('c1', { description: 'fork', messages: msgs('a') as any, metadata: {} })).toBe('c2');
+    expect(await decode('/api/history/c1', fetchMock.mock.calls[0][1])).toEqual({
+      meta: { copy: { description: 'fork', metadata: {} } },
+      messages: msgs('a'),
+    });
+  });
+});
+
 describe('server create', () => {
   it('retries once on 409', async () => {
     const { db, server } = await load();
-    fetchMock.mockResolvedValueOnce(json({ error: 'conflict, retry' }, 409)).mockResolvedValueOnce(json(chat(1)));
+    fetchMock.mockResolvedValueOnce(json({ error: 'conflict, retry' }, 409)).mockResolvedValueOnce(json(summary(1)));
 
     expect(await db.createChatWithNextId(server, [], 'c1')).toEqual({ id: 'c1', urlId: 'c1' });
     expect(fetchMock).toHaveBeenCalledTimes(2);
