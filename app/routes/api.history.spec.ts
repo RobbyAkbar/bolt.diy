@@ -3,9 +3,7 @@ import { action as listAction, loader as listLoader } from './api.history';
 import { action as chatAction, loader as chatLoader } from './api.history.$id';
 import { action as blobAction, loader as blobLoader } from './api.history.$id.$kind';
 import { loader as meLoader } from './api.history.me';
-import { readMessages } from '~/lib/.server/history/chats';
 import { createTestR2 } from '~/lib/.server/history/test-r2';
-import { resolveUserId } from '~/lib/.server/history/users';
 import { createTestD1 } from '~/lib/.server/usage/test-d1';
 
 const setup = () => {
@@ -35,19 +33,40 @@ const setup = () => {
   const create = async (user: string, messages: any[] = [{ id: '1', role: 'user', content: 'hi' }]) =>
     (await (await call(listAction, user, '/api/history', json({ messages }))).json()) as any;
 
-  // Task 3 adds GET /messages; until then read the stored messages straight from the store.
-  const stored = async (user: string, id: string) => {
-    const res = await readMessages(
-      { db: env.USAGE_DB, blobs: env.HISTORY_BLOBS, userId: await resolveUserId(env.USAGE_DB, 'basic', user) },
-      id,
-    );
+  const gunzip = async (body: ArrayBuffer) =>
+    JSON.parse(await new Response(new Blob([body]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
 
-    const stream = new Blob([res!.body]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const gzip = async (value: unknown) =>
+    new Response(new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
 
-    return JSON.parse(await new Response(stream).text()) as any[];
+  const messagesOf = (user: string, id: string, kind = 'messages') => call(blobLoader, user, '/x', {}, { id, kind });
+
+  const stored = async (user: string, id: string) =>
+    gunzip(await (await messagesOf(user, id)).arrayBuffer()) as Promise<any[]>;
+
+  // Multipart request init with a Content-Length from the encoded body.
+  const multipart = async (meta: unknown, messages?: BlobPart, method = 'POST') => {
+    const form = new FormData();
+
+    if (meta !== undefined) {
+      form.set('meta', JSON.stringify(meta));
+    }
+
+    if (messages !== undefined) {
+      form.set('messages', new Blob([messages]), 'messages.json.gz');
+    }
+
+    const encoded = new Response(form);
+    const body = await encoded.arrayBuffer();
+
+    return {
+      method,
+      body,
+      headers: { 'Content-Type': encoded.headers.get('content-type')!, 'Content-Length': String(body.byteLength) },
+    };
   };
 
-  return { env, context, call, json, create, stored };
+  return { env, context, call, json, create, stored, gunzip, gzip, multipart, messagesOf };
 };
 
 describe('history routes', () => {
@@ -115,13 +134,16 @@ describe('history routes', () => {
     expect(res.status).toBe(404);
   });
 
-  // TODO(Task 3): the server-side cap returns with the multipart/size-limit work.
-  it.skip('oversized PUT returns 413', async () => {
+  it('oversized PUT returns 413 (JSON over 4 MiB, multipart over 64 MiB)', async () => {
     const { call, create, json } = setup();
     const chat = await create('ann');
-    const big = [{ id: '1', role: 'user', content: 'x'.repeat(2_000_000) }];
+    const big = [{ id: '1', role: 'user', content: 'x'.repeat(5_000_000) }];
     const res = await call(chatAction, 'ann', '/x', json({ messages: big, baseRevision: 1 }, 'PUT'), { id: chat.id });
     expect(res.status).toBe(413);
+
+    const form = { 'Content-Type': 'multipart/form-data; boundary=b', 'Content-Length': String(70 * 1024 * 1024) };
+    const mp = await call(chatAction, 'ann', '/x', { method: 'PUT', body: 'x', headers: form }, { id: chat.id });
+    expect(mp.status).toBe(413);
   });
 
   it('a repeated importKey returns the existing chat with existed: true', async () => {
@@ -226,5 +248,112 @@ describe('history routes', () => {
       ok: true,
     });
     expect((await call(chatLoader, 'ann', '/x', {}, { id: chat.id })).status).toBe(404);
+  });
+
+  it('multipart create then GET messages round-trips', async () => {
+    const { call, multipart, gunzip, gzip } = setup();
+    const messages = [{ id: '1', role: 'user', content: 'hi' }];
+
+    const res = await call(
+      listAction,
+      'ann',
+      '/api/history',
+      await multipart({ description: 'd' }, await gzip(messages)),
+    );
+
+    const chat = (await res.json()) as any;
+    expect(chat).toMatchObject({ description: 'd', revision: 1 });
+
+    const got = await call(blobLoader, 'ann', '/x', {}, { id: chat.id, kind: 'messages' });
+    expect(got.status).toBe(200);
+    expect(got.headers.get('content-type')).toBe('application/gzip');
+    expect(got.headers.get('x-revision')).toBe('1');
+    expect(got.headers.get('cache-control')).toBe('private, no-store');
+    expect(await gunzip(await got.arrayBuffer())).toEqual(messages);
+  });
+
+  it('multipart update bumps revision and GET messages returns the new list', async () => {
+    const { call, create, multipart, gzip, messagesOf, stored } = setup();
+    const chat = await create('ann');
+
+    const next = [
+      { id: '1', role: 'user', content: 'a' },
+      { id: '2', role: 'assistant', content: 'b' },
+    ];
+    const put = await call(chatAction, 'ann', '/x', await multipart({ baseRevision: 1 }, await gzip(next), 'PUT'), {
+      id: chat.id,
+    });
+    expect(await put.json()).toMatchObject({ conflict: false, chat: { revision: 2 } });
+    expect((await messagesOf('ann', chat.id)).headers.get('x-revision')).toBe('2');
+    expect(await stored('ann', chat.id)).toEqual(next);
+  });
+
+  it('legacy JSON body with a 1.9 MB messages array saves and reads back', async () => {
+    const { call, create, json, stored } = setup();
+    const chat = await create('ann');
+    const big = [{ id: '1', role: 'user', content: 'x'.repeat(1_900_000) }];
+    const res = await call(chatAction, 'ann', '/x', json({ messages: big, baseRevision: 1 }, 'PUT'), { id: chat.id });
+    expect(res.status).toBe(200);
+    expect(await stored('ann', chat.id)).toEqual(big);
+  });
+
+  it('messages part over 64 MiB is refused with 413', async () => {
+    const { call, create } = setup();
+    const chat = await create('ann');
+
+    const res = await call(
+      chatAction,
+      'ann',
+      '/x',
+      {
+        method: 'PUT',
+        body: 'x',
+        headers: { 'Content-Type': 'multipart/form-data; boundary=b', 'Content-Length': String(80 * 1024 * 1024) },
+      },
+      { id: chat.id },
+    );
+    expect(res.status).toBe(413);
+  });
+
+  it('non-gzip messages part and missing meta are 400', async () => {
+    const { call, multipart } = setup();
+    const bad = await call(listAction, 'ann', '/api/history', await multipart({}, 'plain text'));
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toEqual({ error: 'invalid messages' });
+    expect((await call(listAction, 'ann', '/api/history', await multipart(undefined, 'x'))).status).toBe(400);
+  });
+
+  it('create without messages is 400 messages required', async () => {
+    const { call, json, multipart } = setup();
+    const res = await call(listAction, 'ann', '/api/history', json({ description: 'd' }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'messages required' });
+    expect((await call(listAction, 'ann', '/api/history', await multipart({}))).status).toBe(400);
+  });
+
+  it('GET messages by urlId works; another user gets 404', async () => {
+    const { create, messagesOf, stored } = setup();
+    const chat = await create('ann');
+    expect(await stored('ann', chat.urlId)).toHaveLength(1);
+    expect((await messagesOf('bob', chat.id)).status).toBe(404);
+    expect((await messagesOf('ann', 'nope')).status).toBe(404);
+  });
+
+  it('PUT /:id/messages is 405', async () => {
+    const { call, create } = setup();
+    const chat = await create('ann');
+    const res = await call(blobAction, 'ann', '/x', { method: 'PUT', body: 'x' }, { id: chat.id, kind: 'messages' });
+    expect(res.status).toBe(405);
+  });
+
+  it('write responses carry no messages field', async () => {
+    const { call, create, json } = setup();
+    const chat = await create('ann');
+    expect(chat).not.toHaveProperty('messages');
+
+    const put = (await (
+      await call(chatAction, 'ann', '/x', json({ messages: [], baseRevision: 1 }, 'PUT'), { id: chat.id })
+    ).json()) as any;
+    expect(put.chat).not.toHaveProperty('messages');
   });
 });

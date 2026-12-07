@@ -1,7 +1,6 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
-import { gzipText } from '~/lib/.server/history/blobs';
 import { createChat, listChats } from '~/lib/.server/history/chats';
-import { invalidFields, isPlainObject, readJson, withHistory } from '~/lib/.server/history/http';
+import { invalidFields, readChatRequest, withHistory } from '~/lib/.server/history/http';
 
 export const loader = (args: LoaderFunctionArgs) =>
   withHistory(args, async (env) => Response.json(await listChats(env)));
@@ -12,20 +11,25 @@ export async function action(args: ActionFunctionArgs) {
   }
 
   return withHistory(args, async (env) => {
-    const body = await readJson<unknown>(args.request);
+    const parsed = await readChatRequest(args.request);
 
-    if (!isPlainObject(body) || !Array.isArray(body.messages)) {
+    if (parsed instanceof Response) {
+      return parsed;
+    }
+
+    const { meta, messagesGz } = parsed;
+
+    if (!messagesGz) {
       return Response.json({ error: 'messages required' }, { status: 400 });
     }
 
-    const invalid = invalidFields(body);
+    const invalid = invalidFields(meta);
 
     if (invalid) {
       return invalid;
     }
 
-    const { messages, urlId, description, metadata, timestamp, importKey } = body as {
-      messages: unknown[];
+    const { urlId, description, metadata, timestamp, importKey } = meta as {
       urlId?: string;
       description?: string;
       metadata?: any;
@@ -33,15 +37,6 @@ export async function action(args: ActionFunctionArgs) {
       importKey?: string;
     };
 
-    return Response.json(
-      await createChat(env, {
-        messagesGz: await gzipText(JSON.stringify(messages)),
-        urlId,
-        description,
-        metadata,
-        timestamp,
-        importKey,
-      }),
-    );
+    return Response.json(await createChat(env, { messagesGz, urlId, description, metadata, timestamp, importKey }));
   });
 }

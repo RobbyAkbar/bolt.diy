@@ -1,6 +1,6 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { getBlob, putBlob, type BlobKind } from '~/lib/.server/history/blobs';
-import { getChat } from '~/lib/.server/history/chats';
+import { getChat, readMessages } from '~/lib/.server/history/chats';
 import { notFound, readBody, withHistory } from '~/lib/.server/history/http';
 
 const MAX_BYTES: Record<BlobKind, number> = { snapshot: 160 * 1024 * 1024, git: 55 * 1024 * 1024 };
@@ -10,6 +10,21 @@ const isKind = (kind: string | undefined): kind is BlobKind => kind === 'snapsho
 export const loader = (args: LoaderFunctionArgs) =>
   withHistory(args, async (env) => {
     const { id, kind } = args.params;
+
+    if (kind === 'messages') {
+      const res = await readMessages(env, id!);
+
+      return res
+        ? new Response(res.body, {
+            headers: {
+              'Content-Type': 'application/gzip',
+              'Cache-Control': 'private, no-store',
+              'X-Revision': String(res.revision),
+            },
+          })
+        : notFound();
+    }
+
     const chat = isKind(kind) ? await getChat(env, id!) : null;
     const blob = chat && (await getBlob(env, chat.id, kind as BlobKind));
 
@@ -24,7 +39,7 @@ export const action = (args: ActionFunctionArgs) =>
   withHistory(args, async (env) => {
     const { id, kind } = args.params;
 
-    if (args.request.method !== 'PUT') {
+    if (args.request.method !== 'PUT' || kind === 'messages') {
       return new Response('Method not allowed', { status: 405 });
     }
 

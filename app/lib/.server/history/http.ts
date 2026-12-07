@@ -1,3 +1,4 @@
+import { gzipText } from './blobs';
 import { PayloadTooLargeError } from './chats';
 import { requireHistoryUser, type HistoryEnv } from './users';
 import type { UsageContext } from '~/lib/.server/usage/identity';
@@ -58,6 +59,73 @@ export async function readJson<T>(request: Request): Promise<T | null> {
   } catch {
     return null;
   }
+}
+
+export const MAX_MESSAGES_GZ_BYTES = 64 * 1024 * 1024;
+
+const badRequest = (error: string) => Response.json({ error }, { status: 400 });
+
+/* Chat write body: multipart (`meta` JSON + gzip `messages` part) or the legacy JSON body. Returns a 400 Response when malformed. */
+export async function readChatRequest(
+  request: Request,
+): Promise<{ meta: Record<string, unknown>; messagesGz?: ArrayBuffer } | Response> {
+  if (!request.headers.get('Content-Type')?.startsWith('multipart/form-data')) {
+    const body = await readJson<unknown>(request);
+
+    if (!isPlainObject(body)) {
+      return badRequest('invalid body');
+    }
+
+    const { messages, ...meta } = body;
+
+    if (messages === undefined) {
+      return { meta };
+    }
+
+    return Array.isArray(messages)
+      ? { meta, messagesGz: await gzipText(JSON.stringify(messages)) }
+      : badRequest('invalid messages');
+  }
+
+  const length = Number(request.headers.get('Content-Length'));
+
+  if (!request.headers.has('Content-Length') || !(length <= MAX_MESSAGES_GZ_BYTES + MAX_JSON_BYTES)) {
+    throw new PayloadTooLargeError();
+  }
+
+  const form = await request.formData().catch(() => null);
+  const metaPart = form?.get('meta');
+
+  let meta: unknown;
+
+  try {
+    meta = typeof metaPart === 'string' ? JSON.parse(metaPart) : null;
+  } catch {
+    meta = null;
+  }
+
+  if (!isPlainObject(meta)) {
+    return badRequest('invalid body');
+  }
+
+  const part = form!.get('messages');
+
+  if (part === null) {
+    return { meta };
+  }
+
+  if (typeof part === 'string') {
+    return badRequest('invalid messages');
+  }
+
+  if (part.size > MAX_MESSAGES_GZ_BYTES) {
+    throw new PayloadTooLargeError();
+  }
+
+  const messagesGz = await part.arrayBuffer();
+  const head = new Uint8Array(messagesGz, 0, Math.min(2, messagesGz.byteLength));
+
+  return head[0] === 0x1f && head[1] === 0x8b ? { meta, messagesGz } : badRequest('invalid messages');
 }
 
 export const isPlainObject = (value: unknown): value is Record<string, any> =>

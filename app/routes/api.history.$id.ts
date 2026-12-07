@@ -1,7 +1,7 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { gzipText } from '~/lib/.server/history/blobs';
 import { copyChat, deleteChat, getChat, updateChat } from '~/lib/.server/history/chats';
-import { invalidFields, isPlainObject, notFound, readJson, withHistory } from '~/lib/.server/history/http';
+import { invalidFields, isPlainObject, notFound, readChatRequest, withHistory } from '~/lib/.server/history/http';
 
 export const loader = (args: LoaderFunctionArgs) =>
   withHistory(args, async (env) => {
@@ -26,11 +26,13 @@ export const action = (args: ActionFunctionArgs) =>
       return Response.json({ ok: true });
     }
 
-    const body = await readJson<unknown>(request);
+    const parsed = await readChatRequest(request);
 
-    if (!isPlainObject(body)) {
-      return Response.json({ error: 'invalid body' }, { status: 400 });
+    if (parsed instanceof Response) {
+      return parsed;
     }
+
+    const { meta: body, messagesGz } = parsed;
 
     if (request.method === 'PUT') {
       if (typeof body.baseRevision !== 'number') {
@@ -43,8 +45,7 @@ export const action = (args: ActionFunctionArgs) =>
         return invalid;
       }
 
-      const { messages, description, metadata, baseRevision } = body;
-      const messagesGz = Array.isArray(messages) ? await gzipText(JSON.stringify(messages)) : undefined;
+      const { description, metadata, baseRevision } = body as any;
       const result = await updateChat(env, chat.id, { messagesGz, description, metadata, baseRevision });
 
       return result ? Response.json(result) : notFound();
@@ -61,9 +62,10 @@ export const action = (args: ActionFunctionArgs) =>
         return invalid;
       }
 
+      // Legacy JSON clients nest the messages inside `copy`.
       const { description, messages, metadata } = body.copy;
-      const messagesGz = Array.isArray(messages) ? await gzipText(JSON.stringify(messages)) : undefined;
-      const copy = await copyChat(env, chat.id, { description, messagesGz, metadata });
+      const copyGz = messagesGz ?? (Array.isArray(messages) ? await gzipText(JSON.stringify(messages)) : undefined);
+      const copy = await copyChat(env, chat.id, { description, messagesGz: copyGz, metadata });
 
       return copy ? Response.json(copy) : notFound();
     }
