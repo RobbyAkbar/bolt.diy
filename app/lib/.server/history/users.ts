@@ -21,6 +21,13 @@ export function ensureHistorySchema(db: D1Database): Promise<void> {
       for (const sql of SCHEMA) {
         await db.prepare(sql).run();
       }
+
+      // CREATE TABLE IF NOT EXISTS never alters a table that predates the column.
+      const { results } = await db.prepare('PRAGMA table_info(chats)').all<{ name: string }>();
+
+      if (!results.some((c) => c.name === 'messages_key')) {
+        await db.prepare('ALTER TABLE chats ADD COLUMN messages_key TEXT').run();
+      }
     })();
 
     // A failed attempt is forgotten so the next request retries.
