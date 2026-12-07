@@ -14,9 +14,13 @@ import {
   createChatFromMessages,
   createChatWithNextId,
   setSnapshot,
+  getGitArchive,
+  isServerHistory,
+  setGitArchive,
   type IChatMetadata,
 } from './db';
 import { createMessage, getMessageAnnotations, getMessageText, hasMessageFlag, type AnyPart } from './messageMigration';
+import { captureGitArchive, fillBinaryContents, gitStateHash, restoreGitArchive } from './projectArchive';
 import type { Snapshot } from './types';
 import { runtime } from '~/lib/runtime-adapter';
 import { needsFreshPage, page, runtimeKind, withActiveRuntime } from '~/lib/runtime-adapter/choice';
@@ -43,6 +47,17 @@ export const db = persistenceEnabled ? await openDatabase() : undefined;
 export const chatId = atom<string | undefined>(undefined);
 export const description = atom<string | undefined>(undefined);
 export const chatMetadata = atom<IChatMetadata | undefined>(undefined);
+
+// Per chat record id: the .git state last uploaded, and which over-cap warnings were already shown.
+const uploadedGitHash = new Map<string, string>();
+const warnedOverCap = new Set<string>();
+
+function warnOnce(key: string, message: string) {
+  if (!warnedOverCap.has(key)) {
+    warnedOverCap.add(key);
+    toast.warning(message);
+  }
+}
 
 let filesystemTransitionQueue: Promise<void> = Promise.resolve();
 
@@ -244,7 +259,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
             }
 
             if (startingIdx >= 0 && (switchedChat || rewindId)) {
-              await restoreSnapshot(validSnapshot, isCurrentLoad);
+              await restoreSnapshot(validSnapshot, isCurrentLoad, storedMessages.id);
 
               if (!isCurrentLoad()) {
                 return;
@@ -461,9 +476,26 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
         return;
       }
 
+      const serverMode = isServerHistory(db);
+      const container = serverMode ? await runtime : undefined;
+
+      let snapshotFiles = files;
+
+      if (container) {
+        const filled = await fillBinaryContents(files, container.fs, container.workdir);
+        snapshotFiles = filled.files;
+
+        if (filled.skipped.length > 0) {
+          warnOnce(
+            `${chatRecordId}:binary`,
+            `Not saved to server (too large): ${filled.skipped.map((path) => path.split('/').pop()).join(', ')}`,
+          );
+        }
+      }
+
       const snapshot: Snapshot = {
         chatIndex: chatIdx,
-        files,
+        files: snapshotFiles,
         summary: chatSummary,
       };
 
@@ -475,97 +507,147 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
         toast.error('Failed to save chat snapshot.');
         throw error;
       }
+
+      if (!container) {
+        return;
+      }
+
+      try {
+        const hash = await gitStateHash(container.fs, container.workdir);
+
+        if (hash === null || uploadedGitHash.get(chatRecordId) === hash) {
+          return;
+        }
+
+        const archive = await captureGitArchive(container.fs, container.workdir);
+
+        if (archive === 'too-large') {
+          warnOnce(`${chatRecordId}:git`, 'Git history is over 50 MB and was not saved to server.');
+        } else if (archive) {
+          await setGitArchive(db, chatRecordId, archive.bytes);
+          uploadedGitHash.set(chatRecordId, archive.hash);
+        }
+      } catch (error) {
+        // Hash stays unrecorded, so the next snapshot retries the upload.
+        console.error('Failed to save git history:', error);
+        toast.error('Failed to save git history to server.');
+      }
     },
     [db],
   );
 
-  const restoreSnapshot = useCallback(async (snapshot?: Snapshot, isCurrentLoad: () => boolean = () => true) => {
-    await serializeFilesystemTransition(async () => {
-      // const snapshotStr = localStorage.getItem(`snapshot:${id}`); // Remove localStorage usage
-      const container = await runtime;
+  const restoreSnapshot = useCallback(
+    async (snapshot?: Snapshot, isCurrentLoad: () => boolean = () => true, chatRecordId?: string) => {
+      await serializeFilesystemTransition(async () => {
+        // const snapshotStr = localStorage.getItem(`snapshot:${id}`); // Remove localStorage usage
+        const container = await runtime;
 
-      if (!isCurrentLoad()) {
-        return;
-      }
-
-      const validSnapshot = snapshot || { chatIndex: '', files: {} };
-
-      if (!validSnapshot?.files) {
-        return;
-      }
-
-      const entries = Object.entries(validSnapshot.files);
-      const directories = new Set<string>();
-      const restoredFiles: FileMap = {};
-
-      const getContainerPath = (filePath: string) => {
-        const workdirPrefix = `${container.workdir}/`;
-
-        // Snapshots can list the workdir itself; stripping its slash would create a stray home/project inside it.
-        if (filePath === container.workdir) {
-          return '';
+        if (!isCurrentLoad()) {
+          return;
         }
 
-        if (filePath.startsWith(workdirPrefix)) {
-          return filePath.slice(workdirPrefix.length);
+        const validSnapshot = snapshot || { chatIndex: '', files: {} };
+
+        if (!validSnapshot?.files) {
+          return;
         }
 
-        /*
-         * WebContainer filesystem methods resolve paths relative to the project
-         * workdir; a leading slash would instead target the container root.
-         */
-        return filePath.replace(/^\/+/, '');
-      };
+        const entries = Object.entries(validSnapshot.files);
+        const directories = new Set<string>();
+        const restoredFiles: FileMap = {};
 
-      for (const [filePath, value] of entries) {
-        if (value?.type === 'folder' && getContainerPath(filePath)) {
-          const relativePath = getContainerPath(filePath);
-          await container.fs.mkdir(relativePath, { recursive: true });
-          directories.add(relativePath);
-          restoredFiles[`${container.workdir}/${relativePath}`] = value;
+        const getContainerPath = (filePath: string) => {
+          const workdirPrefix = `${container.workdir}/`;
 
-          if (!isCurrentLoad()) {
-            return;
+          // Snapshots can list the workdir itself; stripping its slash would create a stray home/project inside it.
+          if (filePath === container.workdir) {
+            return '';
           }
-        }
-      }
 
-      for (const [filePath, value] of entries) {
-        /*
-         * The file watcher keeps binary files without their bytes (content ''). Writing them back would replace
-         * real files (e.g. build output on a Remote sandbox's volume) with empty ones that tools treat as valid.
-         */
-        if (value?.type === 'file' && !(value.isBinary && !value.content)) {
-          const relativePath = getContainerPath(filePath);
-          const parent = relativePath.slice(0, Math.max(0, relativePath.lastIndexOf('/')));
+          if (filePath.startsWith(workdirPrefix)) {
+            return filePath.slice(workdirPrefix.length);
+          }
 
-          if (parent && !directories.has(parent)) {
-            await container.fs.mkdir(parent, { recursive: true });
-            directories.add(parent);
+          /*
+           * WebContainer filesystem methods resolve paths relative to the project
+           * workdir; a leading slash would instead target the container root.
+           */
+          return filePath.replace(/^\/+/, '');
+        };
+
+        for (const [filePath, value] of entries) {
+          if (value?.type === 'folder' && getContainerPath(filePath)) {
+            const relativePath = getContainerPath(filePath);
+            await container.fs.mkdir(relativePath, { recursive: true });
+            directories.add(relativePath);
+            restoredFiles[`${container.workdir}/${relativePath}`] = value;
 
             if (!isCurrentLoad()) {
               return;
             }
           }
+        }
 
-          if (value.isBinary) {
-            const binaryContent = Uint8Array.from(atob(value.content), (character) => character.charCodeAt(0));
-            await container.fs.writeFile(relativePath, binaryContent);
-          } else {
-            await container.fs.writeFile(relativePath, value.content, { encoding: 'utf8' });
-          }
+        for (const [filePath, value] of entries) {
+          /*
+           * The file watcher keeps binary files without their bytes (content ''). Writing them back would replace
+           * real files (e.g. build output on a Remote sandbox's volume) with empty ones that tools treat as valid.
+           */
+          if (value?.type === 'file' && !(value.isBinary && !value.content)) {
+            const relativePath = getContainerPath(filePath);
+            const parent = relativePath.slice(0, Math.max(0, relativePath.lastIndexOf('/')));
 
-          restoredFiles[`${container.workdir}/${relativePath}`] = value;
+            if (parent && !directories.has(parent)) {
+              await container.fs.mkdir(parent, { recursive: true });
+              directories.add(parent);
 
-          if (!isCurrentLoad()) {
-            return;
+              if (!isCurrentLoad()) {
+                return;
+              }
+            }
+
+            if (value.isBinary) {
+              const binaryContent = Uint8Array.from(atob(value.content), (character) => character.charCodeAt(0));
+              await container.fs.writeFile(relativePath, binaryContent);
+            } else {
+              await container.fs.writeFile(relativePath, value.content, { encoding: 'utf8' });
+            }
+
+            restoredFiles[`${container.workdir}/${relativePath}`] = value;
+
+            if (!isCurrentLoad()) {
+              return;
+            }
           }
         }
-      }
 
-      workbenchStore.files.set({ ...workbenchStore.files.get(), ...restoredFiles });
-    });
-  }, []);
+        if (db && chatRecordId && isServerHistory(db)) {
+          try {
+            const archive = await getGitArchive(db, chatRecordId);
+
+            if (!isCurrentLoad()) {
+              return;
+            }
+
+            // Seed the uploaded hash so the next save does not send the same .git straight back.
+            if (archive && (await restoreGitArchive(container.fs, container.workdir, archive))) {
+              const hash = await gitStateHash(container.fs, container.workdir);
+
+              if (hash) {
+                uploadedGitHash.set(chatRecordId, hash);
+              }
+            }
+          } catch (error) {
+            console.error('Failed to restore git history:', error);
+            toast.error('Failed to restore git history from server.');
+          }
+        }
+
+        workbenchStore.files.set({ ...workbenchStore.files.get(), ...restoredFiles });
+      });
+    },
+    [],
+  );
 
   return {
     ready,

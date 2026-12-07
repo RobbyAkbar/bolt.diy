@@ -2,7 +2,9 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { UIMessage } from 'ai';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCachedSnapshot, invalidateChatCache } from './chatCache';
+import { getGitArchive, isServerHistory, setGitArchive } from './db';
 import { getMessageText } from './messageMigration';
+import { captureGitArchive, fillBinaryContents, gitStateHash } from './projectArchive';
 
 const { resetWorkbench, waitForExecutionQueue, setMessages, setSnapshot, mkdir, writeFile, setFiles } = vi.hoisted(
   () => ({
@@ -44,6 +46,18 @@ vi.mock('./db', () => ({
   createChatFromMessages: vi.fn(async () => 'imported'),
   getMessagesByIdRaw: vi.fn(async () => undefined),
   getMessagesByUrlIdRaw: vi.fn(async () => undefined),
+  isServerHistory: vi.fn(() => false),
+  getGitArchive: vi.fn(async () => undefined),
+  setGitArchive: vi.fn(async () => undefined),
+}));
+
+const restoreGitArchive = vi.hoisted(() => vi.fn(async () => true));
+
+vi.mock('./projectArchive', () => ({
+  restoreGitArchive,
+  fillBinaryContents: vi.fn(),
+  gitStateHash: vi.fn(),
+  captureGitArchive: vi.fn(),
 }));
 
 /*
@@ -227,6 +241,34 @@ describe('useChatHistory chat switching', () => {
     expect(writeFile).toHaveBeenCalledTimes(2);
   });
 
+  it('restores the server git archive only when the snapshot itself is applied', async () => {
+    const gitZip = new Uint8Array([80, 75]);
+    vi.mocked(isServerHistory).mockReturnValue(true);
+    vi.mocked(getGitArchive).mockResolvedValue(gitZip);
+
+    try {
+      // Snapshot cut at a message this chat does not have (e.g. a fork): no snapshot, no git.
+      vi.mocked(getCachedSnapshot).mockResolvedValueOnce({ chatIndex: 'elsewhere', files: {} });
+
+      const useChatHistory = await importHook();
+      const first = renderHook(() => useChatHistory());
+      await waitFor(() => expect(first.result.current.ready).toBe(true));
+      expect(getGitArchive).not.toHaveBeenCalled();
+      first.unmount();
+
+      vi.mocked(getCachedSnapshot).mockResolvedValueOnce({ chatIndex: 'chat-b-assistant', files: {} });
+      routeId = 'chat-b';
+
+      renderHook(() => useChatHistory());
+      await waitFor(() => expect(restoreGitArchive).toHaveBeenCalledWith(expect.anything(), '/home/project', gitZip));
+      expect(getGitArchive).toHaveBeenCalledWith(expect.anything(), '2');
+    } finally {
+      vi.mocked(isServerHistory).mockReturnValue(false);
+      vi.mocked(getGitArchive).mockReset();
+      restoreGitArchive.mockClear();
+    }
+  });
+
   it('should not reset the workbench when only the query string changes', async () => {
     const useChatHistory = await importHook();
     const { rerender } = renderHook(() => useChatHistory());
@@ -387,6 +429,41 @@ describe('useChatHistory chat switching', () => {
       runtimeKey: expect.stringMatching(/^[0-9a-f-]{36}$/),
     });
     runtimeKind.set('webcontainer');
+  });
+
+  it('uploads binary bytes with the server snapshot and .git only when its state changed', async () => {
+    const filled = { '/home/project/a.png': { type: 'file' as const, content: 'AAE=', isBinary: true } };
+    vi.mocked(isServerHistory).mockReturnValue(true);
+    vi.mocked(fillBinaryContents).mockResolvedValue({ files: filled, skipped: [] });
+    vi.mocked(gitStateHash).mockResolvedValue('h1');
+    vi.mocked(captureGitArchive).mockResolvedValue({ bytes: new Uint8Array([1]), hash: 'h1' });
+
+    try {
+      routeId = undefined;
+
+      const useChatHistory = await importHook();
+      const { result } = renderHook(() => useChatHistory());
+      await waitFor(() => expect(result.current.ready).toBe(true));
+
+      const save = (id: string) =>
+        act(async () => {
+          await result.current.storeMessageHistory([
+            { id, role: 'assistant', content: 'built', parts: [{ type: 'text', text: 'built' }] } as any,
+          ]);
+        });
+
+      await save('git-1');
+      expect(setSnapshot).toHaveBeenCalledWith({}, '3', expect.objectContaining({ files: filled }));
+      expect(setGitArchive).toHaveBeenCalledTimes(1);
+      expect(setGitArchive).toHaveBeenCalledWith({}, '3', new Uint8Array([1]));
+
+      await save('git-2');
+      expect(setSnapshot).toHaveBeenCalledTimes(2);
+      expect(setGitArchive).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.mocked(isServerHistory).mockReturnValue(false);
+      vi.mocked(setGitArchive).mockClear();
+    }
   });
 
   it('should not reset when the route catches up with the chat just persisted', async () => {
