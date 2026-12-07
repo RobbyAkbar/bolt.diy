@@ -312,6 +312,52 @@ describe('useChatHistory chat switching', () => {
     await waitFor(() => expect(result.current.chatChanged).toBe(true));
   });
 
+  it('keeps the cloned workdir (and its .git) when a git import opens its chat', async () => {
+    const useChatHistory = await importHook();
+
+    routeId = undefined;
+
+    const { rerender, result } = renderHook(() => useChatHistory());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    await act(async () => {
+      await result.current.importChat(
+        'Git Project:y',
+        [],
+        { gitUrl: 'https://github.com/x/y' },
+        { workdirReady: true },
+      );
+    });
+
+    routeId = 'imported';
+    rerender();
+
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    expect(resetWorkbench).not.toHaveBeenCalled();
+
+    // The handoff is spent: switching chats afterwards empties the workbench as usual.
+    routeId = 'chat-b';
+    rerender();
+
+    await waitFor(() => expect(resetWorkbench).toHaveBeenCalledTimes(1));
+  });
+
+  it('still empties the workbench for an import whose files only live in its messages', async () => {
+    const useChatHistory = await importHook();
+
+    routeId = undefined;
+
+    const { rerender, result } = renderHook(() => useChatHistory());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    await act(async () => {
+      await result.current.importChat('Imported Chat', []);
+    });
+
+    routeId = 'imported';
+    rerender();
+
+    await waitFor(() => expect(resetWorkbench).toHaveBeenCalledTimes(1));
+  });
+
   it('should not reset again while already on a fresh chat', async () => {
     const useChatHistory = await importHook();
 
