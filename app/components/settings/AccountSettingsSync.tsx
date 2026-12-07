@@ -4,6 +4,7 @@ import { toast } from 'react-toastify';
 import { Dialog, DialogButton, DialogDescription, DialogTitle } from '~/components/ui/Dialog';
 import {
   migrationPrompt,
+  migrationResultMessage,
   pendingMigration,
   saveBrowserSettings,
   skipBrowserSettings,
@@ -51,9 +52,13 @@ export function AccountSettingsSync() {
       const result = await saveBrowserSettings(offer.userId, offer.found, server);
 
       if (result.ok) {
-        toast.success(
-          result.saved ? `Saved ${result.saved} keys to your account.` : 'Saved your settings to your account.',
-        );
+        const message = migrationResultMessage(result);
+
+        if (result.saved || result.uploadedSettings) {
+          toast.success(message);
+        } else {
+          toast.info(message);
+        }
       } else {
         toast.error("Some settings could not be saved. We'll ask again next time.");
       }

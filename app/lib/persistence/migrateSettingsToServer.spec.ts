@@ -17,6 +17,7 @@ vi.mock('~/lib/api/secure-cookies', () => ({ removeSecureCookie: api.removeSecur
 import {
   SETTINGS_MIGRATION_KEY,
   migrationPrompt,
+  migrationResultMessage,
   pendingMigration,
   saveBrowserSettings,
   skipBrowserSettings,
@@ -182,5 +183,13 @@ describe('migrateSettingsToServer', () => {
     });
 
     expect(result).toEqual({ ok: true, saved: 0, uploadedSettings: false });
+  });
+
+  it('result message reflects what was uploaded', () => {
+    expect(migrationResultMessage({ saved: 2, uploadedSettings: true })).toBe('Saved 2 keys to your account.');
+    expect(migrationResultMessage({ saved: 0, uploadedSettings: true })).toBe('Saved your settings to your account.');
+    expect(migrationResultMessage({ saved: 0, uploadedSettings: false })).toBe(
+      'Your account already has these settings.',
+    );
   });
 });

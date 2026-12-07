@@ -146,3 +146,17 @@ export async function saveBrowserSettings(
 export function skipBrowserSettings(userId: string): void {
   localStorage.setItem(SETTINGS_MIGRATION_KEY, userId);
 }
+
+export function migrationResultMessage({
+  saved,
+  uploadedSettings,
+}: {
+  saved: number;
+  uploadedSettings: boolean;
+}): string {
+  if (saved) {
+    return `Saved ${saved} keys to your account.`;
+  }
+
+  return uploadedSettings ? 'Saved your settings to your account.' : 'Your account already has these settings.';
+}
