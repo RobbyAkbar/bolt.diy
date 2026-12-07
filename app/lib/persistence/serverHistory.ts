@@ -84,6 +84,11 @@ export async function getChat(idOrUrlId: string): Promise<ServerChat | undefined
   const response = await send(`${chatPath(row.id)}/messages`, undefined, true);
 
   if (!response) {
+    // Deleted meanwhile (row now 404) is a missing chat; a row that still exists but has no blob is a read failure.
+    if (!(await getRow(row.id))) {
+      return undefined;
+    }
+
     throw new Error(READ_ERROR);
   }
 
@@ -144,10 +149,16 @@ export async function updateChat(
     messages ? await multipartInit('PUT', meta, messages) : jsonInit('PUT', meta),
   );
 
-  const { chat, conflict } = (await response!.json()) as { chat: ServerChatSummary; conflict: boolean };
+  const { chat, conflict, dropped } = (await response!.json()) as {
+    chat: ServerChatSummary;
+    conflict: boolean;
+    dropped?: boolean;
+  };
   remember(chat);
 
-  if (conflict) {
+  if (dropped) {
+    toast.warning('This project was changed in another browser; your latest changes were not saved there.');
+  } else if (conflict) {
     toast.warning('This project was changed in another browser; this save replaced it.');
   }
 }

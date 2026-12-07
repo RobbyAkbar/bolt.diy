@@ -174,7 +174,7 @@ export async function updateChat(
   env: HistoryEnv,
   id: string,
   patch: { messagesGz?: ArrayBuffer; description?: string; metadata?: IChatMetadata; baseRevision: number },
-): Promise<{ chat: ChatSummary; conflict: boolean } | null> {
+): Promise<{ chat: ChatSummary; conflict: boolean; dropped: boolean } | null> {
   await ensureHistorySchema(env.db);
 
   const key = patch.messagesGz ? await putMessages(env, id, patch.messagesGz) : null;
@@ -210,7 +210,9 @@ export async function updateChat(
     await pruneMessages(env, id, key);
   }
 
-  return row ? { chat: toSummary(row), conflict: lost || (!!key && row.revision - 1 !== patch.baseRevision) } : null;
+  return row
+    ? { chat: toSummary(row), conflict: lost || (!!key && row.revision - 1 !== patch.baseRevision), dropped: lost }
+    : null;
 }
 
 export async function deleteChat(env: HistoryEnv, id: string): Promise<boolean> {
@@ -239,10 +241,15 @@ export async function copyChat(
 
   let messagesGz = input.messagesGz;
 
-  if (!messagesGz && source.messages_key) {
-    messagesGz = await (await getMessagesObject(env, source.messages_key))?.arrayBuffer();
-  } else if (!messagesGz && source.messages) {
-    messagesGz = await gzipText(source.messages);
+  // A missing source blob must not become an empty copy: readMessages retries once with a fresh pointer.
+  if (!messagesGz) {
+    const read = await readMessages(env, id);
+
+    if (!read) {
+      return null;
+    }
+
+    messagesGz = read.body;
   }
 
   const copy = await insertChat(env, {

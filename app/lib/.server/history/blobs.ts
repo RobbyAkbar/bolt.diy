@@ -42,6 +42,7 @@ export function messagesPrefix(userId: string, chatId: string): string {
 /*
  * A fresh key per write: the row pointer flips to it only after the put succeeds, so readers never see a torn blob.
  * The zero-padded timestamp makes keys sort by write time, so prune and the pointer update can tell newer from older.
+ * shortcut: ordering relies on a monotonic server clock (a backward step makes saves report conflicts until the clock passes the newest key), upgrade to a per-chat counter if clocks prove unreliable.
  */
 export async function putMessages(env: HistoryEnv, chatId: string, gz: ArrayBuffer): Promise<string> {
   const key = `${messagesPrefix(env.userId, chatId)}${String(Date.now()).padStart(13, '0')}-${crypto.randomUUID()}.json.gz`;

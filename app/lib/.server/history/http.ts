@@ -96,6 +96,10 @@ export async function readChatRequest(
   const form = await request.formData().catch(() => null);
   const metaPart = form?.get('meta');
 
+  if (typeof metaPart === 'string' && new TextEncoder().encode(metaPart).length > MAX_JSON_BYTES) {
+    throw new PayloadTooLargeError();
+  }
+
   let meta: unknown;
 
   try {

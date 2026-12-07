@@ -26,8 +26,16 @@ export async function getAllChats(db: HistoryDb): Promise<Chat[]> {
      * The list carries no messages; callers here (export, stats, Data tab) need them.
      * shortcut: one request per chat; add a bulk export endpoint if exports get slow.
      */
-    const chats = await Promise.all((await getAll(db)).map((summary) => getMessagesByIdRaw(db, summary.id)));
-    return chats.filter(Boolean);
+    const summaries = await getAll(db);
+    const results = await Promise.allSettled(summaries.map((summary) => getMessagesByIdRaw(db, summary.id)));
+
+    results.forEach((result, i) => {
+      if (result.status === 'rejected') {
+        console.error(`getAllChats: could not load chat ${summaries[i].id}`, result.reason);
+      }
+    });
+
+    return results.flatMap((result) => (result.status === 'fulfilled' && result.value ? [result.value] : []));
   }
 
   console.log(`getAllChats: Using database '${db.name}', version ${db.version}`);

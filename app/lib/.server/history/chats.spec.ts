@@ -274,6 +274,35 @@ describe('server chat store', () => {
     expect(await keysUnder(alice, chat.id)).toHaveLength(1);
   });
 
+  it('dropped is true only for the save whose messages lost to a newer pointer', async () => {
+    const { alice } = setup();
+    const chat = await mk(alice, msgs('v1'));
+    const fresh = await updateChat(alice, chat.id, { baseRevision: 1, messagesGz: await gz(msgs('v2')) });
+    expect(fresh).toMatchObject({ conflict: false, dropped: false });
+
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 10_000);
+
+    const stale = await updateChat(alice, chat.id, { baseRevision: 2, messagesGz: await gz(msgs('stale')) });
+    expect(stale).toMatchObject({ conflict: true, dropped: true });
+
+    const meta = await updateChat(alice, chat.id, { baseRevision: 3, description: 'd' });
+    expect(meta).toMatchObject({ conflict: false, dropped: false });
+  });
+
+  it('copyChat returns null and creates nothing when the source blob is missing', async () => {
+    const { alice, db, blobs } = setup();
+    const chat = await mk(alice);
+    await blobs.delete(await keysUnder(alice, chat.id));
+
+    const before = await blobs.list({ prefix: 'u/alice/' });
+
+    expect(await copyChat(alice, chat.id, { description: 'c' })).toBeNull();
+
+    const { results } = await db.prepare('SELECT id FROM chats WHERE user_id = ?').bind('alice').all();
+    expect(results).toHaveLength(1);
+    expect((await blobs.list({ prefix: 'u/alice/' })).objects).toHaveLength(before.objects.length);
+  });
+
   it('prune never deletes a key newer than the current pointer', async () => {
     const { alice } = setup();
     const chat = await mk(alice);

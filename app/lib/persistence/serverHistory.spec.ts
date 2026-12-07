@@ -245,8 +245,39 @@ describe('server messages blob', () => {
 
   it('getChat throws when the row exists but messages 404', async () => {
     const s = await fresh();
-    fetchMock.mockResolvedValueOnce(json(summary(1))).mockResolvedValueOnce(json({ error: 'Not found' }, 404));
+    fetchMock
+      .mockResolvedValueOnce(json(summary(1)))
+      .mockResolvedValueOnce(json({ error: 'Not found' }, 404))
+      .mockResolvedValueOnce(json(summary(1)));
     await expect(s.getChat('c1')).rejects.toThrow('Could not read this chat from the server.');
+  });
+
+  it('getChat returns undefined when messages 404 because the chat was deleted meanwhile', async () => {
+    const s = await fresh();
+    fetchMock
+      .mockResolvedValueOnce(json(summary(1)))
+      .mockResolvedValueOnce(json({ error: 'Not found' }, 404))
+      .mockResolvedValueOnce(json({ error: 'Not found' }, 404));
+    expect(await s.getChat('c1')).toBeUndefined();
+  });
+
+  it('a dropped save warns that the latest changes were not saved; a plain conflict keeps the old text', async () => {
+    const s = await fresh();
+    toast.warning.mockReset();
+    await readChat(3);
+    await s.getChat('c1');
+
+    fetchMock.mockResolvedValueOnce(json({ chat: summary(4), conflict: true, dropped: true }));
+    await s.updateChat('c1', { description: 'd' });
+    expect(toast.warning).toHaveBeenLastCalledWith(
+      'This project was changed in another browser; your latest changes were not saved there.',
+    );
+
+    fetchMock.mockResolvedValueOnce(json({ chat: summary(5), conflict: true, dropped: false }));
+    await s.updateChat('c1', { description: 'd' });
+    expect(toast.warning).toHaveBeenLastCalledWith(
+      'This project was changed in another browser; this save replaced it.',
+    );
   });
 
   it('renaming in server mode sends no messages', async () => {

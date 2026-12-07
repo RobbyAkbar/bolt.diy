@@ -237,7 +237,7 @@ describe('history routes', () => {
     const put = await (
       await call(chatAction, 'ann', '/x', json({ description: 'd', baseRevision: 1 }, 'PUT'), { id: chat.id })
     ).json();
-    expect(put).toMatchObject({ conflict: false, chat: { description: 'd', revision: 2 } });
+    expect(put).toMatchObject({ conflict: false, dropped: false, chat: { description: 'd', revision: 2 } });
 
     const copy = (await (
       await call(chatAction, 'ann', '/x', json({ copy: { description: 'c' } }), { id: chat.id })
@@ -295,6 +295,14 @@ describe('history routes', () => {
     const res = await call(chatAction, 'ann', '/x', json({ messages: big, baseRevision: 1 }, 'PUT'), { id: chat.id });
     expect(res.status).toBe(200);
     expect(await stored('ann', chat.id)).toEqual(big);
+  });
+
+  it('multipart meta part over 4 MiB is refused with 413', async () => {
+    const { call, create, multipart } = setup();
+    const chat = await create('ann');
+    const init = await multipart({ baseRevision: 1, description: 'x'.repeat(5_000_000) });
+    const res = await call(chatAction, 'ann', '/x', { ...init, method: 'PUT' }, { id: chat.id });
+    expect(res.status).toBe(413);
   });
 
   it('messages part over 64 MiB is refused with 413', async () => {
