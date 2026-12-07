@@ -1,0 +1,92 @@
+import * as RadixDialog from '@radix-ui/react-dialog';
+import { useEffect, useState } from 'react';
+import { toast } from 'react-toastify';
+import { Dialog, DialogButton, DialogDescription, DialogTitle } from '~/components/ui/Dialog';
+import {
+  migrationPrompt,
+  pendingMigration,
+  saveBrowserSettings,
+  skipBrowserSettings,
+  type BrowserSettings,
+} from '~/lib/persistence/migrateSettingsToServer';
+import { fetchUserSettings } from '~/lib/persistence/serverSettings';
+import { initUserSettings, keysEnabled } from '~/lib/stores/userSettings';
+
+type Offer = { userId: string; found: BrowserSettings };
+
+/** Loads the account settings and, once per user, asks before moving browser keys/settings to the account. */
+export function AccountSettingsSync() {
+  const [offer, setOffer] = useState<Offer | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    void (async () => {
+      const account = await initUserSettings();
+
+      if (!account) {
+        return;
+      }
+
+      // A failed fetch means we cannot tell what the account holds, so do nothing this load.
+      const found = await fetchUserSettings()
+        .then(() => pendingMigration(account.userId, keysEnabled.get()))
+        .catch(() => null);
+
+      if (found) {
+        setOffer({ userId: account.userId, found });
+      }
+    })();
+  }, []);
+
+  if (!offer) {
+    return null;
+  }
+
+  const save = async () => {
+    setSaving(true);
+
+    try {
+      // Re-fetch so keys/settings the account gained meanwhile still win.
+      const server = await fetchUserSettings();
+      const result = await saveBrowserSettings(offer.userId, offer.found, server);
+
+      if (result.ok) {
+        toast.success(
+          result.saved ? `Saved ${result.saved} keys to your account.` : 'Saved your settings to your account.',
+        );
+      } else {
+        toast.error("Some settings could not be saved. We'll ask again next time.");
+      }
+    } catch {
+      toast.error("Some settings could not be saved. We'll ask again next time.");
+    }
+
+    setSaving(false);
+    setOffer(null);
+  };
+
+  const skip = () => {
+    skipBrowserSettings(offer.userId);
+    setOffer(null);
+  };
+
+  // Escape / overlay dismiss does nothing: the question is asked again next load.
+  return (
+    <RadixDialog.Root open>
+      <Dialog showCloseButton={false}>
+        <div className="p-6">
+          <DialogTitle>Move browser settings to your account?</DialogTitle>
+          <DialogDescription className="mb-4">{migrationPrompt(offer.found)}</DialogDescription>
+          <div className="flex justify-end gap-2">
+            <DialogButton type="secondary" onClick={skip} disabled={saving}>
+              Skip
+            </DialogButton>
+            <DialogButton type="primary" onClick={save} disabled={saving}>
+              Save
+            </DialogButton>
+          </div>
+        </div>
+      </Dialog>
+    </RadixDialog.Root>
+  );
+}

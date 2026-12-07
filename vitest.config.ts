@@ -46,6 +46,7 @@ const DOM_TESTS = [
   'app/lib/hooks/useMessageParser.spec.ts',
   'app/lib/hooks/useDataOperations.spec.ts',
   'app/lib/persistence/useChatHistory.spec.tsx',
+  'app/lib/persistence/migrateSettingsToServer.spec.ts',
 
   // Browser storage / globals
   'app/lib/api/cookies.spec.ts',
