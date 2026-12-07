@@ -5,7 +5,8 @@ import { Dialog, DialogDescription, DialogRoot, DialogTitle } from '~/components
 import { Select } from '~/components/ui/Select';
 import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/apiKeys';
 import { setSecureCookie } from '~/lib/api/secure-cookies';
-import { getAll, openDatabase } from '~/lib/persistence/db';
+import { getAll, isServerHistory, openDatabase } from '~/lib/persistence/db';
+import { fetchUserSettings } from '~/lib/persistence/serverSettings';
 import type { MCPConfig } from '~/lib/services/mcpService';
 import { useMCPStore } from '~/lib/stores/mcp';
 import { DEFAULT_AVATARS, DEFAULT_AVATAR, updateProfile } from '~/lib/stores/profile';
@@ -80,11 +81,20 @@ export function FirstRunOnboarding() {
         const db = await openDatabase();
         const existingChats = db ? await getAll(db) : [];
 
+        // Signed in: settings or keys saved on the account count as an earlier setup from another browser.
+        const hasAccountSetup =
+          db && isServerHistory(db)
+            ? await fetchUserSettings().then(
+                ({ settings, secrets }) => settings !== null || Object.keys(secrets).length > 0,
+                () => false,
+              )
+            : false;
+
         if (!active) {
           return;
         }
 
-        if (hasExistingSetup || existingChats.length > 0) {
+        if (hasExistingSetup || hasAccountSetup || existingChats.length > 0) {
           localStorage.setItem(COMPLETED_KEY, 'true');
           return;
         }

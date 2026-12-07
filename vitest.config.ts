@@ -42,6 +42,7 @@ const DOM_TESTS = [
   'app/components/workbench/terminal/RunLogTerminal.spec.tsx',
   'app/components/workbench/terminal/useRunLogTarget.spec.tsx',
   'app/components/chat/APIKeyManager.spec.tsx',
+  'app/components/onboarding/FirstRunOnboarding.spec.tsx',
   'app/components/workbench/WorkbenchReopenButton.spec.tsx',
   'app/components/header/Header.spec.tsx',
   'app/components/ui/Select.spec.tsx',
