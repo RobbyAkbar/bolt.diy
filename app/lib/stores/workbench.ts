@@ -5,6 +5,7 @@ import JSZip from 'jszip';
 import { atom, map, type MapStore, type ReadableAtom, type WritableAtom } from 'nanostores';
 import { EditorStore } from './editor';
 import { FilesStore, type FileMap } from './files';
+import { pickInitialFile } from './initial-file';
 import { PreviewsStore } from './previews';
 import { RunStore } from './run';
 import { TerminalStore } from './terminal';
@@ -15,6 +16,7 @@ import type { ActionCallbackData, ArtifactCallbackData } from '~/lib/runtime/mes
 import { runtime } from '~/lib/runtime-adapter';
 import type { ActionAlert, BoltAction, DeployAlert, SupabaseAlert } from '~/types/actions';
 import type { ITerminal } from '~/types/terminal';
+import { WORK_DIR } from '~/utils/constants';
 import { extractRelativePath } from '~/utils/diff';
 import { createScopedLogger } from '~/utils/logger';
 import { path } from '~/utils/path';
@@ -316,12 +318,10 @@ export class WorkbenchStore {
     this.#editorStore.setDocuments(files);
 
     if (this.currentDocument.get() === undefined) {
-      // we find the first file and select it
-      for (const [filePath, dirent] of Object.entries(files)) {
-        if (dirent?.type === 'file') {
-          this.setSelectedFile(filePath);
-          break;
-        }
+      const initialFile = pickInitialFile(files, WORK_DIR);
+
+      if (initialFile) {
+        this.setSelectedFile(initialFile);
       }
     }
   }

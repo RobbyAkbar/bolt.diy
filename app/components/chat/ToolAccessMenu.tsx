@@ -20,7 +20,7 @@ export function ToolAccessMenu() {
           title="Choose tool access mode"
           aria-label={`Tool access: ${selectedMode.label}`}
           className={classNames(
-            'inline-flex items-center gap-1 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-3 px-2 py-1 text-xs transition-colors',
+            'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-3 px-2 py-1 text-xs transition-colors',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bolt-elements-focus',
             mode === 'full-access'
               ? 'text-accent-500 hover:text-accent-500'

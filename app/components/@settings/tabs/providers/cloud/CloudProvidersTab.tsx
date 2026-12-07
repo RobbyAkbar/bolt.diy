@@ -3,9 +3,18 @@ import React, { useEffect, useState, useCallback } from 'react';
 import type { IconType } from 'react-icons';
 import { BiCodeBlock, BiChip } from 'react-icons/bi';
 import { BsRobot, BsCloud } from 'react-icons/bs';
-import { FaCloud, FaBrain } from 'react-icons/fa';
-import { SiGoogle, SiGithub, SiHuggingface, SiPerplexity } from 'react-icons/si';
-import { TbBrain, TbCloudComputing } from 'react-icons/tb';
+import { FaAws } from 'react-icons/fa';
+import {
+  SiAnthropic,
+  SiGithub,
+  SiGooglegemini,
+  SiHuggingface,
+  SiMistralai,
+  SiOpenrouter,
+  SiPerplexity,
+  SiX,
+} from 'react-icons/si';
+import { TbBolt, TbBrandOpenai, TbCloudComputing, TbCpu, TbFlame, TbLetterZ, TbMoon } from 'react-icons/tb';
 import { toast } from 'react-toastify';
 import { Switch } from '~/components/ui/Switch';
 import { useSettings } from '~/lib/hooks/useSettings';
@@ -15,48 +24,58 @@ import type { IProviderConfig } from '~/types/model';
 import { classNames } from '~/utils/classNames';
 import { providerBaseUrlEnvKeys } from '~/utils/constants';
 
-// Add type for provider names to ensure type safety
-type ProviderName =
-  | 'AmazonBedrock'
-  | 'Anthropic'
-  | 'Cohere'
-  | 'Deepseek'
-  | 'Github'
-  | 'Google'
-  | 'Groq'
-  | 'HuggingFace'
-  | 'Hyperbolic'
-  | 'Mistral'
-  | 'OpenAI'
-  | 'OpenRouter'
-  | 'Perplexity'
-  | 'Together'
-  | 'XAI';
-
-// Update the PROVIDER_ICONS type to use the ProviderName type
-const PROVIDER_ICONS: Record<ProviderName, IconType> = {
-  AmazonBedrock: FaCloud,
-  Anthropic: FaBrain,
+// Keyed by the provider's registered `name`; brand marks where react-icons has one, a distinct glyph otherwise
+const PROVIDER_ICONS: Record<string, IconType> = {
+  AmazonBedrock: FaAws,
+  Anthropic: SiAnthropic,
+  Cerebras: TbCpu,
   Cohere: BiChip,
   Deepseek: BiCodeBlock,
+  Fireworks: TbFlame,
   Github: SiGithub,
-  Google: SiGoogle,
-  Groq: BsCloud,
+  Google: SiGooglegemini,
+  Groq: TbBolt,
   HuggingFace: SiHuggingface,
   Hyperbolic: TbCloudComputing,
-  Mistral: TbBrain,
-  OpenAI: BsRobot,
-  OpenRouter: FaCloud,
+  Mistral: SiMistralai,
+  Moonshot: TbMoon,
+  OpenAI: TbBrandOpenai,
+  OpenRouter: SiOpenrouter,
   Perplexity: SiPerplexity,
   Together: BsCloud,
-  XAI: BsRobot,
+  xAI: SiX,
+  'Z.ai': TbLetterZ,
 };
 
-// Update PROVIDER_DESCRIPTIONS to use the same type
-const PROVIDER_DESCRIPTIONS: Partial<Record<ProviderName, string>> = {
-  Anthropic: 'Access Claude and other Anthropic models',
-  Github: 'Use OpenAI models hosted through GitHub infrastructure',
-  OpenAI: 'Use GPT-4, GPT-3.5, and other OpenAI models',
+// Keyed by the provider's registered `name` (see app/lib/modules/llm/providers)
+const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
+  AmazonBedrock: 'Amazon Bedrock',
+  Deepseek: 'DeepSeek',
+  Github: 'GitHub Models',
+  HuggingFace: 'Hugging Face',
+  Together: 'Together AI',
+};
+
+const PROVIDER_DESCRIPTIONS: Record<string, string> = {
+  AmazonBedrock: 'Claude, Llama and other models through your AWS account',
+  Anthropic: 'Claude models direct from Anthropic',
+  Cerebras: 'Fast inference for open models on Cerebras hardware',
+  Cohere: 'Command models for chat and retrieval',
+  Deepseek: 'DeepSeek chat and reasoning models',
+  Fireworks: 'Hosted open models with fast inference',
+  Github: 'Models hosted through GitHub infrastructure',
+  Google: 'Gemini models from Google AI Studio',
+  Groq: 'Low-latency inference for open models',
+  HuggingFace: 'Open models through the Hugging Face Inference API',
+  Hyperbolic: 'Affordable hosted open models',
+  Mistral: 'Mistral and Codestral models',
+  Moonshot: 'Kimi models from Moonshot AI',
+  OpenAI: 'GPT and reasoning models from OpenAI',
+  OpenRouter: 'One API key for models from many providers',
+  Perplexity: 'Sonar models with built-in web search',
+  Together: 'Hosted open models from Together AI',
+  xAI: 'Grok models from xAI',
+  'Z.ai': 'GLM models from Z.ai',
 };
 
 const CloudProvidersTab = () => {
@@ -141,25 +160,9 @@ const CloudProvidersTab = () => {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3 }}
       >
-        <div className="flex items-center justify-between gap-4 mt-8 mb-4">
+        <div className="flex items-center justify-end gap-4">
           <div className="flex items-center gap-2">
-            <div
-              className={classNames(
-                'w-8 h-8 flex items-center justify-center rounded-lg',
-                'bg-bolt-elements-background-depth-3',
-                'text-accent-500',
-              )}
-            >
-              <TbCloudComputing className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="text-md font-medium text-bolt-elements-textPrimary">Cloud Providers</h4>
-              <p className="text-sm text-bolt-elements-textSecondary">Connect to cloud-based AI models and services</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <span className="text-sm text-bolt-elements-textSecondary">Enable All Cloud</span>
+            <span className="text-sm text-bolt-elements-textSecondary">Enable All</span>
             <Switch checked={categoryEnabled} onCheckedChange={handleToggleCategory} />
           </div>
         </div>
@@ -203,7 +206,7 @@ const CloudProvidersTab = () => {
                   whileTap={{ scale: 0.9 }}
                 >
                   <div className={classNames('w-6 h-6', 'transition-transform duration-200', 'group-hover:rotate-12')}>
-                    {React.createElement(PROVIDER_ICONS[provider.name as ProviderName] || BsRobot, {
+                    {React.createElement(PROVIDER_ICONS[provider.name] || BsRobot, {
                       className: 'w-full h-full',
                       'aria-label': `${provider.name} logo`,
                     })}
@@ -214,10 +217,10 @@ const CloudProvidersTab = () => {
                   <div className="flex items-center justify-between gap-4 mb-2">
                     <div>
                       <h4 className="text-sm font-medium text-bolt-elements-textPrimary group-hover:text-accent-500 transition-colors">
-                        {provider.name}
+                        {PROVIDER_DISPLAY_NAMES[provider.name] ?? provider.name}
                       </h4>
                       <p className="text-xs text-bolt-elements-textSecondary mt-0.5">
-                        {PROVIDER_DESCRIPTIONS[provider.name as keyof typeof PROVIDER_DESCRIPTIONS] ||
+                        {PROVIDER_DESCRIPTIONS[provider.name] ||
                           (URL_CONFIGURABLE_PROVIDERS.includes(provider.name)
                             ? 'Configure custom endpoint for this provider'
                             : 'Standard AI provider integration')}

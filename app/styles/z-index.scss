@@ -35,3 +35,8 @@ $zIndexMax: 999;
 .z-toast {
   z-index: $zIndexMax + 1;
 }
+
+// The logo sits above everything to stay over the sidebar; while a modal overlay is open it must be covered too
+body:has(.modal-overlay) .z-logo {
+  z-index: auto;
+}

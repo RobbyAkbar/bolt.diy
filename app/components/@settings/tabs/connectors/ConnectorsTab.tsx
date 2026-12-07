@@ -1,6 +1,7 @@
 import { motion } from 'framer-motion';
 import { useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
+import { BackButton } from '~/components/@settings/shared/SettingsPage';
 import BrowserUseCloudTab from '~/components/@settings/tabs/connectors/BrowserUseCloudTab';
 import GitHubTab from '~/components/@settings/tabs/github/GitHubTab';
 import GitLabTab from '~/components/@settings/tabs/gitlab/GitLabTab';
@@ -255,13 +256,7 @@ export default function ConnectorsTab() {
   if (selectedConnector) {
     return (
       <div className="space-y-4">
-        <button
-          onClick={handleBack}
-          className="flex appearance-none items-center gap-2 border-0 bg-transparent text-sm text-bolt-elements-textSecondary transition-colors hover:text-bolt-elements-textPrimary"
-        >
-          <div className="i-ph:arrow-left w-4 h-4" />
-          Back to Connectors
-        </button>
+        <BackButton onClick={handleBack}>Back to Connectors</BackButton>
         {renderConnectorContent()}
       </div>
     );
@@ -269,17 +264,6 @@ export default function ConnectorsTab() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}>
-        <div className="flex items-center gap-3 mb-2">
-          <div className="i-ph:plug w-6 h-6 text-bolt-elements-item-contentAccent" />
-          <h2 className="text-lg font-medium text-bolt-elements-textPrimary">Connectors</h2>
-        </div>
-        <p className="text-sm text-bolt-elements-textSecondary">
-          Connect and manage your development tools and services in one place
-        </p>
-      </motion.div>
-
       {/* Category Filter */}
       <div className="flex items-center gap-2 flex-wrap">
         <button

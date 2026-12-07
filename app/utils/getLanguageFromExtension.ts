@@ -20,5 +20,7 @@ export const getLanguageFromExtension = (ext: string): string => {
     md: 'plaintext',
     sh: 'bash',
   };
-  return map[ext] || 'typescript';
+
+  // Unknown files (.gitignore, .env, Dockerfile...) must not be highlighted as TypeScript
+  return map[ext] || 'plaintext';
 };

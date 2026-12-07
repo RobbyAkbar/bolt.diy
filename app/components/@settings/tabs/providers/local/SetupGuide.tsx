@@ -1,4 +1,6 @@
 import {
+  Check,
+  Copy,
   Cpu,
   Server,
   Settings,
@@ -10,7 +12,6 @@ import {
   AlertCircle,
   Activity,
   Cable,
-  ArrowLeft,
   Download,
   Shield,
   Globe,
@@ -18,25 +19,53 @@ import {
   Monitor,
   Wifi,
 } from 'lucide-react';
-import React from 'react';
+import React, { useState } from 'react';
+import { BackButton } from '~/components/@settings/shared/SettingsPage';
 import { Button } from '~/components/ui/Button';
 import { Card, CardContent, CardHeader } from '~/components/ui/Card';
 
 // Setup Guide Component
+
+// Command block that stands out from the grey cards and can be copied in one click
+function Snippet({ lines }: { lines: string[] }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <div className="relative rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 p-3 pr-10 font-mono text-xs text-bolt-elements-textPrimary">
+      {lines.map((line, index) => (
+        <div key={index} className={line.startsWith('#') ? 'text-bolt-elements-textTertiary' : undefined}>
+          {line || '\u00a0'}
+        </div>
+      ))}
+      <button
+        type="button"
+        onClick={handleCopy}
+        aria-label={copied ? 'Copied' : 'Copy command'}
+        title={copied ? 'Copied' : 'Copy'}
+        className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded border-0 bg-transparent text-bolt-elements-textTertiary hover:bg-bolt-elements-item-backgroundActive hover:text-bolt-elements-textPrimary"
+      >
+        {copied ? <Check className="h-3.5 w-3.5 text-green-500" /> : <Copy className="h-3.5 w-3.5" />}
+      </button>
+    </div>
+  );
+}
+
 function SetupGuide({ onBack }: { onBack: () => void }) {
   return (
     <div className="space-y-6">
       {/* Header with Back Button */}
-      <div className="flex items-center gap-4 mb-6">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onBack}
-          className="bg-transparent hover:bg-transparent text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary transition-all duration-200 p-2"
-          aria-label="Back to Dashboard"
-        >
-          <ArrowLeft className="w-4 h-4" />
-        </Button>
+      <div className="mb-6 space-y-2">
+        <BackButton onClick={onBack}>Back to Local Providers</BackButton>
         <div>
           <h2 className="text-xl font-semibold text-bolt-elements-textPrimary">Local Provider Setup Guide</h2>
           <p className="text-sm text-bolt-elements-textSecondary">
@@ -113,7 +142,7 @@ function SetupGuide({ onBack }: { onBack: () => void }) {
             <div className="p-4 rounded-lg bg-green-500/5 border border-green-500/20">
               <div className="flex items-center gap-2 mb-3">
                 <Monitor className="w-5 h-5 text-green-500" />
-                <h5 className="font-medium text-green-500">🆕 Desktop App (Recommended)</h5>
+                <h5 className="font-medium text-green-500">Desktop App (Recommended)</h5>
               </div>
               <p className="text-sm text-bolt-elements-textSecondary mb-3">
                 New user-friendly desktop application with built-in model management and web interface.
@@ -190,27 +219,21 @@ function SetupGuide({ onBack }: { onBack: () => void }) {
                     <Monitor className="w-4 h-4 text-bolt-elements-textPrimary" />
                     <strong className="text-bolt-elements-textPrimary">Windows</strong>
                   </div>
-                  <div className="text-xs bg-bolt-elements-background-depth-4 p-2 rounded font-mono text-bolt-elements-textPrimary">
-                    winget install Ollama.Ollama
-                  </div>
+                  <Snippet lines={['winget install Ollama.Ollama']} />
                 </div>
                 <div className="p-3 rounded-lg bg-bolt-elements-background-depth-4">
                   <div className="flex items-center gap-2 mb-2">
                     <Monitor className="w-4 h-4 text-bolt-elements-textPrimary" />
                     <strong className="text-bolt-elements-textPrimary">macOS</strong>
                   </div>
-                  <div className="text-xs bg-bolt-elements-background-depth-4 p-2 rounded font-mono text-bolt-elements-textPrimary">
-                    brew install ollama
-                  </div>
+                  <Snippet lines={['brew install ollama']} />
                 </div>
                 <div className="p-3 rounded-lg bg-bolt-elements-background-depth-4">
                   <div className="flex items-center gap-2 mb-2">
                     <Terminal className="w-4 h-4 text-bolt-elements-textPrimary" />
                     <strong className="text-bolt-elements-textPrimary">Linux</strong>
                   </div>
-                  <div className="text-xs bg-bolt-elements-background-depth-4 p-2 rounded font-mono text-bolt-elements-textPrimary">
-                    curl -fsSL https://ollama.com/install.sh | sh
-                  </div>
+                  <Snippet lines={['curl -fsSL https://ollama.com/install.sh | sh']} />
                 </div>
               </div>
             </div>
@@ -228,26 +251,30 @@ function SetupGuide({ onBack }: { onBack: () => void }) {
                   <Code className="w-4 h-4 text-green-500" />
                   Code & Development
                 </h5>
-                <div className="space-y-2 text-xs bg-bolt-elements-background-depth-4 p-3 rounded font-mono text-bolt-elements-textPrimary">
-                  <div># Latest Llama 3.2 for coding</div>
-                  <div>ollama pull llama3.2:3b</div>
-                  <div>ollama pull codellama:13b</div>
-                  <div>ollama pull deepseek-coder-v2</div>
-                  <div>ollama pull qwen2.5-coder:7b</div>
-                </div>
+                <Snippet
+                  lines={[
+                    '# Latest Llama 3.2 for coding',
+                    'ollama pull llama3.2:3b',
+                    'ollama pull codellama:13b',
+                    'ollama pull deepseek-coder-v2',
+                    'ollama pull qwen2.5-coder:7b',
+                  ]}
+                />
               </div>
               <div className="p-4 rounded-lg bg-bolt-elements-background-depth-3">
                 <h5 className="font-medium text-bolt-elements-textPrimary mb-3 flex items-center gap-2">
                   <Terminal className="w-4 h-4 text-blue-500" />
                   General Purpose & Chat
                 </h5>
-                <div className="space-y-2 text-xs bg-bolt-elements-background-depth-4 p-3 rounded font-mono text-bolt-elements-textPrimary">
-                  <div># Latest general models</div>
-                  <div>ollama pull llama3.2:3b</div>
-                  <div>ollama pull mistral:7b</div>
-                  <div>ollama pull phi3.5:3.8b</div>
-                  <div>ollama pull qwen2.5:7b</div>
-                </div>
+                <Snippet
+                  lines={[
+                    '# Latest general models',
+                    'ollama pull llama3.2:3b',
+                    'ollama pull mistral:7b',
+                    'ollama pull phi3.5:3.8b',
+                    'ollama pull qwen2.5:7b',
+                  ]}
+                />
               </div>
             </div>
             <div className="grid md:grid-cols-2 gap-4">
@@ -287,7 +314,7 @@ function SetupGuide({ onBack }: { onBack: () => void }) {
             <div className="p-4 rounded-lg bg-blue-500/5 border border-blue-500/20">
               <div className="grid md:grid-cols-2 gap-6">
                 <div>
-                  <h5 className="font-medium text-blue-500 mb-3">🖥️ User Interface</h5>
+                  <h5 className="font-medium text-blue-500 mb-3">User Interface</h5>
                   <ul className="text-sm text-bolt-elements-textSecondary space-y-1">
                     <li>• Model library browser</li>
                     <li>• One-click model downloads</li>
@@ -296,7 +323,7 @@ function SetupGuide({ onBack }: { onBack: () => void }) {
                   </ul>
                 </div>
                 <div>
-                  <h5 className="font-medium text-blue-500 mb-3">🔧 Management Tools</h5>
+                  <h5 className="font-medium text-blue-500 mb-3">Management Tools</h5>
                   <ul className="text-sm text-bolt-elements-textSecondary space-y-1">
                     <li>• Automatic updates</li>
                     <li>• Model size optimization</li>
@@ -327,19 +354,21 @@ function SetupGuide({ onBack }: { onBack: () => void }) {
               </div>
               <div className="p-4 rounded-lg bg-green-500/5 border border-green-500/20">
                 <h5 className="font-medium text-green-500 mb-2">Useful Commands</h5>
-                <div className="text-xs bg-bolt-elements-background-depth-4 p-3 rounded font-mono text-bolt-elements-textPrimary space-y-1">
-                  <div># Check installed models</div>
-                  <div>ollama list</div>
-                  <div></div>
-                  <div># Remove unused models</div>
-                  <div>ollama rm model_name</div>
-                  <div></div>
-                  <div># Check GPU usage</div>
-                  <div>ollama ps</div>
-                  <div></div>
-                  <div># View logs</div>
-                  <div>ollama logs</div>
-                </div>
+                <Snippet
+                  lines={[
+                    '# Check installed models',
+                    'ollama list',
+                    '',
+                    '# Remove unused models',
+                    'ollama rm model_name',
+                    '',
+                    '# Check GPU usage',
+                    'ollama ps',
+                    '',
+                    '# View logs',
+                    'ollama logs',
+                  ]}
+                />
               </div>
             </div>
           </div>
@@ -444,84 +473,6 @@ function SetupGuide({ onBack }: { onBack: () => void }) {
               <li>Built-in chat interface for testing</li>
               <li>GGUF format support (most compatible)</li>
               <li>Regular updates with new features</li>
-            </ul>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* LocalAI Setup Section */}
-      <Card className="bg-bolt-elements-background-depth-2 shadow-sm">
-        <CardHeader className="pb-6">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-green-500/20 to-green-600/20 flex items-center justify-center ring-1 ring-green-500/30">
-              <Globe className="w-6 h-6 text-green-500" />
-            </div>
-            <div className="flex-1">
-              <h3 className="text-xl font-semibold text-bolt-elements-textPrimary">LocalAI Setup</h3>
-              <p className="text-sm text-bolt-elements-textSecondary">
-                Self-hosted OpenAI-compatible API server with extensive model support
-              </p>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          {/* Installation */}
-          <div className="space-y-4">
-            <h4 className="font-medium text-bolt-elements-textPrimary flex items-center gap-2">
-              <Download className="w-4 h-4" />
-              Installation Options
-            </h4>
-            <div className="grid md:grid-cols-2 gap-4">
-              <div className="p-4 rounded-lg bg-bolt-elements-background-depth-3">
-                <h5 className="font-medium text-bolt-elements-textPrimary mb-2">Quick Install</h5>
-                <div className="text-xs bg-bolt-elements-background-depth-4 p-3 rounded font-mono text-bolt-elements-textPrimary space-y-1">
-                  <div># One-line install</div>
-                  <div>curl https://localai.io/install.sh | sh</div>
-                </div>
-              </div>
-              <div className="p-4 rounded-lg bg-bolt-elements-background-depth-3">
-                <h5 className="font-medium text-bolt-elements-textPrimary mb-2">Docker (Recommended)</h5>
-                <div className="text-xs bg-bolt-elements-background-depth-4 p-3 rounded font-mono text-bolt-elements-textPrimary space-y-1">
-                  <div>docker run -p 8080:8080</div>
-                  <div>quay.io/go-skynet/local-ai:latest</div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Configuration */}
-          <div className="space-y-4">
-            <h4 className="font-medium text-bolt-elements-textPrimary flex items-center gap-2">
-              <Settings className="w-4 h-4" />
-              Configuration
-            </h4>
-            <div className="p-4 rounded-lg bg-bolt-elements-background-depth-3">
-              <p className="text-sm text-bolt-elements-textSecondary mb-3">
-                LocalAI supports many model formats and provides a full OpenAI-compatible API.
-              </p>
-              <div className="text-xs bg-bolt-elements-background-depth-4 p-3 rounded font-mono text-bolt-elements-textPrimary space-y-1">
-                <div># Example configuration</div>
-                <div>models:</div>
-                <div>- name: llama3.1</div>
-                <div>backend: llama</div>
-                <div>parameters:</div>
-                <div>model: llama3.1.gguf</div>
-              </div>
-            </div>
-          </div>
-
-          {/* Advantages */}
-          <div className="p-4 rounded-lg bg-green-500/10 border border-green-500/20">
-            <div className="flex items-center gap-2 mb-2">
-              <CheckCircle className="w-4 h-4 text-green-500" />
-              <span className="font-medium text-green-500">LocalAI Advantages</span>
-            </div>
-            <ul className="text-xs text-bolt-elements-textSecondary space-y-1 list-disc list-inside">
-              <li>Full OpenAI API compatibility</li>
-              <li>Supports multiple model formats</li>
-              <li>Docker deployment option</li>
-              <li>Built-in model gallery</li>
-              <li>REST API for model management</li>
             </ul>
           </div>
         </CardContent>

@@ -1,8 +1,8 @@
-import { Cable, Server, ArrowLeft } from 'lucide-react';
+import { Cable, Server } from 'lucide-react';
 import React from 'react';
 import HealthStatusBadge from './HealthStatusBadge';
 import { PROVIDER_ICONS } from './types';
-import { Button } from '~/components/ui/Button';
+import { BackButton } from '~/components/@settings/shared/SettingsPage';
 import { Card, CardContent } from '~/components/ui/Card';
 import { useLocalModelHealth } from '~/lib/hooks/useLocalModelHealth';
 
@@ -13,16 +13,8 @@ function StatusDashboard({ onBack }: { onBack: () => void }) {
   return (
     <div className="space-y-6">
       {/* Header with Back Button */}
-      <div className="flex items-center gap-4 mb-6">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onBack}
-          className="bg-transparent hover:bg-transparent text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary transition-all duration-200 p-2"
-          aria-label="Back to Dashboard"
-        >
-          <ArrowLeft className="w-4 h-4" />
-        </Button>
+      <div className="mb-6 space-y-2">
+        <BackButton onClick={onBack}>Back to Local Providers</BackButton>
         <div>
           <h2 className="text-xl font-semibold text-bolt-elements-textPrimary">Provider Status</h2>
           <p className="text-sm text-bolt-elements-textSecondary">Monitor the health of your local AI providers</p>
