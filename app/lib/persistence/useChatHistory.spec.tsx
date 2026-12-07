@@ -6,8 +6,9 @@ import { getGitArchive, isServerHistory, setGitArchive } from './db';
 import { getMessageText } from './messageMigration';
 import { captureGitArchive, fillBinaryContents, gitStateHash } from './projectArchive';
 
-const { resetWorkbench, waitForExecutionQueue, setMessages, setSnapshot, mkdir, writeFile, setFiles } = vi.hoisted(
-  () => ({
+const { resetWorkbench, waitForExecutionQueue, setMessages, setSnapshot, mkdir, writeFile, setFiles, fileListeners } =
+  vi.hoisted(() => ({
+    fileListeners: new Set<() => void>(),
     resetWorkbench: vi.fn(async (): Promise<void> => undefined),
     waitForExecutionQueue: vi.fn(async () => undefined),
     setMessages: vi.fn(async () => undefined),
@@ -15,8 +16,7 @@ const { resetWorkbench, waitForExecutionQueue, setMessages, setSnapshot, mkdir, 
     mkdir: vi.fn(async () => undefined),
     writeFile: vi.fn(async () => undefined),
     setFiles: vi.fn(),
-  }),
-);
+  }));
 
 /*
  * `~/lib/stores/workbench` and `~/lib/runtime-adapter` both read
@@ -28,7 +28,15 @@ vi.mock('~/lib/stores/workbench', () => ({
   workbenchStore: {
     resetWorkbench,
     waitForExecutionQueue,
-    files: { get: () => ({}), set: setFiles, listen: () => () => undefined },
+    files: {
+      get: () => ({}),
+      set: setFiles,
+      listen: (cb: () => void) => {
+        fileListeners.add(cb);
+
+        return () => fileListeners.delete(cb);
+      },
+    },
     firstArtifact: undefined,
   },
 }));
@@ -463,6 +471,67 @@ describe('useChatHistory chat switching', () => {
     } finally {
       vi.mocked(isServerHistory).mockReturnValue(false);
       vi.mocked(setGitArchive).mockClear();
+    }
+  });
+
+  it('does not autosave the chat being left while the workbench switches to another chat', async () => {
+    vi.mocked(isServerHistory).mockReturnValue(true);
+    vi.mocked(fillBinaryContents).mockResolvedValue({ files: {}, skipped: [] });
+    vi.mocked(gitStateHash).mockResolvedValue(null);
+
+    try {
+      const useChatHistory = await importHook();
+      const { rerender, result } = renderHook(() => useChatHistory());
+      await waitFor(() => expect(result.current.ready).toBe(true));
+      await waitFor(() => expect(fileListeners.size).toBe(1));
+
+      // Hold the switch inside the workbench reset, where chatId still names the old chat.
+      let release!: () => void;
+      resetWorkbench.mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)));
+      routeId = 'chat-b';
+      rerender();
+      await waitFor(() => expect(result.current.ready).toBe(false));
+
+      setSnapshot.mockClear();
+      fileListeners.forEach((cb) => cb());
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(setSnapshot).not.toHaveBeenCalled();
+
+      release();
+      await waitFor(() => expect(result.current.ready).toBe(true));
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      vi.mocked(isServerHistory).mockReturnValue(false);
+    }
+  });
+
+  it('skips the snapshot upload when its content is unchanged', async () => {
+    vi.mocked(isServerHistory).mockReturnValue(true);
+    vi.mocked(fillBinaryContents).mockResolvedValue({ files: {}, skipped: [] });
+    vi.mocked(gitStateHash).mockResolvedValue(null);
+
+    try {
+      routeId = undefined;
+
+      const useChatHistory = await importHook();
+      const { result } = renderHook(() => useChatHistory());
+      await waitFor(() => expect(result.current.ready).toBe(true));
+
+      const save = () =>
+        act(async () => {
+          await result.current.storeMessageHistory([
+            { id: 'same', role: 'assistant', content: 'x', parts: [{ type: 'text', text: 'x' }] } as any,
+          ]);
+        });
+
+      setSnapshot.mockClear();
+      await save();
+      await save();
+      expect(setSnapshot).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.mocked(isServerHistory).mockReturnValue(false);
     }
   });
 

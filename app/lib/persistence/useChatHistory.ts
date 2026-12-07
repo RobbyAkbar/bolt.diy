@@ -52,6 +52,15 @@ export const chatMetadata = atom<IChatMetadata | undefined>(undefined);
 
 // Per chat record id: the .git state last uploaded, and which over-cap warnings were already shown.
 const uploadedGitHash = new Map<string, string>();
+
+// Hash of the last snapshot payload uploaded per chat record, so unchanged autosaves skip the upload.
+const uploadedSnapshotHash = new Map<string, string>();
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 const warnedOverCap = new Set<string>();
 
 function warnOnce(key: string, message: string) {
@@ -512,7 +521,15 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
       // localStorage.setItem(`snapshot:${id}`, JSON.stringify(snapshot)); // Remove localStorage usage
       try {
-        await setSnapshot(db, chatRecordId, snapshot);
+        const payloadHash = serverMode ? await sha256Hex(JSON.stringify(snapshot)) : undefined;
+
+        if (!payloadHash || uploadedSnapshotHash.get(chatRecordId) !== payloadHash) {
+          await setSnapshot(db, chatRecordId, snapshot);
+
+          if (payloadHash) {
+            uploadedSnapshotHash.set(chatRecordId, payloadHash);
+          }
+        }
       } catch (error) {
         console.error('Failed to save snapshot:', error);
         toast.error('Failed to save chat snapshot.');
@@ -548,7 +565,12 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
   );
 
   useEffect(() => {
-    if (!db || !isServerHistory(db) || !openChatId) {
+    /*
+     * Only the loading hook autosaves, and not while a chat is being loaded or
+     * switched: the workbench is reset/restored then and chatId is still the old
+     * chat, so a save would overwrite that chat's snapshot with partial files.
+     */
+    if (!loadHistory || !ready || !db || !isServerHistory(db) || !openChatId) {
       return undefined;
     }
 
@@ -556,7 +578,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       save: async () => {
         const last = lastStoredRef.current;
 
-        if (last?.chatId === openChatId) {
+        if (last?.chatId === openChatId && chatId.get() === openChatId && loadedChatIdRef.current === openChatId) {
           await takeSnapshot(openChatId, last.messageId, workbenchStore.files.get(), last.summary);
         }
       },
@@ -566,7 +588,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
         return gitStateHash(container.fs, container.workdir);
       },
     });
-  }, [openChatId, takeSnapshot]);
+  }, [loadHistory, ready, openChatId, takeSnapshot]);
 
   const restoreSnapshot = useCallback(
     async (snapshot?: Snapshot, isCurrentLoad: () => boolean = () => true, chatRecordId?: string) => {
