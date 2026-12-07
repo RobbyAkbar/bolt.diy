@@ -9,7 +9,7 @@ services:
       # Loopback only: the public entry is Caddy, which forwards the authenticated
       # user in X-Auth-User. A public port would let anyone forge that header.
       - '127.0.0.1:5173:5173'
-    env_file: 
+    env_file:
       - '.env'
       - '.env.local'
     volumes:
@@ -26,6 +26,7 @@ services:
       - HuggingFace_API_KEY=${HuggingFace_API_KEY}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - ANTHROPIC_API_BASE_URL=${ANTHROPIC_API_BASE_URL}
       - OPEN_ROUTER_API_KEY=${OPEN_ROUTER_API_KEY}
       - GOOGLE_GENERATIVE_AI_API_KEY=${GOOGLE_GENERATIVE_AI_API_KEY}
       - OLLAMA_API_BASE_URL=${OLLAMA_API_BASE_URL}
@@ -54,7 +55,7 @@ services:
       context: .
       dockerfile: Dockerfile
       target: development
-    env_file: 
+    env_file:
       - '.env'
       - '.env.local'
     environment:
@@ -69,6 +70,7 @@ services:
       - HuggingFace_API_KEY=${HuggingFace_API_KEY}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - ANTHROPIC_API_BASE_URL=${ANTHROPIC_API_BASE_URL}
       - OPEN_ROUTER_API_KEY=${OPEN_ROUTER_API_KEY}
       - XAI_API_KEY=${XAI_API_KEY}
       - GOOGLE_GENERATIVE_AI_API_KEY=${GOOGLE_GENERATIVE_AI_API_KEY}
