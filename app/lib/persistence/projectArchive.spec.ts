@@ -12,8 +12,17 @@ import type { FileMap } from '~/lib/stores/files';
 
 const WORKDIR = '/home/project';
 
-/** In-memory RuntimeFs: paths are relative to the workdir, directories are implied by file paths. */
-function memoryFs(initial: Record<string, string | Uint8Array> = {}) {
+/**
+ * In-memory RuntimeFs: paths are relative to the workdir ('.' is the workdir), directories are implied by file paths.
+ * `missingDir: 'empty'` makes readdir of a missing dir return [] instead of throwing; `failWriteAt` makes the Nth
+ * writeFile call throw.
+ */
+function memoryFs(
+  initial: Record<string, string | Uint8Array> = {},
+  { missingDir = 'throw', failWriteAt }: { missingDir?: 'throw' | 'empty'; failWriteAt?: number } = {},
+) {
+  let writes = 0;
+
   const files = new Map<string, Uint8Array>();
   const dirs = new Set<string>();
   const encoder = new TextEncoder();
@@ -46,22 +55,32 @@ function memoryFs(initial: Record<string, string | Uint8Array> = {}) {
       return encoding ? new TextDecoder().decode(bytes) : bytes;
     },
     async writeFile(path: string, data: string | Uint8Array) {
+      if (++writes === failWriteAt) {
+        throw new Error('write failed');
+      }
+
       put(path, data);
     },
     async mkdir(path: string) {
       addDirs(`${path}/x`);
     },
     async readdir(path: string, options?: { withFileTypes: true }) {
-      if (!dirs.has(path)) {
+      const prefix = path === '.' ? '' : `${path}/`;
+
+      if (path !== '.' && !dirs.has(path)) {
+        if (missingDir === 'empty') {
+          return [];
+        }
+
         throw new Error(`ENOENT: ${path}`);
       }
 
       const names = new Map<string, boolean>();
 
       for (const key of [...files.keys(), ...dirs]) {
-        if (key.startsWith(`${path}/`)) {
-          const name = key.slice(path.length + 1).split('/')[0];
-          names.set(name, dirs.has(`${path}/${name}`));
+        if (key.startsWith(prefix)) {
+          const name = key.slice(prefix.length).split('/')[0];
+          names.set(name, dirs.has(`${prefix}${name}`));
         }
       }
 
@@ -75,8 +94,18 @@ function memoryFs(initial: Record<string, string | Uint8Array> = {}) {
         isFile: () => !isDir,
       }));
     },
-    async rm() {
-      throw new Error('not used');
+    async rm(path: string) {
+      for (const key of [...files.keys()]) {
+        if (key === path || key.startsWith(`${path}/`)) {
+          files.delete(key);
+        }
+      }
+
+      for (const key of [...dirs]) {
+        if (key === path || key.startsWith(`${path}/`)) {
+          dirs.delete(key);
+        }
+      }
     },
   } as unknown as RuntimeFs;
 
@@ -181,6 +210,34 @@ describe('projectArchive', () => {
 
     await fs.writeFile('.git/refs/heads/main', 'bbbbbbbb\n');
     expect(await gitStateHash(fs, WORKDIR)).not.toBe(before);
+  });
+
+  it('works when readdir of a missing path returns [] instead of throwing', async () => {
+    const archive = await captureGitArchive(memoryFs(gitRepo).fs, WORKDIR);
+
+    if (!archive || archive === 'too-large') {
+      throw new Error('expected an archive');
+    }
+
+    const target = memoryFs({ 'src/app.ts': 'x' }, { missingDir: 'empty' });
+
+    expect(await captureGitArchive(target.fs, WORKDIR)).toBeNull();
+    expect(await restoreGitArchive(target.fs, WORKDIR, archive.bytes)).toBe(true);
+    expect(target.files.get('.git/HEAD')).toEqual(new TextEncoder().encode(gitRepo['.git/HEAD']));
+  });
+
+  it('restoreGitArchive removes a partly written .git when a write fails', async () => {
+    const archive = await captureGitArchive(memoryFs(gitRepo).fs, WORKDIR);
+
+    if (!archive || archive === 'too-large') {
+      throw new Error('expected an archive');
+    }
+
+    const target = memoryFs({ 'src/app.ts': 'x' }, { failWriteAt: 3 });
+
+    await expect(restoreGitArchive(target.fs, WORKDIR, archive.bytes)).rejects.toThrow('write failed');
+    expect([...target.files.keys()]).toEqual(['src/app.ts']);
+    expect(await gitStateHash(target.fs, WORKDIR)).toBeNull();
   });
 
   it('restoreGitArchive does nothing when .git already exists', async () => {

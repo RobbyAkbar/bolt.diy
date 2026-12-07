@@ -13,10 +13,10 @@ function toFsPath(filePath: string, workdir: string) {
   return filePath.startsWith(`${workdir}/`) ? filePath.slice(workdir.length + 1) : filePath.replace(/^\/+/, '');
 }
 
-async function exists(fs: RuntimeFs, path: string) {
+// Lists the parent instead of probing the path: runtimes differ on whether readdir of a missing dir throws.
+async function hasDir(fs: RuntimeFs, parent: string, name: string) {
   try {
-    await fs.readdir(path);
-    return true;
+    return (await fs.readdir(parent, { withFileTypes: true })).some((e) => e.name === name && e.isDirectory());
   } catch {
     return false;
   }
@@ -86,11 +86,11 @@ export async function fillBinaryContents(
 
 /** SHA-256 over HEAD, refs, packed-refs and index: changes on commit/checkout/stage, not on working-file edits. */
 export async function gitStateHash(fs: RuntimeFs, _workdir: string): Promise<string | null> {
-  if (!(await exists(fs, GIT_DIR))) {
+  if (!(await hasDir(fs, '.', GIT_DIR))) {
     return null;
   }
 
-  const refs = (await exists(fs, `${GIT_DIR}/refs`)) ? await listFiles(fs, `${GIT_DIR}/refs`) : [];
+  const refs = (await hasDir(fs, GIT_DIR, 'refs')) ? await listFiles(fs, `${GIT_DIR}/refs`) : [];
   const parts: Uint8Array[] = [];
   const encoder = new TextEncoder();
 
@@ -133,23 +133,29 @@ export async function captureGitArchive(
 
 /** Never overwrites: a sandbox volume that still has its .git wins over the archive. */
 export async function restoreGitArchive(fs: RuntimeFs, workdir: string, bytes: Uint8Array): Promise<boolean> {
-  if (await exists(fs, GIT_DIR)) {
+  if (await hasDir(fs, '.', GIT_DIR)) {
     return false;
   }
 
   const zip = await JSZip.loadAsync(bytes);
   const entries = Object.values(zip.files).filter((entry) => !entry.dir);
 
-  for (const entry of entries) {
-    const path = `${GIT_DIR}/${entry.name}`;
+  try {
+    for (const entry of entries) {
+      const path = `${GIT_DIR}/${entry.name}`;
 
-    // Zip names come from storage; refuse anything that would escape .git.
-    if (entry.name.split('/').some((segment) => segment === '..') || entry.name.startsWith('/')) {
-      continue;
+      // Zip names come from storage; refuse anything that would escape .git.
+      if (entry.name.split('/').some((segment) => segment === '..') || entry.name.startsWith('/')) {
+        continue;
+      }
+
+      await fs.mkdir(path.slice(0, path.lastIndexOf('/')), { recursive: true });
+      await fs.writeFile(path, await entry.async('uint8array'));
     }
-
-    await fs.mkdir(path.slice(0, path.lastIndexOf('/')), { recursive: true });
-    await fs.writeFile(path, await entry.async('uint8array'));
+  } catch (error) {
+    // A partial .git would be uploaded over the intact server archive and block every later restore.
+    await fs.rm(GIT_DIR, { recursive: true, force: true });
+    throw error;
   }
 
   return true;
