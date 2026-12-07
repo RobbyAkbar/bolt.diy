@@ -28,6 +28,8 @@ export default defineConfig((config) => {
       'process.cwd': '() => "/"',
     },
     server: {
+      // Worker scripts need the same embedder policy as the app document.
+      headers: { 'Cross-Origin-Embedder-Policy': 'credentialless' },
       // Warm up frequently used dependencies
       warmup: {
         clientFiles: [
@@ -51,24 +53,32 @@ export default defineConfig((config) => {
       rollupOptions: {
         output: {
           manualChunks(id) {
-            // Split vendor dependencies for better caching
-            if (id.includes('node_modules')) {
-              if (id.includes('react') || id.includes('react-dom') || id.includes('react-router')) {
+            // Inspect the package path, excluding pnpm's peer dependency suffixes.
+            const dependency = id.split('/node_modules/').at(-1);
+
+            if (dependency && dependency !== id) {
+              if (/^(react|react-dom|react-router)\//.test(dependency)) {
                 return 'react-vendor';
               }
-              if (id.includes('@ai-sdk') || id.includes('/ai/')) {
+
+              if (/^(?:@ai-sdk\/|ai\/)/.test(dependency)) {
                 return 'ai-vendor';
               }
-              if (id.includes('@radix-ui') || id.includes('framer-motion')) {
+
+              if (dependency.startsWith('@radix-ui/') || dependency.startsWith('framer-motion/')) {
                 return 'ui-vendor';
               }
-              if (id.includes('@codemirror')) {
+
+              if (dependency.startsWith('@codemirror/')) {
                 return 'editor';
               }
-              if (id.includes('@xterm')) {
+
+              if (dependency.startsWith('@xterm/')) {
                 return 'terminal';
               }
             }
+
+            return undefined;
           },
         },
       },
@@ -93,22 +103,10 @@ export default defineConfig((config) => {
         'framer-motion',
         'ai',
         '@ai-sdk/react',
-        '@ai-sdk/amazon-bedrock',
-        '@ai-sdk/anthropic',
-        '@ai-sdk/cerebras',
-        '@ai-sdk/cohere',
-        '@ai-sdk/deepseek',
-        '@ai-sdk/fireworks',
-        '@ai-sdk/google',
-        '@ai-sdk/mistral',
-        '@ai-sdk/mcp', // AI SDK 7 MCP integration
         '@modelcontextprotocol/sdk/client/index.js',
         '@modelcontextprotocol/sdk/inMemory.js',
         '@modelcontextprotocol/sdk/server/mcp.js',
         'zod',
-        '@ai-sdk/openai',
-        '@openrouter/ai-sdk-provider',
-        'ollama-ai-provider-v2',
         '@radix-ui/react-checkbox',
         '@radix-ui/react-collapsible',
         '@radix-ui/react-context-menu',
@@ -138,6 +136,7 @@ export default defineConfig((config) => {
         'remark-gfm',
         'rehype-raw',
         'rehype-sanitize',
+        'dompurify',
         'unist-util-visit',
         'shiki',
         '@codemirror/autocomplete',
@@ -168,8 +167,6 @@ export default defineConfig((config) => {
         'file-saver',
         'path-browserify',
         'react-resizable-panels',
-        'react-dnd',
-        'react-dnd-html5-backend',
         'react-window',
         'react-qrcode-logo',
         'isomorphic-git',
@@ -184,6 +181,10 @@ export default defineConfig((config) => {
         'react-icons/fa',
         'react-icons/si',
         'react-icons/tb',
+        'prettier/standalone',
+        'prettier/plugins/babel',
+        'prettier/plugins/estree',
+        'prettier/plugins/typescript',
       ],
     },
     environments: {

@@ -1,11 +1,10 @@
 import { generateText, type UIMessage } from 'ai';
 import ignore from 'ignore';
 import { IGNORE_PATTERNS, type FileMap } from './constants';
-import { createFilesContext, extractCurrentContext, extractPropertiesFromMessage, simplifyBoltActions } from './utils';
-import { LLMManager } from '~/lib/modules/llm/manager';
-import { createMessage, getFirstTextPart, getMessageText } from '~/lib/persistence/messageMigration';
+import { prepareContextMessages, resolveContextProvider } from './context-messages';
+import { createFilesContext, extractCurrentContext } from './utils';
+import { getFirstTextPart } from '~/lib/persistence/messageMigration';
 import type { IProviderSetting } from '~/types/model';
-import { DEFAULT_MODEL, DEFAULT_PROVIDER, PROVIDER_LIST } from '~/utils/constants';
 import { createScopedLogger } from '~/utils/logger';
 
 // Common patterns to ignore, similar to .gitignore
@@ -26,55 +25,14 @@ export async function selectContext(props: {
 }) {
   const { messages, env: serverEnv, apiKeys, files, providerSettings, summary, onFinish } = props;
 
-  let currentModel = DEFAULT_MODEL;
-  let currentProvider = DEFAULT_PROVIDER.name;
+  const { processedMessages, currentModel, currentProvider } = prepareContextMessages(messages);
 
-  const processedMessages = messages.map((message) => {
-    if (message.role === 'user') {
-      const { model, provider } = extractPropertiesFromMessage(message);
-      currentModel = model;
-      currentProvider = provider;
-
-      return message;
-    } else if (message.role == 'assistant') {
-      let text = simplifyBoltActions(getMessageText(message));
-      text = text.replace(/<think>.*?<\/think>/s, '');
-
-      return createMessage({ id: message.id, role: 'assistant', text }) as UIMessage;
-    }
-
-    return message;
-  });
-
-  const provider = PROVIDER_LIST.find((p) => p.name === currentProvider) || DEFAULT_PROVIDER;
-  const staticModels = LLMManager.getInstance().getStaticModelListFromProvider(provider);
-
-  let modelDetails = staticModels.find((m) => m.name === currentModel);
-
-  if (!modelDetails) {
-    const modelsList = [
-      ...(provider.staticModels || []),
-      ...(await LLMManager.getInstance().getModelListFromProvider(provider, {
-        apiKeys,
-        providerSettings,
-        serverEnv: serverEnv as any,
-      })),
-    ];
-
-    if (!modelsList.length) {
-      throw new Error(`No models found for provider ${provider.name}`);
-    }
-
-    modelDetails = modelsList.find((m) => m.name === currentModel);
-
-    if (!modelDetails) {
-      // Fallback to first model
-      logger.warn(
-        `MODEL [${currentModel}] not found in provider [${provider.name}]. Falling back to first model. ${modelsList[0].name}`,
-      );
-      modelDetails = modelsList[0];
-    }
-  }
+  const provider = await resolveContextProvider(
+    currentProvider,
+    currentModel,
+    { apiKeys, providerSettings, serverEnv },
+    logger,
+  );
 
   const { codeContext } = extractCurrentContext(processedMessages);
 

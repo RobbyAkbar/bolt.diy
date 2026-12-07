@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { EnhancedStreamingMessageParser } from './enhanced-message-parser';
 import { StreamingMessageParser, type ActionCallback, type ArtifactCallback } from './message-parser';
@@ -13,6 +14,74 @@ interface ExpectedResult {
 }
 
 describe('StreamingMessageParser', () => {
+  it('withholds a split closing tag from the provisional file content', () => {
+    const open = '<boltArtifact title="Project"><boltAction type="file" filePath="notes.txt">';
+    const close = '</boltAction>';
+
+    for (let split = 1; split < close.length; split++) {
+      const onActionStream = vi.fn<ActionCallback>();
+      const onActionClose = vi.fn<ActionCallback>();
+      const parser = new StreamingMessageParser({ callbacks: { onActionStream, onActionClose } });
+
+      parser.parse('message', open + 'hello' + close.slice(0, split));
+      expect(onActionStream.mock.calls[0][0].action.content).toBe('hello');
+      parser.parse('message', open + 'hello' + close + '</boltArtifact>');
+      expect(onActionClose.mock.calls[0][0].action.content).toBe('hello\n');
+    }
+  });
+
+  it('closes each file action once with the same content across streaming boundaries', () => {
+    const payload = fc.array(fc.stringMatching(/^[a-z0-9 ]{1,24}$/), { minLength: 1, maxLength: 5 });
+    const chunkSizes = fc.array(fc.integer({ min: 1, max: 48 }), { minLength: 1, maxLength: 24 });
+
+    fc.assert(
+      fc.property(payload, chunkSizes, (lines, sizes) => {
+        const content = lines.join('\n').trim();
+
+        const input =
+          '<boltArtifact title="Project"><boltAction type="file" filePath="notes.txt">' +
+          content +
+          '</boltAction></boltArtifact>';
+
+        const onActionClose = vi.fn<ActionCallback>();
+        const parser = new StreamingMessageParser({ callbacks: { onActionClose } });
+
+        for (let end = 0, chunk = 0; end < input.length; chunk++) {
+          end += sizes[chunk % sizes.length];
+          parser.parse('message', input.slice(0, end));
+        }
+
+        expect(onActionClose).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ action: { type: 'file', filePath: 'notes.txt', content: content + '\n' } }),
+        );
+      }),
+    );
+  });
+
+  it('strips outer Markdown fences from code files and keeps them in Markdown files (aecd9b1)', () => {
+    fc.assert(
+      fc.property(fc.stringMatching(/^[a-z][a-z0-9]{0,24}$/), (identifier) => {
+        const code = `const ${identifier} = 42;`;
+        const fenced = '\x60\x60\x60js\n' + code + '\n\x60\x60\x60';
+
+        for (const [path, expected] of [
+          ['example.js', code],
+          ['example.md', fenced],
+          ['README.MD', fenced],
+        ]) {
+          const onActionClose = vi.fn<ActionCallback>();
+          const parser = new StreamingMessageParser({ callbacks: { onActionClose } });
+          parser.parse(
+            'message',
+            `<boltArtifact title="Project"><boltAction type="file" filePath="${path}">${fenced}</boltAction></boltArtifact>`,
+          );
+
+          expect(onActionClose.mock.calls[0][0].action.content).toBe(expected + '\n');
+        }
+      }),
+    );
+  });
+
   it('should pass through normal text', () => {
     const parser = new StreamingMessageParser();
     expect(parser.parse('test_id', 'Hello, world!')).toBe('Hello, world!');
@@ -208,6 +277,66 @@ describe('malformed actions', () => {
 });
 
 describe('EnhancedStreamingMessageParser', () => {
+  it('emits file writes from both text formats once across cumulative updates', () => {
+    const native = '<|tool_call_start|>write(path="src/first.txt", content="first\\nline")<|tool_call_end|>';
+    const xml = '<tool_call><function=write>{"path":"src/second.txt","content":"second"}</function></tool_call>';
+    const input = 'Before ' + native + ' between ' + xml + ' after';
+
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 24 }), (chunkSize) => {
+        const onActionClose = vi.fn<ActionCallback>();
+        const parser = new EnhancedStreamingMessageParser({ callbacks: { onActionClose } });
+
+        let output = '';
+
+        for (let end = chunkSize; end < input.length; end += chunkSize) {
+          output += parser.parse('message', input.slice(0, end));
+        }
+
+        output += parser.parse('message', input, true);
+        expect(output).not.toContain('<tool_call>');
+        expect(output).not.toContain('<|tool_call_start|>');
+        expect(output).toMatch(/^Before .* between .* after$/);
+        expect(onActionClose.mock.calls.map(([data]) => data.action)).toEqual([
+          { type: 'file', filePath: expect.stringMatching(/\/src\/first\.txt$/), content: 'first\nline\n' },
+          { type: 'file', filePath: expect.stringMatching(/\/src\/second\.txt$/), content: 'second\n' },
+        ]);
+      }),
+      { examples: [[1]], numRuns: 24 },
+    );
+  });
+
+  it('holds an incomplete text tool call until finalization', () => {
+    const onActionClose = vi.fn<ActionCallback>();
+    const parser = new EnhancedStreamingMessageParser({ callbacks: { onActionClose } });
+    const input = 'Before <tool_call><function=write>';
+
+    expect(parser.parse('message', input)).toBe('Before ');
+    expect(parser.parse('message', input, true)).toContain('unsupported tool call');
+    expect(onActionClose).not.toHaveBeenCalled();
+  });
+
+  it('turns fenced code into a file action when the response supplies a file path (39d0775)', () => {
+    const name = fc.stringMatching(/^[a-z][a-z0-9-]{0,23}$/);
+    const identifier = fc.stringMatching(/^[a-z][a-z0-9]{0,23}$/);
+
+    fc.assert(
+      fc.property(name, identifier, (name, identifier) => {
+        const path = `src/${name}.js`;
+        const code = `export const value_${identifier} = 42;`;
+        const onActionClose = vi.fn<ActionCallback>();
+        const parser = new EnhancedStreamingMessageParser({ callbacks: { onActionClose } });
+        parser.parse('message', `Create a new file called ${path}:\n\n` + '```javascript\n' + code + '\n```');
+
+        expect(onActionClose).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            action: expect.objectContaining({ type: 'file', filePath: `/${path}`, content: code + '\n' }),
+          }),
+        );
+      }),
+    );
+  });
+
   it('should detect shell commands in code blocks', () => {
     const callbacks = {
       onArtifactOpen: vi.fn(),

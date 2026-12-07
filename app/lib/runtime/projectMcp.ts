@@ -3,12 +3,13 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { numberProjectLines, replaceProjectLines, replaceProjectText } from './projectFilePatch';
 import { getFileRevision, validateProjectSource } from './projectFileValidation';
-import { MAX_LIST_RESULTS, PROJECT_TOOL_NAMES, projectToolDefinitions } from './projectMcp.shared';
-export { PROJECT_TOOL_NAMES, projectToolDefinitions } from './projectMcp.shared';
+import { MAX_LIST_RESULTS, projectToolDefinitions } from './projectMcp.shared';
+import { PROJECT_TOOL_NAMES } from './projectMcp.tools';
 import { searchWithRipgrep } from './ripgrepClient';
 import { chatId } from '~/lib/persistence/useChatHistory';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { webcontainer } from '~/lib/webcontainer';
+import { markWorkspaceUsed } from '~/lib/webcontainer/workspace-usage';
 import { WORK_DIR } from '~/utils/constants';
 import { path } from '~/utils/path';
 import type { ProjectCommands } from '~/utils/projectCommands';
@@ -29,10 +30,6 @@ interface ProcessRecord {
 }
 
 const MAX_PROCESSES = 50;
-
-chatId.listen(() => {
-  workbenchStore.projectGeneration.set(workbenchStore.projectGeneration.get() + 1);
-});
 
 function queueMutation<T>(operation: () => Promise<T>): Promise<T> {
   return workbenchStore.queueProjectMutation(operation);
@@ -762,6 +759,8 @@ export async function createProjectMcpBridge() {
            * spawn's cwd is relative to the WebContainer project root. Passing
            * wc.workdir as an absolute cwd fails with ENOENT; the default is the project.
            */
+          markWorkspaceUsed(wc);
+
           const process = await wc.spawn('/bin/jsh', ['-c', command]);
 
           try {

@@ -1,11 +1,11 @@
 import type { WebContainer } from '@webcontainer/api';
-import git, { type GitAuth, type PromiseFsClient } from 'isomorphic-git';
-import http from 'isomorphic-git/http/web';
+import type { GitAuth, PromiseFsClient } from 'isomorphic-git';
 import Cookies from 'js-cookie';
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { toast } from 'react-toastify';
 import { setSecureCookie } from '~/lib/api/secure-cookies';
 import { webcontainer as webcontainerPromise } from '~/lib/webcontainer';
+import { markWorkspaceUsed } from '~/lib/webcontainer/workspace-usage';
 
 const lookupSavedPassword = (url: string) => {
   const domain = url.split('/')[2];
@@ -81,6 +81,11 @@ export function useGit() {
           await new Promise((resolve) => setTimeout(resolve, 1000 * retryCount));
           console.log(`Retrying git clone (attempt ${retryCount + 1})...`);
         }
+
+        const [{ default: git }, { default: http }] = await Promise.all([
+          import('isomorphic-git'),
+          import('isomorphic-git/http/web'),
+        ]);
 
         await git.clone({
           fs,
@@ -210,11 +215,16 @@ const getFs = (
         // Handle encoding properly based on data type
         if (data instanceof Uint8Array) {
           // For binary data, don't pass encoding
+          markWorkspaceUsed(webcontainer);
+
           const result = await webcontainer.fs.writeFile(relativePath, data);
+
           return result;
         } else {
           // For text data, use the encoding if provided
           const encoding = options?.encoding || 'utf8';
+          markWorkspaceUsed(webcontainer);
+
           const result = await webcontainer.fs.writeFile(relativePath, data, encoding);
 
           return result;
@@ -227,6 +237,8 @@ const getFs = (
       const relativePath = pathUtils.relative(webcontainer.workdir, path);
 
       try {
+        markWorkspaceUsed(webcontainer);
+
         const result = await webcontainer.fs.mkdir(relativePath, { ...options, recursive: true });
 
         return result;

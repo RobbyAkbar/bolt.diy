@@ -1,11 +1,18 @@
-import { generateId, type UIMessage } from 'ai';
+import type { UIMessage } from 'ai';
 import { atom } from 'nanostores';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
-import { useLoaderData, useNavigate, useParams, useSearchParams, type NavigateFunction } from 'react-router';
+import { useNavigate, useParams, useSearchParams, type NavigateFunction } from 'react-router';
 import { toast } from 'react-toastify';
+import {
+  buildSnapshotTree,
+  getRestoredProjectCommands,
+  getSnapshotHistoryRange,
+  prepareSnapshotMessages,
+} from './chat-snapshot';
 import { getCachedMessages, getCachedSnapshot, invalidateChatCache } from './chatCache';
 import { createChatSaveQueue } from './chatSaveQueue';
 import {
+  getMessagesById,
   getMessagesByIdRaw,
   getMessagesByUrlIdRaw,
   openDatabase,
@@ -13,18 +20,20 @@ import {
   duplicateChat,
   createChatFromMessages,
   createChatWithNextId,
+  getArchivedSnapshot,
   setSnapshot,
   type IChatMetadata,
 } from './db';
-import { createMessage, getMessageAnnotations, getMessageText, hasMessageFlag, type AnyPart } from './messageMigration';
+import { getMessageAnnotations, getMessageText, hasMessageFlag } from './messageMigration';
 import type { Snapshot } from './types';
 import type { FileMap } from '~/lib/stores/files';
 import { logStore } from '~/lib/stores/logs'; // Import logStore
 import { workbenchStore } from '~/lib/stores/workbench';
 import { webcontainer } from '~/lib/webcontainer';
-import type { ContextAnnotation } from '~/types/context';
-import { WORK_DIR } from '~/utils/constants';
-import { detectProjectCommands, type ProjectCommands } from '~/utils/projectCommands';
+import { markWorkspaceUsed } from '~/lib/webcontainer/workspace-usage';
+import { MODEL_REGEX, PROVIDER_REGEX } from '~/utils/constants';
+import { downloadBlob } from '~/utils/downloadBlob';
+import type { ProjectCommands } from '~/utils/projectCommands';
 
 export interface ChatHistoryItem {
   id: string;
@@ -35,11 +44,31 @@ export interface ChatHistoryItem {
   metadata?: IChatMetadata;
 }
 
+export type ChatHistoryEntry = Pick<ChatHistoryItem, 'id' | 'timestamp'> & {
+  urlId: string;
+  description: string;
+  useRecordId?: boolean;
+};
+
+export function getChatHistoryTitle({ description, messages }: Pick<ChatHistoryItem, 'description' | 'messages'>) {
+  if (description?.trim()) {
+    return description;
+  }
+
+  const prompt = messages.find((message) => message.role === 'user' && !hasMessageFlag(message, 'hidden'));
+  const text = prompt ? getMessageText(prompt).replace(MODEL_REGEX, '').replace(PROVIDER_REGEX, '') : '';
+
+  return text.trim().replace(/\s+/g, ' ').slice(0, 100) || 'Untitled chat';
+}
+
 const persistenceEnabled = !import.meta.env.VITE_DISABLE_PERSISTENCE;
 
-export const db = persistenceEnabled ? await openDatabase() : undefined;
+export const db = persistenceEnabled && typeof window !== 'undefined' ? await openDatabase() : undefined;
 
 export const chatId = atom<string | undefined>(undefined);
+chatId.listen(() => {
+  workbenchStore.projectGeneration.set(workbenchStore.projectGeneration.get() + 1);
+});
 export const description = atom<string | undefined>(undefined);
 export const chatMetadata = atom<IChatMetadata | undefined>(undefined);
 
@@ -57,21 +86,21 @@ function serializeFilesystemTransition<T>(operation: () => Promise<T>): Promise<
 
 export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean } = {}) {
   const navigate = useNavigate();
-  const { id: paramId } = useParams<{ id?: string }>();
-  const loaderData = useLoaderData<{ id?: string }>() as { id?: string } | undefined;
-  const mixedId = paramId ?? loaderData?.id;
+  const { id: mixedId } = useParams<{ id?: string }>();
   const [searchParams] = useSearchParams();
+  const useRecordId = searchParams.get('by') === 'record';
+  const requestedRewindId = searchParams.get('rewindTo');
+  const persistenceRoute = mixedId && JSON.stringify([mixedId, useRecordId, requestedRewindId]);
 
   const [archivedMessages, setArchivedMessages] = useState<UIMessage[]>([]);
   const [initialMessages, setInitialMessages] = useState<UIMessage[]>([]);
   const [restoredProject, setRestoredProject] = useState<ProjectCommands>();
   const [ready, setReady] = useState<boolean>(false);
-  const [urlId, setUrlId] = useState<string | undefined>();
+  const chatUrlIdRef = useRef<string | undefined>(undefined);
 
   /*
-   * Whether `initialMessages` belong to a different chat than the one that was
-   * on screen. Consumers that keep their own per-chat state, such as the message
-   * parser, need it to tell a switch apart from a re-read of the same chat.
+   * Whether `initialMessages` replace the previous transcript and workbench.
+   * The parser needs to reset on chat switches and rewind transitions.
    */
   const [chatChanged, setChatChanged] = useState(false);
 
@@ -82,13 +111,17 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
    * which the router does pick up. That re-run is not a switch.
    */
   const loadedChatIdRef = useRef<string | undefined>(undefined);
+  const loadedRewindIdRef = useRef<string | null>(null);
+
+  // A superseded route can leave cleanup pending after the loaded chat ID is cleared.
+  const workbenchResetPendingRef = useRef(false);
   const loadGenerationRef = useRef(0);
   const routeHandoffChatIdRef = useRef<string | undefined>(undefined);
   const pendingChatCreationRef = useRef<Promise<{ id: string; urlId?: string }> | undefined>(undefined);
   const pendingChatNavigationRef = useRef<{ id: string; urlId?: string } | undefined>(undefined);
   const [messageHistoryQueue] = useState(createChatSaveQueue);
   const messageHistoryGenerationRef = useRef(0);
-  const persistenceRouteRef = useRef(mixedId);
+  const persistenceRouteRef = useRef(persistenceRoute);
   const persistenceMountedRef = useRef(false);
 
   useLayoutEffect(() => {
@@ -102,12 +135,12 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
   }, [messageHistoryQueue]);
 
   useLayoutEffect(() => {
-    if (persistenceRouteRef.current !== mixedId) {
-      persistenceRouteRef.current = mixedId;
+    if (persistenceRouteRef.current !== persistenceRoute) {
+      persistenceRouteRef.current = persistenceRoute;
       messageHistoryGenerationRef.current++;
       messageHistoryQueue.discardCheckpoint();
     }
-  }, [mixedId, messageHistoryQueue]);
+  }, [persistenceRoute, messageHistoryQueue]);
 
   useEffect(() => {
     let cleanup: () => void = () => undefined;
@@ -148,7 +181,9 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
         setReady(false);
       }
 
-      getCachedMessages(db, mixedId)
+      const loadMessages = useRecordId ? getMessagesById : getCachedMessages;
+
+      loadMessages(db, mixedId)
         .then(async (storedMessages) => {
           const snapshot = storedMessages ? await getCachedSnapshot(db, storedMessages.id) : undefined;
 
@@ -160,7 +195,15 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
           }
 
           if (storedMessages && storedMessages.messages.length > 0) {
-            if (routeHandoffChatIdRef.current === storedMessages.id && loadedChatIdRef.current === storedMessages.id) {
+            const { messages } = storedMessages;
+            const rewindId = messages.some((message) => message.id === requestedRewindId) ? requestedRewindId : null;
+
+            if (
+              !rewindId &&
+              !workbenchResetPendingRef.current &&
+              routeHandoffChatIdRef.current === storedMessages.id &&
+              loadedChatIdRef.current === storedMessages.id
+            ) {
               /*
                * A new chat has just been persisted and its route is catching
                * up. Keep ChatImpl mounted and retain its completed live state.
@@ -172,21 +215,36 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
               return;
             }
 
-            /*
-             * Keyed on the persisted record, not on the route. The effect also
-             * re-runs for a rewind or a `?prompt=` navigation within the same
-             * chat, and those must not empty the project.
-             */
-            const switchedChat = loadedChatIdRef.current !== storedMessages.id;
+            const replaceProject =
+              workbenchResetPendingRef.current ||
+              loadedChatIdRef.current !== storedMessages.id ||
+              loadedRewindIdRef.current !== rewindId;
 
-            /*
-             * Emptied before anything of the incoming chat is written, so the
-             * messages, the artifacts and the container never describe different
-             * chats.
-             */
-            if (switchedChat) {
+            let validSnapshot: Snapshot = snapshot || { chatIndex: '', files: {} };
+            let range = getSnapshotHistoryRange(messages, validSnapshot, rewindId);
+
+            if (rewindId && range.start < range.end - 1) {
+              const checkpoint = await getArchivedSnapshot(
+                db,
+                storedMessages.id,
+                messages.slice(range.start + 1, range.end),
+              );
+
+              if (!isCurrentLoad()) {
+                return;
+              }
+
+              if (checkpoint) {
+                validSnapshot = checkpoint;
+                range = getSnapshotHistoryRange(messages, validSnapshot, rewindId);
+              }
+            }
+
+            if (replaceProject) {
               await serializeFilesystemTransition(async () => {
                 if (isCurrentLoad()) {
+                  workbenchResetPendingRef.current = true;
+                  loadedChatIdRef.current = undefined;
                   await workbenchStore.resetWorkbench(isCurrentLoad);
                 }
               });
@@ -196,40 +254,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
               }
             }
 
-            /*
-             * const snapshotStr = localStorage.getItem(`snapshot:${mixedId}`); // Remove localStorage usage
-             * const snapshot: Snapshot = snapshotStr ? JSON.parse(snapshotStr) : { chatIndex: 0, files: {} }; // Use snapshot from DB
-             */
-            const validSnapshot: Snapshot = snapshot || { chatIndex: '', files: {} }; // Ensure snapshot is not undefined
-            const summary = validSnapshot.summary;
-
-            const rewindId = searchParams.get('rewindTo');
-
-            let startingIdx = -1;
-
-            const endingIdx = rewindId
-              ? storedMessages.messages.findIndex((m) => m.id === rewindId) + 1
-              : storedMessages.messages.length;
-
-            const snapshotIndex = storedMessages.messages.findIndex((m) => m.id === validSnapshot.chatIndex);
-
-            if (snapshotIndex >= 0 && snapshotIndex < endingIdx) {
-              startingIdx = snapshotIndex;
-            }
-
-            if (snapshotIndex > 0 && storedMessages.messages[snapshotIndex].id == rewindId) {
-              startingIdx = -1;
-            }
-
-            let filteredMessages = storedMessages.messages.slice(startingIdx + 1, endingIdx);
-            let archivedMessages: UIMessage[] = [];
-            let restoredProject: ProjectCommands | undefined;
-
-            if (startingIdx >= 0) {
-              archivedMessages = storedMessages.messages.slice(0, startingIdx + 1);
-            }
-
-            if (startingIdx >= 0 && (switchedChat || rewindId)) {
+            if (range.start >= 0 && replaceProject) {
               await restoreSnapshot(validSnapshot, isCurrentLoad);
 
               if (!isCurrentLoad()) {
@@ -237,108 +262,25 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
               }
             }
 
-            if (startingIdx >= 0 && validSnapshot.preserveMessagesOnRestore) {
-              archivedMessages = [];
-              filteredMessages = storedMessages.messages.slice(0, endingIdx);
-            } else if (startingIdx >= 0) {
-              const restoredAssistantText = 'Bolt restored this chat from a snapshot.';
+            const { visible, archived } = prepareSnapshotMessages(messages, validSnapshot, range);
 
-              const restoredSummary = summary
-                ? [
-                    {
-                      chatId: storedMessages.messages[snapshotIndex].id,
-                      type: 'chatSummary',
-                      summary,
-                    } satisfies ContextAnnotation,
-                  ]
-                : [];
-
-              /*
-               * Both shapes written. `annotations` still carries the v4 sentinels
-               * and the summary because the v4 readers have not moved yet;
-               * metadata.flags and the data-chatSummary part are what v5 reads.
-               */
-              const restoredParts: AnyPart[] = [
-                { type: 'text', text: restoredAssistantText },
-                ...(summary
-                  ? [
-                      {
-                        type: 'data-chatSummary',
-                        data: {
-                          chatId: storedMessages.messages[snapshotIndex].id,
-                          summary,
-                        },
-                      },
-                    ]
-                  : []),
-              ];
-
-              filteredMessages = [
-                createMessage({
-                  id: generateId(),
-                  role: 'user',
-                  text: `Restore project from snapshot`,
-                  flags: ['no-store', 'hidden'],
-                }) as UIMessage,
-                {
-                  ...(createMessage({
-                    id: storedMessages.messages[snapshotIndex].id,
-                    role: 'assistant',
-                    text: restoredAssistantText,
-                    flags: ['no-store'],
-                  }) as UIMessage),
-
-                  /*
-                   * v5 removed UIMessage.annotations, so the summary now travels
-                   * as a data-chatSummary part (above) and the 'no-store' flag
-                   * as metadata.flags (set by createMessage). The legacy
-                   * `annotations` mirror is preserved so a downgrade still
-                   * works, which is why this object literal is cast.
-                   */
-                  parts: restoredParts as unknown as UIMessage['parts'],
-                  annotations: ['no-store', ...restoredSummary],
-                } as unknown as UIMessage,
-
-                ...filteredMessages,
-              ];
-            }
-
-            if (startingIdx >= 0 && switchedChat) {
-              // Existing import setup actions are already handled by the message parser.
-              const hasSetupActions = filteredMessages.some(
-                (message) =>
-                  message.role === 'assistant' &&
-                  /<boltAction\b[^>]*\btype\s*=\s*["']start["']/.test(getMessageText(message)),
-              );
-
-              if (!hasSetupActions) {
-                const files = Object.entries(validSnapshot.files).flatMap(([path, file]) => {
-                  const relativePath = path.startsWith(`${WORK_DIR}/`) ? path.slice(WORK_DIR.length + 1) : path;
-                  return file?.type === 'file' && !relativePath.split('/').includes('node_modules')
-                    ? [{ path: relativePath, content: file.content }]
-                    : [];
-                });
-
-                const commands = await detectProjectCommands(files);
-
-                if (commands.setupCommand || commands.startCommand) {
-                  restoredProject = commands;
-                }
-              }
-            }
+            const restoredProject =
+              range.start >= 0 && replaceProject ? await getRestoredProjectCommands(validSnapshot, visible) : undefined;
 
             if (!isCurrentLoad()) {
               return;
             }
 
             loadedChatIdRef.current = storedMessages.id;
-            setArchivedMessages(archivedMessages);
-            setChatChanged(switchedChat);
+            loadedRewindIdRef.current = rewindId;
+            workbenchResetPendingRef.current = false;
+            setArchivedMessages(archived);
+            setChatChanged(replaceProject);
             setRestoredProject(restoredProject);
-            setInitialMessages(filteredMessages);
+            setInitialMessages(visible);
 
-            setUrlId(storedMessages.urlId);
-            description.set(storedMessages.description);
+            chatUrlIdRef.current = storedMessages.urlId;
+            description.set(getChatHistoryTitle(storedMessages));
             chatId.set(storedMessages.id);
             chatMetadata.set(storedMessages.metadata);
           } else {
@@ -360,7 +302,12 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
           try {
             await serializeFilesystemTransition(async () => {
               if (isCurrentLoad()) {
+                workbenchResetPendingRef.current = true;
                 await workbenchStore.resetWorkbench(isCurrentLoad);
+
+                if (isCurrentLoad()) {
+                  workbenchResetPendingRef.current = false;
+                }
               }
             });
           } catch (resetError) {
@@ -377,7 +324,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
           setArchivedMessages([]);
           setRestoredProject(undefined);
           setChatChanged(true);
-          setUrlId(undefined);
+          chatUrlIdRef.current = undefined;
           description.set(undefined);
           chatId.set(undefined);
           chatMetadata.set(undefined);
@@ -397,9 +344,10 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       }
 
       // Clean reset when switching to a fresh chat (e.g., /)
-      const leftChat = loadedChatIdRef.current !== undefined;
+      const leftChat = loadedChatIdRef.current !== undefined || workbenchResetPendingRef.current;
 
       if (leftChat) {
+        workbenchResetPendingRef.current = true;
         loadedChatIdRef.current = undefined;
       }
 
@@ -412,6 +360,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       })
         .then(() => {
           if (isCurrentLoad()) {
+            workbenchResetPendingRef.current = false;
             setReady(true);
           }
         })
@@ -427,14 +376,14 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       setArchivedMessages([]);
       setInitialMessages([]);
       setRestoredProject(undefined);
-      setUrlId(undefined);
+      chatUrlIdRef.current = undefined;
       description.set(undefined);
       chatId.set(undefined);
       chatMetadata.set(undefined);
     }
 
     return cleanup;
-  }, [loadHistory, mixedId, db, navigate, searchParams]); // Added db, navigate, searchParams dependencies
+  }, [loadHistory, mixedId, useRecordId, requestedRewindId, db, navigate, searchParams]);
 
   const takeSnapshot = useCallback(
     async (chatRecordId: string, chatIdx: string, files: FileMap, chatSummary?: string) => {
@@ -460,87 +409,39 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
     [db],
   );
 
-  const restoreSnapshot = useCallback(async (snapshot?: Snapshot, isCurrentLoad: () => boolean = () => true) => {
+  const restoreSnapshot = useCallback(async (snapshot: Snapshot, isCurrentLoad: () => boolean) => {
+    const entries = Object.entries(snapshot.files ?? {});
+
+    if (!entries.some(([, entry]) => entry)) {
+      return;
+    }
+
     await serializeFilesystemTransition(async () => {
-      // const snapshotStr = localStorage.getItem(`snapshot:${id}`); // Remove localStorage usage
+      if (!isCurrentLoad()) {
+        return;
+      }
+
       const container = await webcontainer;
 
       if (!isCurrentLoad()) {
         return;
       }
 
-      const validSnapshot = snapshot || { chatIndex: '', files: {} };
+      const { tree, restoredFiles } = buildSnapshotTree(entries, container.workdir);
 
-      if (!validSnapshot?.files) {
-        return;
+      // A single mount avoids one filesystem round trip per entry.
+      markWorkspaceUsed(container);
+      await container.mount(tree);
+
+      if (isCurrentLoad()) {
+        workbenchStore.files.set({ ...workbenchStore.files.get(), ...restoredFiles });
       }
-
-      const entries = Object.entries(validSnapshot.files);
-      const directories = new Set<string>();
-      const restoredFiles: FileMap = {};
-
-      const getContainerPath = (filePath: string) => {
-        const workdirPrefix = `${container.workdir}/`;
-
-        if (filePath.startsWith(workdirPrefix)) {
-          return filePath.slice(workdirPrefix.length);
-        }
-
-        /*
-         * WebContainer filesystem methods resolve paths relative to the project
-         * workdir; a leading slash would instead target the container root.
-         */
-        return filePath.replace(/^\/+/, '');
-      };
-
-      for (const [filePath, value] of entries) {
-        if (value?.type === 'folder') {
-          const relativePath = getContainerPath(filePath);
-          await container.fs.mkdir(relativePath, { recursive: true });
-          directories.add(relativePath);
-          restoredFiles[`${container.workdir}/${relativePath}`] = value;
-
-          if (!isCurrentLoad()) {
-            return;
-          }
-        }
-      }
-
-      for (const [filePath, value] of entries) {
-        if (value?.type === 'file') {
-          const relativePath = getContainerPath(filePath);
-          const parent = relativePath.slice(0, Math.max(0, relativePath.lastIndexOf('/')));
-
-          if (parent && !directories.has(parent)) {
-            await container.fs.mkdir(parent, { recursive: true });
-            directories.add(parent);
-
-            if (!isCurrentLoad()) {
-              return;
-            }
-          }
-
-          if (value.isBinary) {
-            const binaryContent = Uint8Array.from(atob(value.content), (character) => character.charCodeAt(0));
-            await container.fs.writeFile(relativePath, binaryContent);
-          } else {
-            await container.fs.writeFile(relativePath, value.content, { encoding: 'utf8' });
-          }
-
-          restoredFiles[`${container.workdir}/${relativePath}`] = value;
-
-          if (!isCurrentLoad()) {
-            return;
-          }
-        }
-      }
-
-      workbenchStore.files.set({ ...workbenchStore.files.get(), ...restoredFiles });
     });
   }, []);
 
   return {
     ready,
+    openingSavedChat: Boolean(mixedId && !ready),
     initialMessages,
     archivedMessages,
     restoredProject,
@@ -553,7 +454,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       }
 
       try {
-        await setMessages(db, id, initialMessages, urlId, description.get(), undefined, metadata);
+        await setMessages(db, id, initialMessages, chatUrlIdRef.current, description.get(), undefined, metadata);
         chatMetadata.set(metadata);
       } catch (error) {
         toast.error('Failed to update chat metadata');
@@ -561,7 +462,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       }
     },
     storeMessageHistory: (messages: UIMessage[], isStreaming = false) => {
-      if (!persistenceMountedRef.current || persistenceRouteRef.current !== mixedId) {
+      if (!persistenceMountedRef.current || persistenceRouteRef.current !== persistenceRoute) {
         return Promise.resolve();
       }
 
@@ -579,11 +480,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
           return;
         }
 
-        let _urlId = urlId;
-
-        if (!urlId && firstArtifact?.id) {
-          _urlId = firstArtifact.id;
-        }
+        let persistedUrlId = chatUrlIdRef.current;
 
         let chatSummary: string | undefined = undefined;
 
@@ -599,8 +496,8 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
           }
         }
 
-        if (!description.get() && firstArtifact?.title) {
-          description.set(firstArtifact?.title);
+        if (!description.get()?.trim()) {
+          description.set(getChatHistoryTitle({ description: firstArtifact?.title, messages }));
         }
 
         // Ensure chatId.get() is used here as well
@@ -614,13 +511,16 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
           if (!creationPromise) {
             ownsChatCreation = true;
+
+            const artifactUrlId = firstArtifact?.id;
+
             creationPromise = createChatWithNextId(
               db,
               [...archivedMessages, ...messages],
-              _urlId,
+              artifactUrlId,
               description.get(),
               chatMetadata.get(),
-              Boolean(_urlId),
+              Boolean(artifactUrlId),
             );
             pendingChatCreationRef.current = creationPromise;
           }
@@ -637,23 +537,16 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
             return;
           }
 
-          _urlId = createdChat.urlId;
+          persistedUrlId = createdChat.urlId;
 
           if (ownsChatCreation) {
             const nextId = createdChat.id;
-            _urlId = createdChat.urlId;
 
-            chatId.set(nextId);
-
-            /*
-             * Claimed before navigating: the messages on screen already belong to
-             * this chat, so the re-run that the new route triggers must not be read
-             * as a switch away from it.
-             */
+            // Claim the persisted identity before announcing the new chat or navigating to it.
             loadedChatIdRef.current = nextId;
-            setUrlId(_urlId);
-
-            pendingChatNavigationRef.current = { id: nextId, urlId: _urlId };
+            chatUrlIdRef.current = persistedUrlId;
+            pendingChatNavigationRef.current = createdChat;
+            chatId.set(nextId);
           }
         }
 
@@ -672,7 +565,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
             db,
             finalChatId,
             [...archivedMessages, ...messages],
-            _urlId,
+            persistedUrlId,
             description.get(),
             undefined,
             chatMetadata.get(),
@@ -685,8 +578,8 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
          */
         invalidateChatCache(finalChatId);
 
-        if (urlId) {
-          invalidateChatCache(urlId);
+        if (persistedUrlId) {
+          invalidateChatCache(persistedUrlId);
         }
 
         if (messageHistoryGeneration !== messageHistoryGenerationRef.current) {
@@ -708,8 +601,8 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
           await takeSnapshot(finalChatId, messages[messages.length - 1].id, workbenchStore.files.get(), chatSummary);
           invalidateChatCache(finalChatId);
 
-          if (_urlId) {
-            invalidateChatCache(_urlId);
+          if (persistedUrlId) {
+            invalidateChatCache(persistedUrlId);
           }
         }
 
@@ -724,12 +617,12 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       return messageHistoryQueue.submit(persistMessageHistory, isStreaming);
     },
     duplicateCurrentChat: async (listItemId: string) => {
-      if (!db || (!mixedId && !listItemId)) {
+      if (!db || !listItemId) {
         return;
       }
 
       try {
-        const newId = await duplicateChat(db, mixedId || listItemId);
+        const newId = await duplicateChat(db, listItemId);
         navigate(`/chat/${newId}`);
         toast.success('Chat duplicated successfully');
       } catch (error) {
@@ -754,8 +647,10 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
         }
       }
     },
-    exportChat: async (id = urlId ?? mixedId ?? chatId.get()) => {
-      if (!db || !id) {
+    exportChat: async (id?: string) => {
+      const recordId = id ?? loadedChatIdRef.current ?? (useRecordId ? mixedId : undefined);
+
+      if (!db) {
         return;
       }
 
@@ -763,7 +658,13 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
        * Raw read on purpose: this is a backup, so it must reproduce the stored
        * record exactly rather than a migrated view of it.
        */
-      const chat = (await getMessagesByIdRaw(db, id)) || (await getMessagesByUrlIdRaw(db, id));
+      const chat = recordId
+        ? await getMessagesByIdRaw(db, recordId)
+        : mixedId && ((await getMessagesByUrlIdRaw(db, mixedId)) || (await getMessagesByIdRaw(db, mixedId)));
+
+      if (!chat) {
+        return;
+      }
 
       const chatData = {
         messages: chat.messages,
@@ -772,14 +673,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       };
 
       const blob = new Blob([JSON.stringify(chatData, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `chat-${new Date().toISOString()}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, `chat-${new Date().toISOString()}.json`);
     },
   };
 }
@@ -787,6 +681,10 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 function navigateChat(nextId: string, navigate: NavigateFunction) {
   const url = new URL(window.location.href);
   url.pathname = `/chat/${nextId}`;
+
+  if (url.searchParams.get('by') === 'record') {
+    url.searchParams.delete('by');
+  }
 
   navigate(`${url.pathname}${url.search}${url.hash}`, { replace: true });
 }
