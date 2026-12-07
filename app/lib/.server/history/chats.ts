@@ -163,39 +163,29 @@ export async function updateChat(
   id: string,
   patch: { messages?: UIMessage[]; description?: string; metadata?: IChatMetadata; baseRevision: number },
 ): Promise<{ chat: ServerChat; conflict: boolean } | null> {
-  const current = await getChat(env, id);
+  await ensureHistorySchema(env.db);
 
-  // Match by id only: urlIds are for lookups, not writes.
-  if (!current || current.id !== id) {
-    return null;
-  }
+  const messages = patch.messages ? serializeMessages(patch.messages) : null;
 
-  const next: ServerChat = {
-    ...current,
-    messages: patch.messages ?? current.messages,
-    description: patch.description ?? current.description,
-    metadata: patch.metadata ?? current.metadata,
-    revision: current.revision + 1,
-  };
-
-  const messages = patch.messages ? serializeMessages(patch.messages) : JSON.stringify(current.messages);
-
-  await env.db
+  /*
+   * One atomic statement: the revision is bumped in SQL so concurrent saves cannot both claim the same one.
+   * Match by id only: urlIds are for lookups, not writes.
+   */
+  const row = await env.db
     .prepare(
-      'UPDATE chats SET description = ?, metadata = ?, messages = ?, revision = ?, updated_at = ? WHERE user_id = ? AND id = ?',
+      'UPDATE chats SET description = COALESCE(?, description), metadata = COALESCE(?, metadata), messages = COALESCE(?, messages), revision = revision + 1, updated_at = ? WHERE user_id = ? AND id = ? RETURNING *',
     )
     .bind(
-      next.description ?? null,
-      next.metadata ? JSON.stringify(next.metadata) : null,
+      patch.description ?? null,
+      patch.metadata ? JSON.stringify(patch.metadata) : null,
       messages,
-      next.revision,
       new Date().toISOString(),
       env.userId,
       id,
     )
-    .run();
+    .first<Row>();
 
-  return { chat: next, conflict: patch.baseRevision !== current.revision };
+  return row ? { chat: toChat(row), conflict: row.revision - 1 !== patch.baseRevision } : null;
 }
 
 export async function deleteChat(env: HistoryEnv, id: string): Promise<boolean> {

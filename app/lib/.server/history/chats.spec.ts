@@ -86,4 +86,43 @@ describe('server chat store', () => {
       PayloadTooLargeError,
     );
   });
+
+  it('concurrent updates from the same base revision: the second reports a conflict', async () => {
+    const { alice } = setup();
+    const chat = await createChat(alice, { messages: msgs() });
+
+    const [a, b] = await Promise.all([
+      updateChat(alice, chat.id, { baseRevision: 1, description: 'a' }),
+      updateChat(alice, chat.id, { baseRevision: 1, description: 'b' }),
+    ]);
+    expect([a!.chat.revision, b!.chat.revision].sort()).toEqual([2, 3]);
+    expect([a!.conflict, b!.conflict].sort()).toEqual([false, true]);
+  });
+
+  it('measures the limit in UTF-8 bytes of the serialized messages', async () => {
+    const { alice } = setup();
+    const overhead = new TextEncoder().encode(JSON.stringify(msgs(''))).length;
+
+    // 3-byte chars: 700k chars is well under 1.8M characters but 2.1M bytes.
+    await expect(createChat(alice, { messages: msgs('€'.repeat(700_000)) })).rejects.toBeInstanceOf(
+      PayloadTooLargeError,
+    );
+    await expect(createChat(alice, { messages: msgs('x'.repeat(1_800_000 - overhead + 1)) })).rejects.toBeInstanceOf(
+      PayloadTooLargeError,
+    );
+    await expect(createChat(alice, { messages: msgs('x'.repeat(1_800_000 - overhead)) })).resolves.toBeTruthy();
+  });
+
+  it('updateChat and copyChat throw PayloadTooLargeError on oversized messages', async () => {
+    const { alice } = setup();
+    const chat = await createChat(alice, { messages: msgs() });
+    const big = msgs('x'.repeat(1_800_000));
+    await expect(updateChat(alice, chat.id, { baseRevision: 1, messages: big })).rejects.toBeInstanceOf(
+      PayloadTooLargeError,
+    );
+    await expect(copyChat(alice, chat.id, { description: 'c', messages: big })).rejects.toBeInstanceOf(
+      PayloadTooLargeError,
+    );
+    expect((await getChat(alice, chat.id))?.revision).toBe(1);
+  });
 });
