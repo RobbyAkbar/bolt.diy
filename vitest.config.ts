@@ -51,6 +51,7 @@ const DOM_TESTS = [
   'app/lib/persistence/chatCache.spec.ts',
   'app/lib/services/importExportService.spec.ts',
   'app/lib/stores/previews.spec.ts',
+  'app/lib/stores/userSettings.spec.ts',
 
   /*
    * tests/ — every suite here is UI-facing.
