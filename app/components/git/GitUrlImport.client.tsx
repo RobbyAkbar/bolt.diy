@@ -102,7 +102,13 @@ ${escapeBoltTags(file.content)}
             messages.push(commandsMessage);
           }
 
-          await importChat(`Git Project:${repoUrl.split('/').slice(-1)[0]}`, messages, { gitUrl: repoUrl });
+          // The clone is already in the workdir; keeping it preserves its .git.
+          await importChat(
+            `Git Project:${repoUrl.split('/').slice(-1)[0]}`,
+            messages,
+            { gitUrl: repoUrl },
+            { workdirReady: true },
+          );
         }
       } catch (error) {
         console.error('Error during import:', error);
