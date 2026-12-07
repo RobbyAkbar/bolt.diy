@@ -29,6 +29,9 @@ export const serverKeysActive = () => userSettingsMode.get() === 'server' && key
 const SAVE_DELAY_MS = 800;
 
 let pendingChanges: Array<{ provider: string; settings: IProviderSetting }> = [];
+
+// After a failed load the store is not the account's data, so nothing may be written back this page session.
+let loadFailed = false;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let initPromise: Promise<{ userId: string; settings: AccountSettings | null } | null> | undefined;
 
@@ -41,11 +44,12 @@ function applyFetched(result: UserSettingsResponse, applyProviders: boolean) {
   keysEnabled.set(result.keysEnabled);
   secretsStore.set(result.secrets);
 
-  const settings = result.settings;
-
-  if (!settings || !applyProviders) {
+  if (!applyProviders) {
     return;
   }
+
+  // A new account has no stored settings: everything starts disabled, not from this browser's localStorage.
+  const settings = result.settings ?? { providers: {} };
 
   const all = providersStore.get();
 
@@ -60,6 +64,10 @@ function applyFetched(result: UserSettingsResponse, applyProviders: boolean) {
 }
 
 export function scheduleSettingsSave() {
+  if (loadFailed) {
+    return;
+  }
+
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     saveTimer = undefined;
@@ -93,7 +101,7 @@ export function initUserSettings() {
 }
 
 async function load() {
-  const db = await openDatabase();
+  const db = await openDatabase().catch(() => undefined);
 
   if (!db || !isServerHistory(db)) {
     userSettingsMode.set('local');
@@ -109,6 +117,7 @@ async function load() {
     applyFetched(result, true);
     settings = result.settings;
   } catch {
+    loadFailed = true;
     toast.error('Could not load settings from your account.');
   }
 

@@ -91,8 +91,10 @@ describe('userSettings', () => {
   it('a change made while pending survives the load', async () => {
     const { user, store } = await load(server, { providers: { OpenAI: { enabled: false } } });
 
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
     store.updateProviderSettings('OpenAI', { enabled: true });
     await user.initUserSettings();
+    expect(setItem).not.toHaveBeenCalledWith('provider_settings', expect.anything());
 
     expect(store.providersStore.get().OpenAI.settings.enabled).toBe(true);
     await vi.advanceTimersByTimeAsync(800);
@@ -105,5 +107,38 @@ describe('userSettings', () => {
 
     expect(user.userSettingsMode.get()).toBe('server');
     expect(user.serverKeysActive()).toBe(false);
+  });
+
+  it('a new account (null settings) starts with every provider disabled', async () => {
+    localStorage.setItem('provider_settings', JSON.stringify({ Anthropic: { settings: { enabled: true } } }));
+
+    const { user, store } = await load(server, null);
+    await user.initUserSettings();
+
+    expect(store.providersStore.get().Anthropic.settings.enabled).toBe(false);
+  });
+
+  it('never PUTs settings after a failed load', async () => {
+    const { toast } = await import('react-toastify');
+    const { user, store } = await load(server);
+    fetchMock.mockResolvedValue({ ok: false, status: 500 });
+
+    expect(await user.initUserSettings()).toEqual({ userId: 'u1', settings: null });
+    expect(toast.error).toHaveBeenCalledWith('Could not load settings from your account.');
+    expect(user.userSettingsMode.get()).toBe('server');
+
+    store.updateProviderSettings('OpenAI', { enabled: true });
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(store.providersStore.get().OpenAI.settings.enabled).toBe(true);
+    expect(puts()).toHaveLength(0);
+  });
+
+  it('falls back to local when the database cannot be opened', async () => {
+    const { user } = await load(server);
+    openDatabase.mockRejectedValue(new Error('boom'));
+
+    expect(await user.initUserSettings()).toBeNull();
+    expect(user.userSettingsMode.get()).toBe('local');
   });
 });
