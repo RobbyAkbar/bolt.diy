@@ -56,7 +56,11 @@ export function findBrowserSettings(): BrowserSettings {
   };
 }
 
-export function pendingMigration(userId: string, keysEnabled: boolean): BrowserSettings | null {
+export function pendingMigration(
+  userId: string,
+  keysEnabled: boolean,
+  serverHasSettings: boolean,
+): BrowserSettings | null {
   if (localStorage.getItem(SETTINGS_MIGRATION_KEY) === userId) {
     return null;
   }
@@ -70,10 +74,10 @@ export function pendingMigration(userId: string, keysEnabled: boolean): BrowserS
   }
 
   if (!keysEnabled) {
-    // Keys wait until the account can store them; settings can move now.
+    // Keys wait until the account can store them; settings move only if the account has none (else nothing is offerable).
     found.keys = {};
 
-    return found.providers ? found : null;
+    return found.providers && !serverHasSettings ? found : null;
   }
 
   return found;
@@ -95,9 +99,10 @@ export async function saveBrowserSettings(
   userId: string,
   found: BrowserSettings,
   server: { settings: AccountSettings | null; secrets: Record<string, SecretInfo> },
-): Promise<{ ok: boolean; saved: number }> {
+): Promise<{ ok: boolean; saved: number; uploadedSettings: boolean }> {
   let saved = 0;
   let ok = true;
+  let uploadedSettings = false;
 
   try {
     for (const [name, value] of Object.entries(found.keys)) {
@@ -113,6 +118,7 @@ export async function saveBrowserSettings(
         selectedProvider: found.selection.provider,
         selectedModel: found.selection.model,
       });
+      uploadedSettings = true;
     }
 
     // Keys left in the cookie that we did not look at (account keys disabled) must survive.
@@ -124,13 +130,17 @@ export async function saveBrowserSettings(
     }
 
     removeSecureCookie('providers');
-  } catch {
+  } catch (error) {
+    console.error(
+      'Moving browser settings to the account failed:',
+      error instanceof Error ? error.message : 'unknown error',
+    );
     ok = false;
   }
 
   await refreshUserSettings().catch(() => undefined);
 
-  return { ok, saved };
+  return { ok, saved, uploadedSettings };
 }
 
 export function skipBrowserSettings(userId: string): void {

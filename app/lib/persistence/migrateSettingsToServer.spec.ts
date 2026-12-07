@@ -54,12 +54,12 @@ describe('migrateSettingsToServer', () => {
     setCookie('apiKeys', keys);
     localStorage.setItem(SETTINGS_MIGRATION_KEY, 'u1');
 
-    expect(pendingMigration('u1', true)).toBeNull();
-    expect(pendingMigration('u2', true)).not.toBeNull();
+    expect(pendingMigration('u1', true, false)).toBeNull();
+    expect(pendingMigration('u2', true, false)).not.toBeNull();
   });
 
   it('nothing to move sets the marker without a prompt', () => {
-    expect(pendingMigration('u1', true)).toBeNull();
+    expect(pendingMigration('u1', true, false)).toBeNull();
     expect(localStorage.getItem(SETTINGS_MIGRATION_KEY)).toBe('u1');
   });
 
@@ -69,13 +69,13 @@ describe('migrateSettingsToServer', () => {
     document.cookie = 'selectedProvider=OpenAI; path=/';
     document.cookie = 'selectedModel=m; path=/';
 
-    expect(pendingMigration('u1', true)).toEqual(found());
+    expect(pendingMigration('u1', true, false)).toEqual(found());
   });
 
   it('falls back to the providers cookie', () => {
     setCookie('providers', providers);
 
-    expect(pendingMigration('u1', true)?.providers).toEqual(providers);
+    expect(pendingMigration('u1', true, false)?.providers).toEqual(providers);
   });
 
   it('prompt lists names, never values', () => {
@@ -96,7 +96,7 @@ describe('migrateSettingsToServer', () => {
     });
 
     expect(api.putUserSecret.mock.calls).toEqual([['Anthropic', 'sk-2']]);
-    expect(result).toEqual({ ok: true, saved: 1 });
+    expect(result).toEqual({ ok: true, saved: 1, uploadedSettings: true });
   });
 
   it('settings uploaded only when the server has none', async () => {
@@ -144,12 +144,43 @@ describe('migrateSettingsToServer', () => {
     setCookie('apiKeys', keys);
     setCookie('providers', providers);
 
-    expect(pendingMigration('u1', false)?.keys).toEqual({});
-    expect(pendingMigration('u1', false)?.providers).toEqual(providers);
+    expect(pendingMigration('u1', false, false)?.keys).toEqual({});
+    expect(pendingMigration('u1', false, false)?.providers).toEqual(providers);
 
     clearBrowser();
     setCookie('apiKeys', keys);
-    expect(pendingMigration('u1', false)).toBeNull();
+    expect(pendingMigration('u1', false, false)).toBeNull();
     expect(localStorage.getItem(SETTINGS_MIGRATION_KEY)).toBeNull();
+  });
+
+  it('keys disabled and server has settings offers nothing and sets no marker', () => {
+    setCookie('providers', providers);
+
+    expect(pendingMigration('u1', false, true)).toBeNull();
+    expect(localStorage.getItem(SETTINGS_MIGRATION_KEY)).toBeNull();
+  });
+
+  it('keys disabled: settings-only save is not offered again next load', async () => {
+    setCookie('apiKeys', keys);
+    localStorage.setItem('provider_settings', JSON.stringify({ OpenAI: { settings: providers.OpenAI } }));
+
+    const first = pendingMigration('u1', false, false)!;
+    const result = await saveBrowserSettings('u1', first, noServer);
+
+    expect(result).toEqual({ ok: true, saved: 0, uploadedSettings: true });
+
+    // Waiting keys survive: apiKeys cookie kept, marker unset.
+    expect(api.removeSecureCookie.mock.calls.map(([n]) => n)).toEqual(['providers']);
+    expect(localStorage.getItem(SETTINGS_MIGRATION_KEY)).toBeNull();
+    expect(pendingMigration('u1', false, true)).toBeNull();
+  });
+
+  it('reports nothing uploaded when the account already has settings and keys', async () => {
+    const result = await saveBrowserSettings('u1', found({ keys: {} }), {
+      settings: { providers: {} },
+      secrets: {},
+    });
+
+    expect(result).toEqual({ ok: true, saved: 0, uploadedSettings: false });
   });
 });

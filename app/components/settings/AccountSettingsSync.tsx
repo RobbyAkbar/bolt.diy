@@ -29,7 +29,7 @@ export function AccountSettingsSync() {
 
       // A failed fetch means we cannot tell what the account holds, so do nothing this load.
       const found = await fetchUserSettings()
-        .then(() => pendingMigration(account.userId, keysEnabled.get()))
+        .then((server) => pendingMigration(account.userId, keysEnabled.get(), server.settings !== null))
         .catch(() => null);
 
       if (found) {
