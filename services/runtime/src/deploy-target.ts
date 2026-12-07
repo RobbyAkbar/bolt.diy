@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto';
 import { PassThrough, Transform, type Duplex } from 'node:stream';
 import type Docker from 'dockerode';
 import tar from 'tar-stream';
+import { openBuildSession } from './buildkit-session.js';
+import { createTraceDecoder } from './buildkit-trace.js';
 import { execDuplex } from './docker-provider.js';
 
 export interface AppInfo {
@@ -457,31 +459,66 @@ export class DeployTarget {
 
   async #build(tag: string, context: NodeJS.ReadableStream, labels: Record<string, string>) {
     let size = 0;
+    const tooLarge = new DeployError(
+      'The build context is larger than 200 MiB. Leave build output and dependencies out with .dockerignore ' +
+        '(for example bin/, obj/, dist/, target/).',
+      '',
+    );
     const limited = new Transform({
       transform(chunk, _encoding, done) {
         size += chunk.length;
-        done(size > MAX_CONTEXT_BYTES ? new DeployError('The project is larger than 200 MiB', '') : null, chunk);
+        done(size > MAX_CONTEXT_BYTES ? tooLarge : null, chunk);
       },
     });
     context.on('error', (error) => limited.destroy(error));
 
     const lines: string[] = [];
     let stream: NodeJS.ReadableStream;
+    let session: { id: string; close(): void } | undefined;
 
     try {
-      stream = await this.#docker.buildImage(context.pipe(limited), { t: tag, labels, forcerm: true });
+      // BuildKit: Dockerfiles commonly use RUN --mount (secrets, caches), which the classic builder rejects.
+      session = await openBuildSession(this.#docker);
+
+      /*
+       * `version` is the number 2, not '2': dockerode opens its own session for '2', and that one is dropped by the
+       * daemon's health check during a slow upload. The API sees `version=2` either way.
+       */
+      stream = await this.#docker.buildImage(context.pipe(limited), {
+        t: tag,
+        labels,
+        forcerm: true,
+        version: 2,
+        session: session.id,
+      } as unknown as Docker.ImageBuildOptions);
     } catch (error) {
+      session?.close();
       throw error instanceof DeployError ? error : new DeployError(`Build failed: ${(error as Error).message}`, '');
     }
+
+    const decode = createTraceDecoder();
 
     const result = await new Promise<any[]>((resolve, reject) =>
       this.#docker.modem.followProgress(
         stream,
         (error, output) => (error ? reject(error) : resolve(output)),
-        (event: any) => event.stream && lines.push(event.stream),
+        (event: any) => {
+          if (event.stream) {
+            lines.push(event.stream);
+          } else if (event.id === 'moby.buildkit.trace' && typeof event.aux === 'string') {
+            lines.push(...decode(event.aux).map((line) => `${line}\n`));
+          }
+        },
       ),
-    ).catch((error: Error) => [{ error: error.message }]);
+    )
+      .catch((error: Error) => [{ error: error.message }])
+      .finally(() => session?.close());
     const failure = result.find((r) => r.error);
+
+    // The daemon only sees the upload break off ("aborted"); the reason is ours.
+    if (size > MAX_CONTEXT_BYTES) {
+      throw tooLarge;
+    }
 
     if (failure) {
       throw new DeployError(`Build failed: ${failure.error}`, tail(lines.join('') + '\n' + failure.error));

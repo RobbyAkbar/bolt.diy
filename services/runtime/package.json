@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@grpc/grpc-js": "^1.14.7",
     "dockerode": "^4.0.7",
     "tar-stream": "^2.2.0",
     "ws": "^8.18.3"
