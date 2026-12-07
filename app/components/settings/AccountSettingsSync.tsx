@@ -1,7 +1,8 @@
 import * as RadixDialog from '@radix-ui/react-dialog';
 import { useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
-import { Dialog, DialogButton, DialogDescription, DialogTitle } from '~/components/ui/Dialog';
+import { Button } from '~/components/ui/Button';
+import { Dialog, DialogDescription, DialogTitle } from '~/components/ui/Dialog';
 import {
   migrationPrompt,
   migrationResultMessage,
@@ -83,12 +84,17 @@ export function AccountSettingsSync() {
           <DialogTitle>Move browser settings to your account?</DialogTitle>
           <DialogDescription className="mb-4">{migrationPrompt(offer.found)}</DialogDescription>
           <div className="flex justify-end gap-2">
-            <DialogButton type="secondary" onClick={skip} disabled={saving}>
+            <Button variant="outline" onClick={skip} disabled={saving}>
               Skip
-            </DialogButton>
-            <DialogButton type="primary" onClick={save} disabled={saving}>
+            </Button>
+            <Button
+              variant="default"
+              onClick={save}
+              disabled={saving}
+              className="bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent hover:bg-bolt-elements-button-primary-backgroundHover"
+            >
               Save
-            </DialogButton>
+            </Button>
           </div>
         </div>
       </Dialog>
