@@ -2,6 +2,8 @@ import { APICallError, jsonSchema, simulateReadableStream, tool, toUIMessageStre
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { streamText } from './stream-text';
+import { mockProvider } from '~/lib/.server/org/llm-test-kit';
+import { LLMManager } from '~/lib/modules/llm/manager';
 import { PROVIDER_LIST } from '~/utils/constants';
 
 afterEach(() => vi.restoreAllMocks());
@@ -56,4 +58,20 @@ describe('OpenRouter tool streams', () => {
       expect(consoleError).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('pinned model', () => {
+  it('a pinned modelInfo skips the provider model lookup and the first-model fallback', async () => {
+    const list = vi.spyOn(LLMManager.getInstance(), 'getModelListFromProvider');
+    const { spy } = mockProvider('OpenAILike');
+
+    await streamText({
+      provider: 'OpenAILike',
+      model: 'corp-coder',
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
+      modelInfo: { name: 'corp-coder', label: 'corp-coder', provider: 'OpenAILike', maxTokenAllowed: 32768 },
+    });
+    expect(list).not.toHaveBeenCalled();
+    expect(spy.mock.calls[0][0].model).toBe('corp-coder');
+  });
 });

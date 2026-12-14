@@ -10,6 +10,7 @@ import { discussPrompt } from '~/lib/common/prompts/discuss-prompt';
 import { getSystemPrompt } from '~/lib/common/prompts/prompts';
 import { applyRuntimeEnvironment } from '~/lib/common/prompts/runtime-environment';
 import { LLMManager } from '~/lib/modules/llm/manager';
+import type { ModelInfo } from '~/lib/modules/llm/types';
 import { createMessage, getMessageText } from '~/lib/persistence/messageMigration';
 import type { DesignScheme } from '~/types/design-scheme';
 import type { IProviderSetting } from '~/types/model';
@@ -96,6 +97,7 @@ export async function streamText(props: {
   agentMode?: boolean;
   designScheme?: DesignScheme;
   runtime?: 'webcontainer' | 'remote';
+  modelInfo?: ModelInfo;
 }) {
   const {
     messages,
@@ -168,7 +170,7 @@ export async function streamText(props: {
   const provider = PROVIDER_LIST.find((p) => p.name === currentProvider) || DEFAULT_PROVIDER;
   const staticModels = LLMManager.getInstance().getStaticModelListFromProvider(provider);
 
-  let modelDetails = staticModels.find((m) => m.name === currentModel);
+  let modelDetails = props.modelInfo ?? staticModels.find((m) => m.name === currentModel);
 
   if (!modelDetails) {
     const modelsList = [

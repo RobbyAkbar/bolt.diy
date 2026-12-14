@@ -1,5 +1,6 @@
 import { generateText, type UIMessage } from 'ai';
 import { extractCurrentContext, extractPropertiesFromMessage, simplifyBoltActions } from './utils';
+import type { ModelPin } from '~/lib/.server/org/model-policy';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { createMessage, getFirstTextPart, getMessageText } from '~/lib/persistence/messageMigration';
 import type { IProviderSetting } from '~/types/model';
@@ -16,6 +17,7 @@ export async function createSummary(props: {
   promptId?: string;
   contextOptimization?: boolean;
   onFinish?: (resp: Awaited<ReturnType<typeof generateText>>) => void;
+  llm?: ModelPin;
 }) {
   const { messages, env: serverEnv, apiKeys, providerSettings, onFinish } = props;
 
@@ -45,10 +47,15 @@ export async function createSummary(props: {
     return message;
   });
 
+  if (props.llm) {
+    currentModel = props.llm.model;
+    currentProvider = props.llm.provider;
+  }
+
   const provider = PROVIDER_LIST.find((p) => p.name === currentProvider) || DEFAULT_PROVIDER;
   const staticModels = LLMManager.getInstance().getStaticModelListFromProvider(provider);
 
-  let modelDetails = staticModels.find((m) => m.name === currentModel);
+  let modelDetails = props.llm?.modelInfo ?? staticModels.find((m) => m.name === currentModel);
 
   if (!modelDetails) {
     const modelsList = [

@@ -1,10 +1,16 @@
-import type { SessionUser } from './auth';
-import { listOrgModels, listOrgProviders, type OrgModel, type OrgProvider, type Tier } from './llm-store';
+import { audit } from './audit';
+import { isServerMode, requireUser, type OrgEnv, type SessionUser } from './auth';
+import { listOrgModels, listOrgProviders, readOrgKeys, type OrgModel, type OrgProvider, type Tier } from './llm-store';
+import { checkQuota } from './quota';
 import { getOrgSetting } from './settings';
-import { ApiError } from '~/lib/.server/api/errors';
-import type { MasterKey } from '~/lib/.server/settings/crypto';
+import { ApiError, toApiErrorResponse } from '~/lib/.server/api/errors';
+import { getRequestCredentials } from '~/lib/.server/settings/credentials';
+import { loadMasterKey, type MasterKey } from '~/lib/.server/settings/crypto';
+import type { UsageContext } from '~/lib/.server/usage/identity';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import type { ModelInfo } from '~/lib/modules/llm/types';
+import type { IProviderSetting } from '~/types/model';
+import { DEFAULT_MODEL, DEFAULT_PROVIDER } from '~/utils/constants';
 
 export type TaskClass = 'agent' | 'chat' | 'utility' | 'review';
 export const TASK_CLASSES: TaskClass[] = ['agent', 'chat', 'utility', 'review'];
@@ -116,4 +122,164 @@ export function validatePolicy(s: PolicySnapshot, next: LlmPolicy): string | nul
   }
 
   return null;
+}
+
+export type ModelPin = { provider: string; model: string; modelInfo: ModelInfo };
+export type LlmGrant = {
+  mode: 'org' | 'byok';
+  taskClass: TaskClass;
+  webTools: boolean;
+  userId: string | null; // null outside server mode
+  projectId: string | null; // named parameter for S2; always null in S3
+  provider: string; // what is actually called → the usage row
+  model: string;
+  tier: Tier | null; // null in byok
+  contextWindow: number | null;
+  apiKeys: Record<string, string>;
+  providerSettings: Record<string, IProviderSetting>;
+  keySource: 'server' | 'user';
+  pin?: ModelPin; // org only: passed to streamText
+  utilityPin?: ModelPin; // org only: the 'utility' default for createSummary/selectContext
+};
+
+async function loadRequestPolicy(request: Request, ctx: UsageContext) {
+  const env = await requireUser(request, ctx);
+
+  if (env instanceof Response) {
+    return env;
+  }
+
+  const mk = await loadMasterKey(ctx);
+
+  return { env, mk, snapshot: await loadPolicySnapshot(env.db, mk) };
+}
+
+/** null outside server mode, or when requireUser returns a Response. */
+export async function getRequestPolicy(
+  request: Request,
+  context: unknown,
+): Promise<{ env: OrgEnv; snapshot: PolicySnapshot } | null> {
+  const ctx = context as UsageContext;
+
+  if (!isServerMode(ctx)) {
+    return null;
+  }
+
+  const r = await loadRequestPolicy(request, ctx);
+
+  return r instanceof Response ? null : { env: r.env, snapshot: r.snapshot };
+}
+
+const pinOf = (m: ResolvedModel): ModelPin => ({ provider: m.provider, model: m.model, modelInfo: m.modelInfo });
+
+/** The only production caller of resolveModel. In org mode only company keys, base URLs and models are granted. */
+export async function authorizeLlm(
+  request: Request,
+  context: unknown,
+  args: { requested: ModelRef | null; taskClass: TaskClass; projectId?: string | null },
+): Promise<LlmGrant | Response> {
+  const ctx = context as UsageContext;
+  const { taskClass } = args;
+  const projectId = args.projectId ?? null;
+
+  const byok = async (userId: string | null, webTools: boolean): Promise<LlmGrant> => {
+    const { provider, model } = args.requested ?? { provider: DEFAULT_PROVIDER.name, model: DEFAULT_MODEL };
+    const { apiKeys, providerSettings } = await getRequestCredentials(request, context);
+
+    return {
+      mode: 'byok',
+      taskClass,
+      webTools,
+      userId,
+      projectId,
+      provider,
+      model,
+      tier: null,
+      contextWindow: null,
+      apiKeys,
+      providerSettings,
+      keySource: apiKeys[provider] ? 'user' : 'server',
+    };
+  };
+
+  if (!isServerMode(ctx)) {
+    return byok(null, true);
+  }
+
+  const r = await loadRequestPolicy(request, ctx);
+
+  if (r instanceof Response) {
+    return r;
+  }
+
+  const { env, mk, snapshot } = r;
+  const { policy } = snapshot;
+
+  if (policy.mode !== 'org') {
+    return byok(env.userId, webToolsAllowed(policy));
+  }
+
+  let main: ResolvedModel;
+  let utility: ResolvedModel;
+
+  try {
+    main = resolveModel(snapshot, { user: env.user, requested: args.requested, taskClass });
+    utility = resolveModel(snapshot, { user: env.user, requested: null, taskClass: 'utility' });
+  } catch (error) {
+    return toApiErrorResponse(error);
+  }
+
+  for (const name of [main.provider, utility.provider]) {
+    if (snapshot.providers.find((p) => p.provider === name)?.keyUnreadable) {
+      return toApiErrorResponse(
+        new ApiError(POLICY_MESSAGES.keyUnreadable(name), { status: 503, code: 'llm_key_unreadable', provider: name }),
+      );
+    }
+  }
+
+  const quota = await checkQuota(env.db, env.user);
+
+  if (!quota.ok) {
+    const { scope, limit, used } = quota;
+    await audit(env, request, {
+      action: 'llm.quota_exceeded',
+      targetType: 'user',
+      targetId: env.userId,
+      detail: { scope, limit, used, taskClass },
+    });
+
+    return toApiErrorResponse(
+      new ApiError(POLICY_MESSAGES.quotaExceeded, { status: 429, code: 'quota_exceeded', isRetryable: false }),
+    );
+  }
+
+  const granted = snapshot.providers.filter((p) => p.enabled && (!policy.noEgress || p.dataLocation === 'local'));
+  const keys = await readOrgKeys(env.db, mk);
+  const apiKeys: Record<string, string> = {};
+  const providerSettings: Record<string, IProviderSetting> = {};
+
+  for (const p of granted) {
+    if (keys[p.provider]) {
+      apiKeys[p.provider] = keys[p.provider];
+    }
+
+    providerSettings[p.provider] = { enabled: true, ...(p.baseUrl ? { baseUrl: p.baseUrl } : {}) };
+  }
+
+  return {
+    mode: 'org',
+    taskClass,
+    webTools: webToolsAllowed(policy),
+    userId: env.userId,
+    projectId,
+    provider: main.provider,
+    model: main.model,
+    tier: main.tier,
+    contextWindow: main.contextWindow,
+    apiKeys,
+    providerSettings,
+    keySource: 'server',
+    pin: pinOf(main),
+    utilityPin: pinOf(utility),
+  };
 }
