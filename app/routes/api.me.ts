@@ -29,7 +29,9 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
     name: user.name,
     email: user.email,
     role: user.role,
-    runtimeMode: readEnv(ctx, 'RAKIT_RUNTIME_MODE')?.trim().toLowerCase() === 'remote-only' ? 'remote-only' : 'hybrid',
+    runtimeMode: ['', 'hybrid'].includes(readEnv(ctx, 'RAKIT_RUNTIME_MODE')?.trim().toLowerCase() ?? '')
+      ? 'hybrid'
+      : 'remote-only',
     features: { projects: false, orgModels: false },
     logoutUrl: safeLogoutUrl(readEnv(ctx, 'AUTH_LOGOUT_URL')),
   };

@@ -64,9 +64,15 @@ describe('GET /api/me', () => {
     expect(body.logoutUrl).toBeNull();
   });
 
-  it('unknown RAKIT_RUNTIME_MODE -> hybrid', async () => {
-    const body: any = await (await get({ ...SERVER(), RAKIT_RUNTIME_MODE: 'bogus' }, ERIK)).json();
-    expect(body.runtimeMode).toBe('hybrid');
+  it.each([
+    ['bogus', 'remote-only'],
+    ['remote_only', 'remote-only'],
+    ['remote', 'remote-only'],
+    [' Hybrid ', 'hybrid'],
+    ['  ', 'hybrid'],
+  ])('RAKIT_RUNTIME_MODE %j -> %s (any value but hybrid/empty locks the edition)', async (value, expected) => {
+    const body: any = await (await get({ ...SERVER(), RAKIT_RUNTIME_MODE: value }, ERIK)).json();
+    expect(body.runtimeMode).toBe(expected);
   });
 
   it.each([
