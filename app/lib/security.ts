@@ -240,6 +240,10 @@ function getAllowedOrigin(request: Request): string | undefined {
   return allowedOrigins.includes(origin) ? origin : undefined;
 }
 
+export function isAllowedOrigin(request: Request): boolean {
+  return Boolean(getAllowedOrigin(request));
+}
+
 function applySecurityHeaders(headers: Headers, request: Request) {
   Object.entries(createSecurityHeaders(request)).forEach(([name, value]) => {
     if (name.toLowerCase() !== 'vary') {
