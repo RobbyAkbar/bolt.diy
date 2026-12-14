@@ -1,4 +1,16 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
+import { readEnv } from '~/lib/.server/usage/identity';
+
+export const DEFAULT_GIT_HOSTS = 'github.com,gitlab.com';
+
+const MAX_REDIRECTS = 3;
+
+// Exact match on a bare hostname: no port, userinfo, IP literals or subdomain tricks.
+export function isAllowedGitHost(host: string, allowed: string[]): boolean {
+  const h = host.toLowerCase().replace(/\.$/, '');
+
+  return /^[a-z0-9.-]+$/.test(h) && allowed.includes(h);
+}
 
 // Allowed headers to forward to the target server
 const ALLOW_HEADERS = [
@@ -42,15 +54,15 @@ const EXPOSE_HEADERS = [
 ];
 
 // Handle all HTTP methods
-export async function action({ request, params }: ActionFunctionArgs) {
-  return handleProxyRequest(request, params['*']);
+export async function action({ request, params, context }: ActionFunctionArgs) {
+  return handleProxyRequest(request, params['*'], context);
 }
 
-export async function loader({ request, params }: LoaderFunctionArgs) {
-  return handleProxyRequest(request, params['*']);
+export async function loader({ request, params, context }: LoaderFunctionArgs) {
+  return handleProxyRequest(request, params['*'], context);
 }
 
-async function handleProxyRequest(request: Request, path: string | undefined) {
+async function handleProxyRequest(request: Request, path: string | undefined, context: unknown) {
   try {
     if (!path) {
       return Response.json({ error: 'Invalid proxy URL format' }, { status: 400 });
@@ -84,7 +96,13 @@ async function handleProxyRequest(request: Request, path: string | undefined) {
     const url = new URL(request.url);
     const targetURL = `https://${domain}/${remainingPath}${url.search}`;
 
-    console.log('Target URL:', targetURL);
+    const allowed = (readEnv(context as Parameters<typeof readEnv>[0], 'GIT_PROXY_ALLOWED_HOSTS') ?? DEFAULT_GIT_HOSTS)
+      .split(',')
+      .map((h) => h.trim().toLowerCase());
+
+    if (!isAllowedGitHost(domain, allowed)) {
+      return Response.json({ error: 'Host not allowed' }, { status: 403 });
+    }
 
     // Filter and prepare headers
     const headers = new Headers();
@@ -104,8 +122,6 @@ async function handleProxyRequest(request: Request, path: string | undefined) {
       headers.set('User-Agent', 'git/@isomorphic-git/cors-proxy');
     }
 
-    console.log('Request headers:', Object.fromEntries(headers.entries()));
-
     /*
      * `duplex` is required by undici/Node when streaming a request body, but it is
      * absent from the Cloudflare `RequestInit` type, so widen it locally.
@@ -113,7 +129,7 @@ async function handleProxyRequest(request: Request, path: string | undefined) {
     const fetchOptions: RequestInit & { duplex?: 'half' } = {
       method: request.method,
       headers,
-      redirect: 'follow',
+      redirect: 'manual',
     };
 
     // Add body for non-GET/HEAD requests
@@ -123,9 +139,37 @@ async function handleProxyRequest(request: Request, path: string | undefined) {
     }
 
     // Forward the request to the target URL
-    const response = await fetch(targetURL, fetchOptions);
+    let response = await fetch(targetURL, fetchOptions);
+    let finalUrl = targetURL;
+    let hops = 0;
 
-    console.log('Response status:', response.status);
+    const canFollow = ['GET', 'HEAD'].includes(request.method);
+
+    while ([301, 302, 303, 307, 308].includes(response.status)) {
+      let next: URL | null = null;
+
+      try {
+        next = new URL(response.headers.get('location') ?? '', finalUrl);
+      } catch {
+        // invalid Location: treated as disallowed below
+      }
+
+      if (
+        !canFollow ||
+        hops >= MAX_REDIRECTS ||
+        !next ||
+        next.protocol !== 'https:' ||
+        !isAllowedGitHost(next.hostname, allowed) ||
+        next.port
+      ) {
+        return Response.json({ error: 'Redirect to a host that is not allowed' }, { status: 502 });
+      }
+
+      hops++;
+      finalUrl = next.href;
+      headers.set('Host', next.hostname);
+      response = await fetch(finalUrl, fetchOptions);
+    }
 
     // Create response headers
     const responseHeaders = new Headers();
@@ -149,11 +193,9 @@ async function handleProxyRequest(request: Request, path: string | undefined) {
     }
 
     // If the response was redirected, add the x-redirected-url header
-    if (response.redirected) {
-      responseHeaders.set('x-redirected-url', response.url);
+    if (hops > 0) {
+      responseHeaders.set('x-redirected-url', finalUrl);
     }
-
-    console.log('Response headers:', Object.fromEntries(responseHeaders.entries()));
 
     // Return the response with the target's body stream piped directly
     return new Response(response.body, {

@@ -1,0 +1,92 @@
+import { createStaticHandler, RouterContextProvider } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { action, isAllowedGitHost, loader } from './api.git-proxy.$';
+
+const { queryRoute } = createStaticHandler([{ path: '/api/git-proxy/*', loader, action }]);
+
+const fetchMock = vi.fn();
+
+let logSpy: ReturnType<typeof vi.spyOn>;
+
+function call(method: string, path: string, env: Record<string, unknown>, headers: Record<string, string>) {
+  const request = new Request(`http://localhost${path}`, { method, headers });
+  const requestContext = Object.assign(new RouterContextProvider(), { cloudflare: { env } });
+
+  return queryRoute(request, { requestContext }) as Promise<Response>;
+}
+
+const get = (path: string, env: Record<string, unknown> = {}, headers: Record<string, string> = {}) =>
+  call('GET', path, env, headers);
+const post = (path: string, env: Record<string, unknown> = {}, headers: Record<string, string> = {}) =>
+  call('POST', path, env, headers);
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  vi.stubGlobal('fetch', fetchMock);
+  logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('isAllowedGitHost', () => {
+  const list = ['github.com', 'gitlab.com'];
+  it.each(['github.com', 'GitHub.com', 'github.com.'])('%s → true', (h) =>
+    expect(isAllowedGitHost(h, list)).toBe(true),
+  );
+  it.each([
+    'github.com:8443',
+    'github.com@169.254.169.254',
+    '169.254.169.254',
+    '[::1]',
+    'evil.github.com',
+    'github.com.evil.example',
+    '',
+  ])('%s → false', (h) => expect(isAllowedGitHost(h, list)).toBe(false));
+});
+
+describe('/api/git-proxy', () => {
+  it('host outside the list → 403, fetch not called', async () => {
+    const res = await get('/api/git-proxy/evil.example/a/b.git/info/refs');
+    expect(res.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('github.com → forwards to https://github.com/... with the full query', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('ok'));
+    await get('/api/git-proxy/github.com/a/b.git/info/refs?service=git-upload-pack');
+    expect(fetchMock.mock.calls[0][0]).toBe('https://github.com/a/b.git/info/refs?service=git-upload-pack');
+    expect(fetchMock.mock.calls[0][1].redirect).toBe('manual');
+  });
+  it('GIT_PROXY_ALLOWED_HOSTS replaces the default list', async () => {
+    const env = { GIT_PROXY_ALLOWED_HOSTS: 'git.corp.local' };
+    expect((await get('/api/git-proxy/github.com/a/b', env)).status).toBe(403);
+    fetchMock.mockResolvedValueOnce(new Response('ok'));
+    expect((await get('/api/git-proxy/git.corp.local/a/b', env)).status).toBe(200);
+  });
+  it('redirect to an allowed host is followed (max 3 hops)', async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 301, headers: { Location: 'https://github.com/new/b' } }))
+      .mockResolvedValueOnce(new Response('ok'));
+    expect((await get('/api/git-proxy/github.com/old/b')).status).toBe(200);
+    expect(fetchMock.mock.calls[1][0]).toBe('https://github.com/new/b');
+  });
+  it.each(['https://evil.example/x', 'http://github.com/x', 'http://10.0.0.5/x'])(
+    'redirect to %s → 502, not followed',
+    async (location) => {
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 302, headers: { Location: location } }));
+      expect((await get('/api/git-proxy/github.com/a/b')).status).toBe(502);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
+  it('redirect on POST → 502', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 307, headers: { Location: 'https://github.com/x' } }));
+    expect((await post('/api/git-proxy/github.com/a/b.git/git-upload-pack')).status).toBe(502);
+  });
+  it('never writes request headers to the log', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('ok'));
+    await get('/api/git-proxy/github.com/a/b', {}, { Authorization: 'Basic c2VjcmV0' });
+    expect(JSON.stringify(logSpy.mock.calls)).not.toContain('c2VjcmV0');
+  });
+});
