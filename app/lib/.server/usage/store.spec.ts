@@ -43,6 +43,27 @@ function track(
 const ALL_TIME = { from: '2000-01-01', to: '2100-01-01' };
 
 describe('usage store', () => {
+  it('recordUsage stores user_id, project_id and task_class, and NULL when omitted', async () => {
+    const base = {
+      user: 'a',
+      endpoint: 'chat' as const,
+      provider: 'P',
+      model: 'm',
+      keySource: 'server' as const,
+      tokens: {},
+    };
+    await recordUsage(db, { ...base, ts: '1', userId: 'u1', projectId: null, taskClass: 'utility' });
+    await recordUsage(db, { ...base, ts: '2' });
+
+    const { results } = await db
+      .prepare('SELECT user_id, project_id, task_class FROM usage ORDER BY ts')
+      .all<Record<string, unknown>>();
+    expect(results).toEqual([
+      { user_id: 'u1', project_id: null, task_class: 'utility' },
+      { user_id: null, project_id: null, task_class: null },
+    ]);
+  });
+
   it('recordUsage then getUsageSummary sums per user and splits server vs user tokens', async () => {
     await row('alice', 'server', 100);
     await row('alice', 'user', 50);

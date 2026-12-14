@@ -31,6 +31,9 @@ export async function recordUsage(
     model: string;
     keySource: KeySource;
     tokens: UsageTokens;
+    userId?: string | null;
+    projectId?: string | null;
+    taskClass?: string | null;
   },
 ): Promise<void> {
   await ensureSchema(db);
@@ -41,9 +44,22 @@ export async function recordUsage(
 
   await db
     .prepare(
-      'INSERT INTO usage (ts, user, endpoint, provider, model, input_tokens, output_tokens, total_tokens, key_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO usage (ts, user, endpoint, provider, model, input_tokens, output_tokens, total_tokens, key_source, user_id, project_id, task_class) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     )
-    .bind(row.ts, row.user, row.endpoint, row.provider, row.model, input, output, total, row.keySource)
+    .bind(
+      row.ts,
+      row.user,
+      row.endpoint,
+      row.provider,
+      row.model,
+      input,
+      output,
+      total,
+      row.keySource,
+      row.userId ?? null,
+      row.projectId ?? null,
+      row.taskClass ?? null,
+    )
     .run();
 }
 
@@ -55,6 +71,10 @@ export function trackUsage(args: {
   model: string;
   apiKeys: Record<string, string>;
   usage: UsageTokens | undefined | PromiseLike<UsageTokens | undefined>;
+  userId?: string | null;
+  projectId?: string | null;
+  taskClass?: string | null;
+  keySource?: KeySource;
 }): Promise<void> {
   const { context, request, endpoint, provider, model, apiKeys } = args;
   const user = getRequestUser(request, context);
@@ -82,8 +102,11 @@ export function trackUsage(args: {
         endpoint,
         provider,
         model,
-        keySource: apiKeys[provider] ? 'user' : 'server',
+        keySource: args.keySource ?? (apiKeys[provider] ? 'user' : 'server'),
         tokens,
+        userId: args.userId,
+        projectId: args.projectId,
+        taskClass: args.taskClass,
       });
     } catch (error) {
       logger.error('Failed to record token usage', error);
@@ -102,6 +125,25 @@ export function trackUsage(args: {
  */
 export function isFinalChatSegment(finishReason: string | undefined, segmentsUsed: number, maxSegments: number) {
   return finishReason !== 'length' || segmentsUsed >= maxSegments;
+}
+
+/** First instant of the calendar month (UTC) containing `now`. */
+export function monthStart(now: Date): string {
+  return `${now.toISOString().slice(0, 7)}-01T00:00:00.000Z`;
+}
+
+/** Company-key tokens this UTC month; for one user (by user_id) or, without userId, for everyone. */
+export async function getMonthlyServerTokens(db: D1Database, now: Date, userId?: string): Promise<number> {
+  await ensureSchema(db);
+
+  const row = await db
+    .prepare(
+      `SELECT COALESCE(SUM(total_tokens), 0) AS total FROM usage WHERE key_source = 'server' AND ts >= ?${userId === undefined ? '' : ' AND user_id = ?'}`,
+    )
+    .bind(...(userId === undefined ? [monthStart(now)] : [monthStart(now), userId]))
+    .first<{ total: number }>();
+
+  return row?.total ?? 0;
 }
 
 function rangeBounds({ from, to }: UsageRange): [string, string] {
