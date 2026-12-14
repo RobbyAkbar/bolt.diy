@@ -58,6 +58,8 @@ const DOM_TESTS = [
   'app/lib/services/importExportService.spec.ts',
   'app/lib/stores/mcp.spec.ts',
   'app/lib/stores/previews.spec.ts',
+  'app/lib/stores/session.spec.ts',
+  'app/lib/i18n/i18n.spec.ts',
   'app/lib/stores/userSettings.spec.ts',
 
   /*

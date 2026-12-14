@@ -161,12 +161,17 @@ import { PerformanceMonitor } from './components/debug/PerformanceMonitor';
 import { journeys, observeWebVitals } from './lib/performance/metrics';
 import { prebootWebContainer } from './lib/performance/webcontainer-optimizer';
 import { logStore } from './lib/stores/logs';
+import { loadSession } from './lib/stores/session';
 import { themeStore } from './lib/stores/theme';
 import globalStyles from './styles/index.scss?url';
 import { stripIndents } from './utils/stripIndent';
 
 export default function App() {
   const theme = useStore(themeStore);
+
+  useEffect(() => {
+    void loadSession();
+  }, []);
 
   useEffect(() => {
     // Mark app launch start

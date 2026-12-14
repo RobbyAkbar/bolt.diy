@@ -19,9 +19,11 @@ import { DocumentationPanel } from '~/components/ui/DocumentationPanel';
 import { SettingsButton, HelpButton } from '~/components/ui/SettingsButton';
 import { ThemeSwitch } from '~/components/ui/ThemeSwitch';
 import { useSearchFilter } from '~/lib/hooks/useSearchFilter';
+import { t } from '~/lib/i18n';
 import { db, deleteById, getAll, chatId, type ChatHistoryItem, useChatHistory } from '~/lib/persistence';
 import { historyMigrated } from '~/lib/persistence/migrateToServer';
 import { DEFAULT_AVATAR, profileStore } from '~/lib/stores/profile';
+import { useSession } from '~/lib/stores/session';
 import { classNames } from '~/utils/classNames';
 import { cubicEasingFn } from '~/utils/easings';
 
@@ -82,6 +84,7 @@ export const Menu = () => {
   const [isDocumentationOpen, setIsDocumentationOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<string | undefined>(undefined);
   const profile = useStore(profileStore);
+  const { me } = useSession();
   const migrationRuns = useStore(historyMigrated);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedItems, setSelectedItems] = useState<string[]>([]);
@@ -379,8 +382,24 @@ export const Menu = () => {
           <div className="flex items-center gap-3">
             <HelpButton onClick={() => setIsDocumentationOpen(true)} />
             <span className="font-medium text-sm text-bolt-elements-textPrimary truncate">
-              {profile?.username || 'Guest User'}
+              {me?.name ?? (profile?.username || 'Guest User')}
             </span>
+            {me?.role === 'admin' && (
+              <a
+                href="/admin"
+                className="text-sm text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary"
+              >
+                {t('common.admin')}
+              </a>
+            )}
+            {me?.logoutUrl && (
+              <a
+                href={me.logoutUrl}
+                className="text-sm text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary"
+              >
+                {t('common.signOut')}
+              </a>
+            )}
             <div className="flex items-center justify-center w-[32px] h-[32px] overflow-hidden bg-bolt-elements-background-depth-3 text-bolt-elements-textSecondary rounded-full shrink-0">
               <img
                 src={profile?.avatar || DEFAULT_AVATAR}
