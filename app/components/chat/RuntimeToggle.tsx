@@ -2,23 +2,46 @@ import { useStore } from '@nanostores/react';
 import { useEffect } from 'react';
 import { toast } from 'react-toastify';
 import { IconButton } from '~/components/ui/IconButton';
+import { t } from '~/lib/i18n';
 import {
   checkRemoteRuntime,
   remoteRuntimeAvailable,
   remoteRuntimeMissing,
+  runtimeBlocked,
   runtimeKind,
   setRuntimeChoice,
 } from '~/lib/runtime-adapter/choice';
+import { useSession } from '~/lib/stores/session';
 
 /** Switches the current project (or the next new chat) between WebContainer and the Remote Linux runtime. */
 export function RuntimeToggle() {
   const available = useStore(remoteRuntimeAvailable);
   const kind = useStore(runtimeKind);
   const missing = useStore(remoteRuntimeMissing);
+  const blocked = useStore(runtimeBlocked);
+  const { me } = useSession();
 
   useEffect(() => {
     void checkRemoteRuntime();
   }, []);
+
+  if (blocked) {
+    return (
+      <IconButton
+        title={t('runtime.unreachable')}
+        className="transition-all flex items-center gap-1 bg-bolt-elements-item-backgroundDefault text-bolt-elements-icon-error"
+        onClick={() => window.location.reload()}
+      >
+        <div className="i-ph:cloud-slash text-lg" />
+        <span className="text-xs">{t('runtime.unreachable')}</span>
+      </IconButton>
+    );
+  }
+
+  // Remote-only: there is nothing to switch.
+  if (me?.runtimeMode === 'remote-only') {
+    return null;
+  }
 
   if (missing) {
     // Never switch a Remote project silently: say it is running in the browser until the service is back.

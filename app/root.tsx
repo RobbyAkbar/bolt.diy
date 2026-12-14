@@ -188,8 +188,12 @@ export default function App() {
     // Start Web Vitals observation
     observeWebVitals();
 
-    // Pre-boot WebContainer in background
-    prebootWebContainer();
+    // Pre-boot WebContainer in background, never in the Remote-only edition
+    void loadSession().then((me) => {
+      if (me?.runtimeMode !== 'remote-only') {
+        prebootWebContainer();
+      }
+    });
 
     // Initialize debug logging with improved error handling
     import('./utils/debugLogger')

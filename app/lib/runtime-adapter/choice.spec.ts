@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { NEXT_RUNTIME_KEY, remoteRuntimeMissing, resolveRuntimeKind, setRuntimeChoice } from './choice';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NEXT_RUNTIME_KEY, remoteRuntimeMissing, resolveRuntimeKind, runtimeBlocked, setRuntimeChoice } from './choice';
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial));
@@ -119,5 +119,96 @@ describe('new projects inherit the page runtime', () => {
     expect(copy?.runtimeKey).not.toBe('original');
     expect(copyRuntime({ gitUrl: 'g' })).toBeUndefined();
     expect(copyRuntime(undefined)).toBeUndefined();
+  });
+});
+
+describe('remote-only edition', () => {
+  const RO = { remoteOnly: async () => true };
+
+  beforeEach(() => runtimeBlocked.set(false));
+
+  it('always starts new chats on Remote even when WebContainer is saved', async () => {
+    const storage = memoryStorage({ [NEXT_RUNTIME_KEY]: 'webcontainer' });
+
+    expect(await resolveRuntimeKind({ pathname: '/', storage, available, ...RO })).toBe('remote');
+    expect(runtimeBlocked.get()).toBe(false);
+  });
+
+  it('rewrites an old WebContainer chat to Remote metadata, then runs Remote', async () => {
+    const writeChatRuntime = vi.fn(async () => undefined);
+
+    const kind = await resolveRuntimeKind({
+      pathname: '/chat/abc',
+      readChatRuntime: async () => undefined,
+      writeChatRuntime,
+      available,
+      ...RO,
+    });
+
+    expect(writeChatRuntime).toHaveBeenCalledWith('abc', 'remote');
+    expect(kind).toBe('remote');
+  });
+
+  it('does not rewrite a chat that is already Remote', async () => {
+    const writeChatRuntime = vi.fn(async () => undefined);
+
+    await resolveRuntimeKind({
+      pathname: '/chat/abc',
+      readChatRuntime: async () => 'remote',
+      writeChatRuntime,
+      available,
+      ...RO,
+    });
+    expect(writeChatRuntime).not.toHaveBeenCalled();
+  });
+
+  it('stays Remote when the chat is not found (writeChatRuntime throws)', async () => {
+    const writeChatRuntime = vi.fn(async () => {
+      throw new Error('Chat not found');
+    });
+
+    expect(
+      await resolveRuntimeKind({
+        pathname: '/chat/gone',
+        readChatRuntime: async () => undefined,
+        writeChatRuntime,
+        available,
+        ...RO,
+      }),
+    ).toBe('remote');
+  });
+
+  it('blocks instead of allowing WebContainer when the runtime service is unreachable', async () => {
+    expect(await resolveRuntimeKind({ pathname: '/', available: async () => false, ...RO })).toBe('remote');
+    expect(runtimeBlocked.get()).toBe(true);
+    expect(remoteRuntimeMissing.get()).toBe(false);
+  });
+
+  it('clears the blocked state once a later resolution succeeds', async () => {
+    await resolveRuntimeKind({ pathname: '/', available: async () => false, ...RO });
+    await resolveRuntimeKind({ pathname: '/', available, ...RO });
+    expect(runtimeBlocked.get()).toBe(false);
+  });
+
+  it('fails closed when the remote-only branch throws', async () => {
+    expect(
+      await resolveRuntimeKind({
+        pathname: '/',
+        available: async () => {
+          throw new Error('boom');
+        },
+        ...RO,
+      }),
+    ).toBe('remote');
+    expect(runtimeBlocked.get()).toBe(true);
+  });
+
+  it('leaves the old behaviour alone when the server is not remote-only', async () => {
+    const storage = memoryStorage({ [NEXT_RUNTIME_KEY]: 'webcontainer' });
+
+    expect(await resolveRuntimeKind({ pathname: '/', storage, available, remoteOnly: async () => false })).toBe(
+      'webcontainer',
+    );
+    expect(runtimeBlocked.get()).toBe(false);
   });
 });

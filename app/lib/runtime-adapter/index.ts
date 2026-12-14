@@ -1,4 +1,4 @@
-import { checkRemoteRuntime, resolveRuntimeKind, runtimeKind } from './choice';
+import { checkRemoteRuntime, resolveRuntimeKind, runtimeBlocked, runtimeKind } from './choice';
 import { createRemoteRuntime } from './remote';
 import type { Runtime } from './types';
 import { createWebContainerRuntime } from './webcontainer';
@@ -12,6 +12,11 @@ async function pickRuntime(): Promise<Runtime> {
 
   const kind = await resolveRuntimeKind();
   runtimeKind.set(kind);
+
+  // Remote-only with the service unreachable: stay pending (the UI shows the blocked state), never boot WebContainer.
+  if (runtimeBlocked.get()) {
+    return new Promise<Runtime>(() => undefined);
+  }
 
   if (kind === 'remote') {
     // Loaded lazily: useChatHistory imports this module. The sandbox key is random per project, not the chat id.

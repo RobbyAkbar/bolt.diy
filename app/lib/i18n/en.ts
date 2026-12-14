@@ -47,4 +47,5 @@ export const en: Record<string, string> = {
   'admin.audit.apply': 'Apply',
   'admin.audit.older': 'Older',
   'admin.audit.empty': 'No entries.',
+  'runtime.unreachable': 'The runtime service is unreachable. Contact your admin, then reload.',
 };

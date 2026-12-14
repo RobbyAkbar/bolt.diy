@@ -15,6 +15,9 @@ export const remoteRuntimeAvailable = atom(false);
 /** This project wants the Remote runtime but the service is unreachable, so it fell back to WebContainer. */
 export const remoteRuntimeMissing = atom(false);
 
+/** Remote-only edition and the runtime service is unreachable: nothing may boot, the UI shows a blocked state. */
+export const runtimeBlocked = atom(false);
+
 /** New projects (typed, starter templates, imported repos) inherit the runtime this page runs on. */
 export function withActiveRuntime(metadata: IChatMetadata | undefined): IChatMetadata | undefined {
   if (runtimeKind.get() !== 'remote') {
@@ -82,6 +85,16 @@ async function writeChatRuntimeToDb(urlId: string, kind: RuntimeKindChoice) {
   chatMetadata.set(metadata);
 }
 
+// Sticky: once the server said remote-only, a later null session (e.g. a failed refetch) must not re-enable WebContainer.
+let sawRemoteOnly = false;
+
+async function remoteOnlyFromSession(): Promise<boolean> {
+  const { loadSession } = await import('~/lib/stores/session');
+  sawRemoteOnly ||= (await loadSession())?.runtimeMode === 'remote-only';
+
+  return sawRemoteOnly;
+}
+
 const storageOrUndefined = () => {
   try {
     return globalThis.localStorage;
@@ -95,13 +108,39 @@ export async function resolveRuntimeKind({
   storage = storageOrUndefined(),
   readChatRuntime = readChatRuntimeFromDb,
   available = checkRemoteRuntime,
+  remoteOnly = remoteOnlyFromSession,
+  writeChatRuntime = writeChatRuntimeToDb,
 }: {
   pathname?: string;
   storage?: Storage;
   readChatRuntime?: (urlId: string) => Promise<'remote' | undefined>;
   available?: () => Promise<boolean>;
+  remoteOnly?: () => Promise<boolean>;
+  writeChatRuntime?: (urlId: string, kind: RuntimeKindChoice) => Promise<void>;
 } = {}): Promise<RuntimeKindChoice> {
   const chatUrlId = /^\/chat\/([^/]+)/.exec(pathname)?.[1];
+
+  if (await remoteOnly().catch(() => false)) {
+    // Fail closed: always 'remote'; an unreachable service (or any error) sets runtimeBlocked instead of falling back.
+    try {
+      if (chatUrlId) {
+        const urlId = decodeURIComponent(chatUrlId);
+
+        // Files are restored into the sandbox from chat history, same path as the runtime toggle.
+        if ((await readChatRuntime(urlId).catch(() => undefined)) !== 'remote') {
+          await writeChatRuntime(urlId, 'remote').catch(() => undefined);
+        }
+      }
+
+      runtimeBlocked.set(!(await available()));
+    } catch {
+      runtimeBlocked.set(true);
+    }
+
+    remoteRuntimeMissing.set(false);
+
+    return 'remote';
+  }
 
   const wanted = chatUrlId
     ? await readChatRuntime(decodeURIComponent(chatUrlId)).catch(() => undefined)

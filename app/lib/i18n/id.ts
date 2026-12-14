@@ -47,4 +47,5 @@ export const id: Record<string, string> = {
   'admin.audit.apply': 'Terapkan',
   'admin.audit.older': 'Lebih lama',
   'admin.audit.empty': 'Tidak ada catatan.',
+  'runtime.unreachable': 'Layanan runtime tidak terjangkau. Hubungi admin, lalu muat ulang.',
 };
