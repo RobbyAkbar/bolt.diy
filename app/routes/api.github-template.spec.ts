@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loader } from './api.github-template';
+import { STARTER_TEMPLATES } from '~/utils/constants';
 
 describe('GitHub template loader', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -34,5 +35,34 @@ describe('GitHub template loader', () => {
       2,
       'https://codeload.github.com/blueberry-llm/bolt-astro-basic-template/zip/refs/heads/main',
     );
+  });
+
+  it('rejects repos outside STARTER_TEMPLATES with 403 and makes no outbound fetch', async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await loader({
+      request: new Request('http://localhost/api/github-template?repo=acme/private-repo'),
+      context: {},
+    });
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'Unknown template repository' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('still processes repos from STARTER_TEMPLATES', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const repo = STARTER_TEMPLATES[0].githubRepo;
+
+    const res = await loader({
+      request: new Request(`http://localhost/api/github-template?repo=${encodeURIComponent(repo)}`),
+      context: {},
+    });
+
+    expect(res.status).not.toBe(403);
+    expect(fetchMock).toHaveBeenCalled();
   });
 });

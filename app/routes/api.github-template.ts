@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { STARTER_TEMPLATES } from '~/utils/constants';
 
 function decodeTextFile(bytes: Uint8Array): string | null {
   /*
@@ -299,6 +300,10 @@ export async function loader({ request, context }: { request: Request; context: 
 
   if (!repo) {
     return Response.json({ error: 'Repository name is required' }, { status: 400 });
+  }
+
+  if (!STARTER_TEMPLATES.some((t) => t.githubRepo === repo)) {
+    return Response.json({ error: 'Unknown template repository' }, { status: 403 });
   }
 
   try {
