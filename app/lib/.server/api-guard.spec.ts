@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { guardApiRequest } from './api-guard';
+import { guardApiRequest, normalizeApiPath } from './api-guard';
 
 const ON = { AUTH_USER_HEADER: 'X-Auth-User', ADMIN_USERS: 'robby' };
 
@@ -73,5 +73,35 @@ describe('guardApiRequest', () => {
   });
   it('malformed percent-encoding in path → 400', () => {
     expect(status(guardApiRequest(req('/api/%E0%A4%A', { user: 'erik' }), ON))).toBe(400);
+  });
+
+  it.each(['/api/update.data', '/api/mcp-update-config.data', '/api/system/_.data', '/api/system/diagnostics.data'])(
+    'single-fetch admin path %s: non-admin → 403, admin → null',
+    (path) => {
+      expect(status(guardApiRequest(req(path, { method: 'POST', user: 'erik' }), ON))).toBe(403);
+      expect(guardApiRequest(req(path, { method: 'POST', user: 'robby' }), ON)).toBeNull();
+    },
+  );
+  it('/api/models.data without identity → 401; /api/health.data → null', () => {
+    expect(status(guardApiRequest(req('/api/models.data'), ON))).toBe(401);
+    expect(guardApiRequest(req('/api/health.data'), ON)).toBeNull();
+  });
+  it('/API/Update.DATA: the router only strips a lowercase .data, so it is not a single-fetch URL → null', () => {
+    expect(guardApiRequest(req('/API/Update.DATA', { user: 'erik' }), ON)).toBeNull();
+  });
+});
+
+describe('normalizeApiPath', () => {
+  it.each([
+    ['/api/models', '/api/models'],
+    ['/api/update.data', '/api/update'],
+    ['/api/system/_.data', '/api/system'],
+    ['/api/update/', '/api/update'],
+    ['/API/%75pdate', '/api/update'],
+  ])('%s → %s', (input, expected) => {
+    expect(normalizeApiPath(input)).toBe(expected);
+  });
+  it('malformed percent-encoding → null', () => {
+    expect(normalizeApiPath('/api/%E0%A4%A')).toBeNull();
   });
 });

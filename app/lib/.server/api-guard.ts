@@ -4,6 +4,21 @@ import { isAllowedOrigin } from '~/lib/security';
 export const ADMIN_ONLY_PATHS = ['/api/mcp-update-config', '/api/system', '/api/git-info', '/api/update'];
 
 /*
+ * Mirrors react-router's getNormalizedPath (case-sensitive `/_.data` then `.data` suffix), so the guard
+ * and the router agree on the route a single-fetch URL reaches. Returns null on malformed percent-encoding.
+ */
+export function normalizeApiPath(pathname: string): string | null {
+  try {
+    const decoded = decodeURIComponent(pathname);
+    const stripped = decoded.endsWith('/_.data') ? decoded.replace(/_\.data$/, '') : decoded.replace(/\.data$/, '');
+
+    return stripped.toLowerCase().replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
+/*
  * Central gate for /api/* in server mode (AUTH_USER_HEADER set): requires the proxy identity,
  * rejects cross-origin writes and limits admin-only paths. Returns null to let the request through.
  */
@@ -14,11 +29,9 @@ export function guardApiRequest(request: Request, env: Record<string, unknown>):
     return null;
   }
 
-  let path: string;
+  const path = normalizeApiPath(new URL(request.url).pathname);
 
-  try {
-    path = decodeURIComponent(new URL(request.url).pathname).toLowerCase().replace(/\/+$/, '');
-  } catch {
+  if (path === null) {
     return Response.json({ error: 'Bad request' }, { status: 400 });
   }
 
