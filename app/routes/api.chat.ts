@@ -142,7 +142,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
         const processedMessages =
           chatMode === 'build'
             ? await mcpService.processToolInvocations(messages, writer, {
-                browserUseCloudEnabled: connectorEnabled?.browserUseCloud === true,
+                browserUseCloudEnabled: connectorEnabled?.browserUseCloud === true && grant.webTools,
                 disabledTools: Object.entries(body.toolEnabled ?? {})
                   .filter(([, enabled]) => !enabled)
                   .map(([toolName]) => toolName),
@@ -278,7 +278,8 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
         const mcpTools =
           chatMode === 'build'
             ? mcpService.getToolsWithoutExecute({
-                disabledServers: connectorEnabled?.browserUseCloud === true ? [] : ['browser-use-cloud'],
+                disabledServers:
+                  connectorEnabled?.browserUseCloud === true && grant.webTools ? [] : ['browser-use-cloud'],
                 disabledTools: Object.entries(body.toolEnabled ?? {})
                   .filter(([, enabled]) => !enabled)
                   .map(([toolName]) => toolName),
@@ -301,7 +302,10 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
         const projectTools =
           chatMode === 'build'
             ? Object.fromEntries(
-                getProjectToolNames(webSearchEnabled, runtime).map((name) => [name, projectToolDefinitions[name]]),
+                getProjectToolNames(webSearchEnabled && grant.webTools, runtime).map((name) => [
+                  name,
+                  projectToolDefinitions[name],
+                ]),
               )
             : {};
 

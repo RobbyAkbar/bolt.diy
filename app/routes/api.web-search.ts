@@ -1,5 +1,6 @@
 import type { ActionFunctionArgs } from 'react-router';
 import { z } from 'zod';
+import { getRequestPolicy, POLICY_MESSAGES, webToolsAllowed } from '~/lib/.server/org/model-policy';
 import { getTrustedClientIP } from '~/lib/security';
 import { validatePublicHttpUrl, webFetch, webSearch } from '~/lib/services/webTools.server';
 
@@ -126,6 +127,12 @@ function errorResponse(error: unknown): Response {
 export async function action({ request, context }: ActionFunctionArgs) {
   if (request.method !== 'POST') {
     return Response.json({ error: 'Method not allowed' }, { status: 405, headers: { Allow: 'POST' } });
+  }
+
+  const policy = await getRequestPolicy(request, context);
+
+  if (policy && !webToolsAllowed(policy.snapshot.policy)) {
+    return Response.json({ error: POLICY_MESSAGES.webToolsOff }, { status: 403 });
   }
 
   try {

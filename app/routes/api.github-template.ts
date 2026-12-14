@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { getRequestPolicy, POLICY_MESSAGES } from '~/lib/.server/org/model-policy';
 import { STARTER_TEMPLATES } from '~/utils/constants';
 
 function decodeTextFile(bytes: Uint8Array): string | null {
@@ -304,6 +305,12 @@ export async function loader({ request, context }: { request: Request; context: 
 
   if (!STARTER_TEMPLATES.some((t) => t.githubRepo === repo)) {
     return Response.json({ error: 'Unknown template repository' }, { status: 403 });
+  }
+
+  const policy = await getRequestPolicy(request, context);
+
+  if (policy?.snapshot.policy.noEgress) {
+    return Response.json({ error: POLICY_MESSAGES.templatesOff }, { status: 403 });
   }
 
   try {
