@@ -5,11 +5,8 @@ services:
   caddy:
     env_file: !override
       - ${AUTH_TEST_ENV_FILE:?run via deploy/auth/test/run.sh}
+    # The client and oauth2-proxy reach rakit.internal (/dex included) through the base file's network alias.
     ports: !reset []
-    networks:
-      default:
-        # Browser (client) and oauth2-proxy reach the app host, /dex included, through Caddy.
-        aliases: [rakit.internal]
 
   oauth2-proxy:
     env_file: !override
