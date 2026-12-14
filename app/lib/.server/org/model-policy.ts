@@ -229,8 +229,13 @@ export async function authorizeLlm(
     return toApiErrorResponse(error);
   }
 
+  const keys = await readOrgKeys(env.db, mk);
+
   for (const name of [main.provider, utility.provider]) {
-    if (snapshot.providers.find((p) => p.provider === name)?.keyUnreadable) {
+    const p = snapshot.providers.find((x) => x.provider === name);
+
+    // A stored key that did not decrypt is unreadable too: a missing apiKeys entry would fall back to the env key.
+    if (p?.keyUnreadable || (p?.hasKey && !keys[name])) {
       return toApiErrorResponse(
         new ApiError(POLICY_MESSAGES.keyUnreadable(name), { status: 503, code: 'llm_key_unreadable', provider: name }),
       );
@@ -254,7 +259,6 @@ export async function authorizeLlm(
   }
 
   const granted = snapshot.providers.filter((p) => p.enabled && (!policy.noEgress || p.dataLocation === 'local'));
-  const keys = await readOrgKeys(env.db, mk);
   const apiKeys: Record<string, string> = {};
   const providerSettings: Record<string, IProviderSetting> = {};
 

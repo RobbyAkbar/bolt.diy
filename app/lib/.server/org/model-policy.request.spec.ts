@@ -94,4 +94,23 @@ describe('authorizeLlm', () => {
     expect(res.status).toBe(503);
     expect(((await res.json()) as any).message).toBe(POLICY_MESSAGES.keyUnreadable('OpenAILike'));
   });
+
+  it('org key that fails to decrypt under a matching fingerprint → 503, never the env key', async () => {
+    await seedOrgLlm(kit.db);
+
+    // key_fp stays as is: only the ciphertext is corrupt, so the fingerprint check alone cannot catch it.
+    await kit.db
+      .prepare("UPDATE org_providers SET ciphertext = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAA' WHERE provider = 'OpenAILike'")
+      .run();
+
+    const res = (await authorizeLlm(req(asRole('developer')), kit.context, {
+      requested: { provider: 'OpenAILike', model: 'corp-coder' },
+      taskClass: 'agent',
+    })) as Response;
+
+    const body = await res.text();
+    expect(res.status).toBe(503);
+    expect(JSON.parse(body).message).toBe(POLICY_MESSAGES.keyUnreadable('OpenAILike'));
+    expect(body).not.toMatch(/sk-/);
+  });
 });
