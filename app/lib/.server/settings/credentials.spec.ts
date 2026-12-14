@@ -61,6 +61,16 @@ describe('getRequestCredentials', () => {
     });
   });
 
+  it('disabled account -> empty maps, not the cookie branch', async () => {
+    await db.prepare("UPDATE users SET status = 'disabled'").run();
+    expect(await getRequestCredentials(req({ 'X-Auth-User': 'ann' }), ctx)).toEqual({
+      apiKeys: {},
+      providerSettings: {},
+      serverMode: true,
+      keysOnAccount: false,
+    });
+  });
+
   it('no master key -> cookie keys, server provider settings', async () => {
     delete env.SECRETS_ENCRYPTION_KEY;
 

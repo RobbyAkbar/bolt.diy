@@ -21,14 +21,15 @@ export async function getRequestCredentials(request: Request, context: unknown):
   const env = await requireHistoryUser(request, ctx);
 
   if (env instanceof Response) {
-    return env.status === 401
-      ? { apiKeys: {}, providerSettings: {}, serverMode: true, keysOnAccount: false }
-      : {
+    // Only 404 means "not server mode"; 401 and 403 (disabled) get the empty result.
+    return env.status === 404
+      ? {
           apiKeys: getApiKeysFromCookie(cookieHeader),
           providerSettings: getProviderSettingsFromCookie(cookieHeader),
           serverMode: false,
           keysOnAccount: false,
-        };
+        }
+      : { apiKeys: {}, providerSettings: {}, serverMode: true, keysOnAccount: false };
   }
 
   const mk = await loadMasterKey(ctx);
