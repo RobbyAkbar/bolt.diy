@@ -1,3 +1,4 @@
+import { MockLanguageModelV4 } from 'ai/test';
 import { createStaticHandler } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { action as chatAction } from './api.chat';
@@ -143,6 +144,53 @@ describe('LLM routes enforce the org model policy', () => {
         provider: 'OpenAILike',
         model: 'corp-small',
         key_source: 'server',
+      });
+    });
+
+    it('a chat stream aborted mid-way still records a usage row', async () => {
+      const controller = new AbortController();
+
+      // The model emits one delta and then hangs until the request is aborted.
+      openAILike.spy.mockReturnValue(
+        new MockLanguageModelV4({
+          doStream: async ({ abortSignal }) => ({
+            stream: new ReadableStream({
+              start(c) {
+                c.enqueue({ type: 'text-start', id: 't' });
+                c.enqueue({ type: 'text-delta', id: 't', delta: 'partial' });
+                abortSignal?.addEventListener('abort', () => c.error(abortSignal.reason));
+              },
+            }),
+          }),
+        }) as any,
+      );
+
+      const res = (await queryRoute(
+        new Request('http://localhost/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...asRole('developer') },
+          body: JSON.stringify(chat('hi')),
+          signal: controller.signal,
+        }),
+        { requestContext: kit.context },
+      )) as Response;
+
+      const reader = res.body!.getReader();
+
+      let seen = '';
+
+      while (!seen.includes('partial')) {
+        seen += new TextDecoder().decode((await reader.read()).value);
+      }
+
+      controller.abort();
+      await reader.cancel().catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await Promise.all(kit.pending);
+
+      expect(await kit.db.prepare('SELECT endpoint, user_id FROM usage').first()).toEqual({
+        endpoint: 'chat',
+        user_id: await userIdOf(kit.db, 'dev1'),
       });
     });
 

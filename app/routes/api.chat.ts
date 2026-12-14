@@ -358,6 +358,25 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
         const mapStreamError = (error: unknown) =>
           toSafeStreamErrorMessage(recoveringAgent ? recovery.getError(error) : error);
 
+        const recordChatUsage = () =>
+          void trackUsage({
+            context,
+            request,
+            endpoint: 'chat',
+            provider: grant.provider,
+            model: grant.model,
+            apiKeys,
+            keySource: grant.keySource,
+            userId: grant.userId,
+            projectId: grant.projectId,
+            taskClass: grant.taskClass,
+            usage: {
+              inputTokens: cumulativeUsage.promptTokens,
+              outputTokens: cumulativeUsage.completionTokens,
+              totalTokens: cumulativeUsage.totalTokens,
+            },
+          });
+
         const options: Omit<StreamingOptions, 'messages'> = {
           supabaseConnection: supabase,
           system: getWebResearchInstructions({
@@ -439,6 +458,17 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
               }
             });
           },
+
+          // A stopped stream never reaches onEnd; the SDK reports only finished steps, not the in-flight one.
+          onAbort: ({ steps }) => {
+            for (const { usage } of steps) {
+              cumulativeUsage.completionTokens += usage.outputTokens || 0;
+              cumulativeUsage.promptTokens += usage.inputTokens || 0;
+              cumulativeUsage.totalTokens += usage.totalTokens || 0;
+            }
+
+            recordChatUsage();
+          },
           onEnd: async ({ text: content, finishReason, usage }) => {
             logger.debug('usage', JSON.stringify(usage));
 
@@ -449,23 +479,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
             }
 
             if (isFinalChatSegment(finishReason, responseSegments, MAX_RESPONSE_SEGMENTS)) {
-              void trackUsage({
-                context,
-                request,
-                endpoint: 'chat',
-                provider: grant.provider,
-                model: grant.model,
-                apiKeys,
-                keySource: grant.keySource,
-                userId: grant.userId,
-                projectId: grant.projectId,
-                taskClass: grant.taskClass,
-                usage: {
-                  inputTokens: cumulativeUsage.promptTokens,
-                  outputTokens: cumulativeUsage.completionTokens,
-                  totalTokens: cumulativeUsage.totalTokens,
-                },
-              });
+              recordChatUsage();
             }
 
             if (finishReason === 'error') {
