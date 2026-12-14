@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { addColumnIfMissing, migrate } from './migrations';
+import { addColumnIfMissing, migrate, MIGRATIONS } from './migrations';
 import { createTestD1 } from '~/lib/.server/usage/test-d1';
 
 const tables = async (db: D1Database) =>
@@ -40,6 +40,25 @@ describe('migrate', () => {
     expect(await db.prepare('SELECT id FROM users').first()).toEqual({ id: 'u1' });
   });
 
+  it('old DB whose chats table predates messages_key: row intact, column added', async () => {
+    const db = createTestD1();
+    await db
+      .prepare(
+        'CREATE TABLE chats (id TEXT PRIMARY KEY, user_id TEXT, url_id TEXT, description TEXT, metadata TEXT, messages TEXT, timestamp TEXT, revision INTEGER, import_key TEXT, updated_at TEXT)',
+      )
+      .run();
+    await db.prepare("INSERT INTO chats (id, user_id, messages) VALUES ('c1', 'u1', '[]')").run();
+    await migrate(db);
+    expect(await db.prepare("SELECT id, user_id, messages FROM chats WHERE id = 'c1'").first()).toEqual({
+      id: 'c1',
+      user_id: 'u1',
+      messages: '[]',
+    });
+
+    const cols = (await db.prepare('PRAGMA table_info(chats)').all<{ name: string }>()).results.map((c) => c.name);
+    expect(cols).toContain('messages_key');
+  });
+
   it('called twice on the same instance: up runs only once', async () => {
     const up = vi.fn(async () => undefined);
     const db = createTestD1();
@@ -75,5 +94,68 @@ describe('addColumnIfMissing', () => {
     await db.prepare('CREATE TABLE t (id TEXT)').run();
     expect(await addColumnIfMissing(db, 't', 'x', 'TEXT')).toBe(true);
     expect(await addColumnIfMissing(db, 't', 'x', 'TEXT')).toBe(false);
+  });
+
+  it('returns false when a concurrent instance added the column first (duplicate column name)', async () => {
+    const db = createTestD1();
+    await db.prepare('CREATE TABLE t (id TEXT, x TEXT)').run();
+
+    let hidden = false;
+
+    const racing = {
+      prepare: (sql: string) => {
+        if (!hidden && sql.startsWith('PRAGMA table_info')) {
+          hidden = true;
+          return { all: async () => ({ results: [] }) };
+        }
+
+        return db.prepare(sql);
+      },
+    } as unknown as D1Database;
+    expect(await addColumnIfMissing(racing, 't', 'x', 'TEXT')).toBe(false);
+  });
+
+  it('other ALTER errors still propagate', async () => {
+    const db = createTestD1();
+    await expect(addColumnIfMissing(db, 'no_such_table', 'x', 'TEXT')).rejects.toThrow();
+  });
+});
+
+describe('migration 2 (org)', () => {
+  it('existing users become developer/manual; new users business/default', async () => {
+    const db = createTestD1();
+    await migrate(db, [MIGRATIONS[0]]);
+    await db.prepare("INSERT INTO users (id, created_at) VALUES ('old', '2026-11-01T00:00:00.000Z')").run();
+    await migrate(createSameDb(db));
+    await db.prepare("INSERT INTO users (id, created_at) VALUES ('new', '2026-12-14T00:00:00.000Z')").run();
+
+    const rows = (await db.prepare('SELECT id, role, role_source, status FROM users ORDER BY id').all()).results;
+    expect(rows).toEqual([
+      { id: 'new', role: 'business', role_source: 'default', status: 'active' },
+      { id: 'old', role: 'developer', role_source: 'manual', status: 'active' },
+    ]);
+  });
+
+  it('re-run after the version record is lost does not overwrite changed roles', async () => {
+    const db = createTestD1();
+    await migrate(db);
+    await db
+      .prepare("INSERT INTO users (id, created_at, role, role_source) VALUES ('a', 'x', 'admin', 'manual')")
+      .run();
+    await db.prepare('DELETE FROM schema_migrations WHERE version = 2').run();
+    await migrate(createSameDb(db));
+    expect(await db.prepare("SELECT role FROM users WHERE id = 'a'").first()).toEqual({ role: 'admin' });
+  });
+
+  it('role_mappings, org_settings, audit_log tables and audit indexes exist', async () => {
+    const db = createTestD1();
+    await migrate(db);
+    expect(await tables(db)).toEqual(expect.arrayContaining(['role_mappings', 'org_settings', 'audit_log']));
+
+    const idx = (
+      await db.prepare("SELECT name FROM sqlite_master WHERE type='index'").all<{ name: string }>()
+    ).results.map((r) => r.name);
+    expect(idx).toEqual(expect.arrayContaining(['audit_ts', 'audit_project']));
+    expect(await versions(db)).toContain(2);
   });
 });

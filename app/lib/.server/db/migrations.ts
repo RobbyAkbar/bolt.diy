@@ -16,7 +16,16 @@ export async function addColumnIfMissing(
     return false;
   }
 
-  await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`).run();
+  try {
+    await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`).run();
+  } catch (error) {
+    // A concurrent cold instance may have added the column between our check and the ALTER.
+    if (error instanceof Error && /duplicate column name/i.test(error.message)) {
+      return false;
+    }
+
+    throw error;
+  }
 
   return true;
 }
@@ -34,6 +43,14 @@ const BASELINE = [
   'CREATE INDEX IF NOT EXISTS idx_usage_user_ts ON usage(user, ts)',
 ];
 
+const ORG_DDL = [
+  'CREATE TABLE IF NOT EXISTS role_mappings (grp TEXT PRIMARY KEY, role TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS org_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor_id TEXT, actor_name TEXT, action TEXT NOT NULL, target_type TEXT, target_id TEXT, project_id TEXT, ip TEXT, detail TEXT)',
+  'CREATE INDEX IF NOT EXISTS audit_ts ON audit_log(ts)',
+  'CREATE INDEX IF NOT EXISTS audit_project ON audit_log(project_id, ts)',
+];
+
 export const MIGRATIONS: Migration[] = [
   {
     version: 1,
@@ -44,6 +61,27 @@ export const MIGRATIONS: Migration[] = [
       }
 
       await addColumnIfMissing(db, 'chats', 'messages_key', 'TEXT');
+    },
+  },
+  {
+    version: 2,
+    name: 'org',
+    up: async (db) => {
+      const added = await addColumnIfMissing(db, 'users', 'role', "TEXT NOT NULL DEFAULT 'business'");
+      await addColumnIfMissing(db, 'users', 'display_name', 'TEXT');
+      await addColumnIfMissing(db, 'users', 'email', 'TEXT');
+      await addColumnIfMissing(db, 'users', 'role_source', "TEXT NOT NULL DEFAULT 'default'");
+      await addColumnIfMissing(db, 'users', 'status', "TEXT NOT NULL DEFAULT 'active'");
+      await addColumnIfMissing(db, 'users', 'last_seen_at', 'TEXT');
+
+      // Only on first add: existing dogfood users are all IT staff; client installs start empty.
+      if (added) {
+        await db.prepare("UPDATE users SET role = 'developer', role_source = 'manual'").run();
+      }
+
+      for (const sql of ORG_DDL) {
+        await db.prepare(sql).run();
+      }
     },
   },
 ];
