@@ -1,5 +1,5 @@
 import { createStaticHandler, RouterContextProvider } from 'react-router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loader } from './api.mcp-check';
 import { migrate } from '~/lib/.server/db/migrations';
 import { createTestD1 } from '~/lib/.server/usage/test-d1';
@@ -45,6 +45,9 @@ async function get(env: Record<string, unknown>, user?: string, headers: Record<
 const ON = { AUTH_USER_HEADER: 'X-Auth-User', ADMIN_USERS: 'robby' };
 
 describe('/api/mcp-check', () => {
+  beforeEach(() => vi.stubEnv('AUTH_PROVIDER', '')); // readEnv falls back to process.env
+  afterEach(() => vi.unstubAllEnvs());
+
   it('server mode, non-admin → redacted entries', async () => {
     const { text, json } = await get(ON, 'erik');
 

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { guardApiRequest, guardApiUser, normalizeApiPath } from './api-guard';
 import { migrate } from '~/lib/.server/db/migrations';
 import { createTestD1 } from '~/lib/.server/usage/test-d1';
@@ -21,6 +21,7 @@ const req = (path: string, init: RequestInit & { user?: string; origin?: string 
 
 const status = (r: Response | null) => r?.status ?? null;
 
+beforeEach(() => vi.stubEnv('AUTH_PROVIDER', '')); // readEnv falls back to process.env
 afterEach(() => vi.unstubAllEnvs());
 
 describe('guardApiRequest', () => {

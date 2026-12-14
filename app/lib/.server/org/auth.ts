@@ -54,13 +54,13 @@ export async function requireUser(request: Request, context: UsageContext): Prom
 
   const db = context.cloudflare!.env!.USAGE_DB!;
   const blobs = context.cloudflare!.env!.HISTORY_BLOBS!;
-  const provider = readEnv(context, 'AUTH_PROVIDER')?.trim() || 'basic';
+  const provider = readEnv(context, 'AUTH_PROVIDER')?.trim().toLowerCase() || 'basic';
   const userId = await resolveUserId(db, provider, subject);
 
   const header = (name: string) => request.headers.get(name)?.trim() || null;
 
-  // A proxy that vouches for the subject only (basic) cannot be trusted for profile headers: clients can send them.
-  const trustProfile = provider !== 'basic';
+  // A proxy that vouches for the subject only (anything but oidc, fail closed) cannot be trusted for profile headers: clients can send them.
+  const trustProfile = provider === 'oidc';
   const name = (trustProfile && header('X-Auth-Name')) || subject;
   const email = trustProfile ? header('X-Auth-Email') : null;
 

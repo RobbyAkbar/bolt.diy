@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isServerMode, requireAdminPage, requireRole, requireUser, withUser, type OrgEnv } from './auth';
 import { migrate } from '~/lib/.server/db/migrations';
 import { requireLlmUser } from '~/lib/.server/usage/identity';
@@ -26,12 +26,16 @@ const set = (sql: string, ...v: unknown[]) =>
 
 const row = (id: string) => db.prepare('SELECT * FROM users WHERE id = ?').bind(id).first<any>();
 
+// readEnv falls back to process.env: keep the suite independent of the shell.
 beforeEach(async () => {
+  vi.stubEnv('AUTH_PROVIDER', '');
   db = createTestD1();
   await migrate(db);
   c = ctx();
   o = ctx({ AUTH_PROVIDER: 'oidc' });
 });
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe('requireUser', () => {
   it('not server mode -> 404; no header -> 401', async () => {
@@ -201,6 +205,35 @@ describe('profile headers are trusted only from an identity-provider proxy', () 
     await requireUser(as('erik'), c);
     expect(await db.prepare('SELECT provider FROM user_identities WHERE subject = ?').bind('erik').first()).toEqual({
       provider: 'basic',
+    });
+  });
+});
+
+describe('AUTH_PROVIDER is normalised and profile headers are trusted only for oidc', () => {
+  const spoof = { 'X-Auth-Groups': 'it-admins', 'X-Auth-Email': 'robby@corp.example' };
+
+  it.each(['Basic', ' BASIC ', 'basci', 'saml'])('AUTH_PROVIDER=%j ignores profile headers', async (provider) => {
+    await set("INSERT INTO role_mappings VALUES ('it-admins', 'admin')");
+
+    const context = ctx({ AUTH_PROVIDER: provider, ADMIN_USERS: 'robby@corp.example' });
+    const env = (await requireUser(as('mallory', spoof), context)) as OrgEnv;
+    expect(env.user).toMatchObject({ role: 'business', groups: [], email: null, name: 'mallory' });
+  });
+
+  it("AUTH_PROVIDER=' OIDC ' trusts the headers", async () => {
+    await set("INSERT INTO role_mappings VALUES ('it-admins', 'admin')");
+
+    const env = (await requireUser(as('sari', spoof), ctx({ AUTH_PROVIDER: ' OIDC ' }))) as OrgEnv;
+    expect(env.user).toMatchObject({ role: 'admin', groups: ['it-admins'], email: 'robby@corp.example' });
+  });
+
+  it('Basic, unset and basic are one identity space', async () => {
+    const ids = [ctx({ AUTH_PROVIDER: 'Basic' }), c, ctx({ AUTH_PROVIDER: 'basic' })].map(
+      async (context) => ((await requireUser(as('erik'), context)) as OrgEnv).userId,
+    );
+    expect(new Set(await Promise.all(ids)).size).toBe(1);
+    expect(await db.prepare('SELECT DISTINCT provider FROM user_identities').all()).toMatchObject({
+      results: [{ provider: 'basic' }],
     });
   });
 });
