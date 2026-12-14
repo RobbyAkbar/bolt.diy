@@ -96,9 +96,13 @@ async function handleProxyRequest(request: Request, path: string | undefined, co
     const url = new URL(request.url);
     const targetURL = `https://${domain}/${remainingPath}${url.search}`;
 
-    const allowed = (readEnv(context as Parameters<typeof readEnv>[0], 'GIT_PROXY_ALLOWED_HOSTS') ?? DEFAULT_GIT_HOSTS)
+    // Unset, empty or blank (e.g. empty compose interpolation) means the default list.
+    const configured = readEnv(context as Parameters<typeof readEnv>[0], 'GIT_PROXY_ALLOWED_HOSTS')?.trim();
+
+    const allowed = (configured || DEFAULT_GIT_HOSTS)
       .split(',')
-      .map((h) => h.trim().toLowerCase());
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean);
 
     if (!isAllowedGitHost(domain, allowed)) {
       return Response.json({ error: 'Host not allowed' }, { status: 403 });

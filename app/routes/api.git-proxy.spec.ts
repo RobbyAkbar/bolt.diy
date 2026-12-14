@@ -59,6 +59,22 @@ describe('/api/git-proxy', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('https://github.com/a/b.git/info/refs?service=git-upload-pack');
     expect(fetchMock.mock.calls[0][1].redirect).toBe('manual');
   });
+  it.each(['', '   '])('empty or blank GIT_PROXY_ALLOWED_HOSTS (%j) falls back to the default hosts', async (value) => {
+    const env = { GIT_PROXY_ALLOWED_HOSTS: value };
+    fetchMock.mockResolvedValueOnce(new Response('ok'));
+    expect((await get('/api/git-proxy/github.com/a/b', env)).status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect((await get('/api/git-proxy/evil.example/a/b', env)).status).toBe(403);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+  it('empty entries in GIT_PROXY_ALLOWED_HOSTS are ignored', async () => {
+    const env = { GIT_PROXY_ALLOWED_HOSTS: 'git.corp.local,,' };
+    fetchMock.mockResolvedValueOnce(new Response('ok'));
+    expect((await get('/api/git-proxy/git.corp.local/a/b', env)).status).toBe(200);
+    expect((await get('/api/git-proxy/github.com/a/b', env)).status).toBe(403);
+    expect((await get('/api/git-proxy//a/b', env)).status).not.toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
   it('GIT_PROXY_ALLOWED_HOSTS replaces the default list', async () => {
     const env = { GIT_PROXY_ALLOWED_HOSTS: 'git.corp.local' };
     expect((await get('/api/git-proxy/github.com/a/b', env)).status).toBe(403);
