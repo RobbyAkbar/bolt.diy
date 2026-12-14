@@ -197,6 +197,7 @@ export const ChatImpl = memo(
     // const _supabaseAlert = undefined;
     const { activeProviders, promptId, autoSelectTemplate, contextOptimizationEnabled } = useSettings();
     const llmPolicy = useLlmPolicy();
+    const orgProviders = useMemo(() => orgProviderList(llmPolicy, PROVIDER_LIST as ProviderInfo[]), [llmPolicy]);
 
     const smokeTestMode =
       import.meta.env.DEV && new URLSearchParams(window.location.search).get('smokeTest') === 'true';
@@ -1285,11 +1286,7 @@ export const ChatImpl = memo(
         setModel={handleModelChange}
         provider={provider}
         setProvider={handleProviderChange}
-        providerList={
-          smokeTestMode
-            ? [SMOKE_TEST_PROVIDER]
-            : (orgProviderList(llmPolicy, PROVIDER_LIST as ProviderInfo[]) ?? activeProviders)
-        }
+        providerList={smokeTestMode ? [SMOKE_TEST_PROVIDER] : (orgProviders ?? activeProviders)}
         handleInputChange={(e) => {
           onTextareaChange(e);
           debouncedCachePrompt(e);
