@@ -1,5 +1,5 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
-import { getRequestUser, type UsageContext } from '~/lib/.server/usage/identity';
+import { getRequestUser, requireLlmUser, type UsageContext } from '~/lib/.server/usage/identity';
 
 // Rate limiting store (in-memory for serverless environments)
 const rateLimitStore = new Map<string, { count: number; resetTime: number }>();
@@ -357,6 +357,14 @@ export function withSecurity<T extends (args: ActionFunctionArgs | LoaderFunctio
         status: 403,
         headers: createSecurityHeaders(request),
       });
+    }
+
+    if (options.requireAuth) {
+      const denied = requireLlmUser(request, args.context as UsageContext);
+
+      if (denied) {
+        return denied;
+      }
     }
 
     // Check allowed methods

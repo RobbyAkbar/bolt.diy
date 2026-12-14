@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { checkRateLimit, createSecurityHeaders, withSecurity } from './security';
 
 describe('security middleware', () => {
@@ -232,6 +232,36 @@ describe('security middleware', () => {
 
       expect(response.status).toBe(200);
       expect(response.headers.get('X-Frame-Options')).toBe('DENY');
+    });
+  });
+
+  describe('withSecurity requireAuth', () => {
+    const run = (env: Record<string, unknown>, headers: Record<string, string> = {}) => {
+      const handler = vi.fn(async () => new Response('ok'));
+
+      const res = withSecurity(handler, { requireAuth: true })({
+        request: new Request('https://example.com/api/thing', { method: 'POST', headers }),
+        context: { clientAddress: '10.0.1.1', cloudflare: { env } },
+        params: {},
+      } as never);
+
+      return { handler, res };
+    };
+
+    it('server mode without identity → 401, handler not called', async () => {
+      const { handler, res } = run({ AUTH_USER_HEADER: 'X-Auth-User' });
+      expect((await res).status).toBe(401);
+      expect(handler).not.toHaveBeenCalled();
+    });
+    it('server mode with identity → handler called', async () => {
+      const { handler, res } = run({ AUTH_USER_HEADER: 'X-Auth-User' }, { 'X-Auth-User': 'erik' });
+      expect((await res).status).toBe(200);
+      expect(handler).toHaveBeenCalled();
+    });
+    it('outside server mode → handler called', async () => {
+      const { handler, res } = run({});
+      expect((await res).status).toBe(200);
+      expect(handler).toHaveBeenCalled();
     });
   });
 });
