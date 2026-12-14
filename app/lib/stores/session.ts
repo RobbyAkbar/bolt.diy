@@ -13,22 +13,48 @@ export type Me = {
 
 export const sessionStore = atom<{ status: 'loading' | 'ready'; me: Me | null }>({ status: 'loading', me: null });
 
+/** The last load failed twice (network, non-OK or non-JSON): the session is unknown, which is not the same as "no session". */
+export const sessionLoadFailed = atom<boolean>(false);
+
 let pending: Promise<Me | null> | undefined;
 
-/** Fetches /api/me once per page load. Never rejects: any failure means "no session". */
-export function loadSession(): Promise<Me | null> {
-  pending ??= (async () => {
-    let me: Me | null = null;
+/** One attempt. `undefined` = failed; `null` = a valid "no session" answer (200 { userId: null }). */
+async function attempt(): Promise<Me | null | undefined> {
+  try {
+    const res = await fetch('/api/me');
 
-    try {
-      const res = await fetch('/api/me');
-      const body = res.ok ? ((await res.json()) as Partial<Me>) : null;
-      me = body?.userId ? (body as Me) : null;
-    } catch {
-      // me stays null
+    if (!res.ok) {
+      return undefined;
     }
 
+    const body = (await res.json()) as Partial<Me>;
+
+    return body?.userId ? (body as Me) : null;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Fetches /api/me once per page load (a failed load retries once and is not memoised). Never rejects:
+ * a failed load resolves null and sets `sessionLoadFailed`.
+ */
+export function loadSession(): Promise<Me | null> {
+  pending ??= (async () => {
+    let result = await attempt();
+
+    if (result === undefined) {
+      result = await attempt();
+    }
+
+    const me = result ?? null;
+
+    sessionLoadFailed.set(result === undefined);
     sessionStore.set({ status: 'ready', me });
+
+    if (result === undefined) {
+      pending = undefined;
+    }
 
     return me;
   })();

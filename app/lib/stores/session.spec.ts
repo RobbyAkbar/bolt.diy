@@ -53,6 +53,41 @@ describe('session store', () => {
     await expect(mod.loadSession()).resolves.toBeNull();
     expect(sessionOf(mod)).toEqual({ status: 'ready', me: null });
   });
+
+  it('retries once after a failed attempt and uses the second answer', async () => {
+    fetchMock.mockRejectedValueOnce(new Error('blip')).mockResolvedValueOnce(Response.json(me));
+
+    expect(await mod.loadSession()).toEqual(me);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(mod.sessionLoadFailed.get()).toBe(false);
+  });
+
+  it.each([
+    ['reject', () => fetchMock.mockRejectedValue(new Error('offline'))],
+    ['500', () => fetchMock.mockImplementation(async () => new Response('nope', { status: 500 }))],
+    ['non-JSON body', () => fetchMock.mockImplementation(async () => new Response('<html>', { status: 200 }))],
+  ])('both attempts failing (%s) -> null, ready, sessionLoadFailed, not memoised', async (_n, arrange) => {
+    arrange();
+
+    expect(await mod.loadSession()).toBeNull();
+    expect(sessionOf(mod)).toEqual({ status: 'ready', me: null });
+    expect(mod.sessionLoadFailed.get()).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue(Response.json(me));
+    expect(await mod.loadSession()).toEqual(me);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(mod.sessionLoadFailed.get()).toBe(false);
+    expect(sessionOf(mod)).toEqual({ status: 'ready', me });
+  });
+
+  it('a 200 { userId: null } is a success: one fetch, no failure flag', async () => {
+    fetchMock.mockResolvedValue(Response.json({ userId: null }));
+    expect(await mod.loadSession()).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(mod.sessionLoadFailed.get()).toBe(false);
+  });
 });
 
 const sessionOf = (m: typeof mod) => m.sessionStore.get();

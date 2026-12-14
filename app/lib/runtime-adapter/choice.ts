@@ -85,14 +85,16 @@ async function writeChatRuntimeToDb(urlId: string, kind: RuntimeKindChoice) {
   chatMetadata.set(metadata);
 }
 
-// Sticky: once the server said remote-only, a later null session (e.g. a failed refetch) must not re-enable WebContainer.
-let sawRemoteOnly = false;
-
+// Throws when the session is unknown (load failed): that must never be read as "hybrid".
 async function remoteOnlyFromSession(): Promise<boolean> {
-  const { loadSession } = await import('~/lib/stores/session');
-  sawRemoteOnly ||= (await loadSession())?.runtimeMode === 'remote-only';
+  const { loadSession, sessionLoadFailed } = await import('~/lib/stores/session');
+  const me = await loadSession();
 
-  return sawRemoteOnly;
+  if (sessionLoadFailed.get()) {
+    throw new Error('Session unknown');
+  }
+
+  return me?.runtimeMode === 'remote-only';
 }
 
 const storageOrUndefined = () => {
@@ -120,7 +122,19 @@ export async function resolveRuntimeKind({
 } = {}): Promise<RuntimeKindChoice> {
   const chatUrlId = /^\/chat\/([^/]+)/.exec(pathname)?.[1];
 
-  if (await remoteOnly().catch(() => false)) {
+  let remoteOnlyEdition: boolean;
+
+  try {
+    remoteOnlyEdition = await remoteOnly();
+  } catch {
+    // Session unknown: fail closed, touch neither chat metadata nor storage.
+    runtimeBlocked.set(true);
+    remoteRuntimeMissing.set(false);
+
+    return 'remote';
+  }
+
+  if (remoteOnlyEdition) {
     // Fail closed: always 'remote'; an unreachable service (or any error) sets runtimeBlocked instead of falling back.
     try {
       if (chatUrlId) {
@@ -141,6 +155,8 @@ export async function resolveRuntimeKind({
 
     return 'remote';
   }
+
+  runtimeBlocked.set(false);
 
   const wanted = chatUrlId
     ? await readChatRuntime(decodeURIComponent(chatUrlId)).catch(() => undefined)

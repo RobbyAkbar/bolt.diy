@@ -12,6 +12,12 @@ function memoryStorage(initial: Record<string, string> = {}) {
   } as unknown as Storage & { data: Map<string, string> };
 }
 
+// The default remoteOnly reads the session; a failing fetch in tests must not mean "session unknown".
+vi.mock('~/lib/stores/session', () => ({
+  loadSession: vi.fn(async () => null),
+  sessionLoadFailed: { get: () => false },
+}));
+
 const available = async () => true;
 
 describe('resolveRuntimeKind', () => {
@@ -210,5 +216,47 @@ describe('remote-only edition', () => {
       'webcontainer',
     );
     expect(runtimeBlocked.get()).toBe(false);
+  });
+
+  it('an unknown session (remoteOnly rejects) blocks and touches nothing', async () => {
+    const storage = memoryStorage({ [NEXT_RUNTIME_KEY]: 'webcontainer' });
+    const writeChatRuntime = vi.fn(async () => undefined);
+    const readChatRuntime = vi.fn(async () => undefined);
+
+    const unknown = async () => {
+      throw new Error('session unknown');
+    };
+
+    expect(await resolveRuntimeKind({ pathname: '/', storage, available, remoteOnly: unknown, writeChatRuntime })).toBe(
+      'remote',
+    );
+    expect(
+      await resolveRuntimeKind({
+        pathname: '/chat/abc',
+        storage,
+        available,
+        remoteOnly: unknown,
+        writeChatRuntime,
+        readChatRuntime,
+      }),
+    ).toBe('remote');
+    expect(runtimeBlocked.get()).toBe(true);
+    expect(writeChatRuntime).not.toHaveBeenCalled();
+    expect(readChatRuntime).not.toHaveBeenCalled();
+    expect(storage.data.get(NEXT_RUNTIME_KEY)).toBe('webcontainer');
+
+    expect(await resolveRuntimeKind({ pathname: '/', storage, available, remoteOnly: async () => false })).toBe(
+      'webcontainer',
+    );
+    expect(runtimeBlocked.get()).toBe(false);
+  });
+
+  it('the default remoteOnly blocks when the session load failed', async () => {
+    const session = await import('~/lib/stores/session');
+    vi.spyOn(session.sessionLoadFailed, 'get').mockReturnValue(true);
+
+    expect(await resolveRuntimeKind({ pathname: '/', storage: memoryStorage(), available })).toBe('remote');
+    expect(runtimeBlocked.get()).toBe(true);
+    vi.restoreAllMocks();
   });
 });
