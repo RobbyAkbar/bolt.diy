@@ -35,7 +35,7 @@ export function guardApiRequest(request: Request, env: Record<string, unknown>):
     return Response.json({ error: 'Bad request' }, { status: 400 });
   }
 
-  if (!(path === '/api' || path.startsWith('/api/')) || path === '/api/health' || request.method === 'OPTIONS') {
+  if (!(path === '/api' || path.startsWith('/api/')) || path === '/api/health') {
     return null;
   }
 
@@ -45,7 +45,7 @@ export function guardApiRequest(request: Request, env: Record<string, unknown>):
     return Response.json({ error: 'Authentication required' }, { status: 401 });
   }
 
-  const isWrite = request.method !== 'GET' && request.method !== 'HEAD';
+  const isWrite = !['GET', 'HEAD', 'OPTIONS'].includes(request.method);
 
   if (isWrite && request.headers.has('origin') && !isAllowedOrigin(request)) {
     return Response.json({ error: 'Origin not allowed' }, { status: 403 });

@@ -38,8 +38,19 @@ describe('guardApiRequest', () => {
   it('with identity → null', () => {
     expect(guardApiRequest(req('/api/models', { user: 'erik' }), ON)).toBeNull();
   });
-  it('OPTIONS → null (preflight handled by the route)', () => {
-    expect(guardApiRequest(req('/api/chat', { method: 'OPTIONS' }), ON)).toBeNull();
+  it('OPTIONS is subject to the identity and admin rules, exempt only from the Origin rule', () => {
+    expect(status(guardApiRequest(req('/api/models', { method: 'OPTIONS' }), ON))).toBe(401);
+    expect(status(guardApiRequest(req('/api/system/diagnostics', { method: 'OPTIONS', user: 'erik' }), ON))).toBe(403);
+    expect(guardApiRequest(req('/api/system/diagnostics', { method: 'OPTIONS', user: 'robby' }), ON)).toBeNull();
+    expect(
+      guardApiRequest(req('/api/chat', { method: 'OPTIONS', user: 'erik', origin: 'https://evil.example' }), ON),
+    ).toBeNull();
+    expect(guardApiRequest(req('/api/health', { method: 'OPTIONS' }), ON)).toBeNull();
+  });
+  it('POST with Origin "null" → 403', () => {
+    expect(status(guardApiRequest(req('/api/enhancer', { method: 'POST', user: 'erik', origin: 'null' }), ON))).toBe(
+      403,
+    );
   });
   it('POST with foreign Origin → 403; without Origin → null; GET with foreign Origin → null', () => {
     expect(
