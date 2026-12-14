@@ -21,7 +21,9 @@ headers Caddy sets: `X-Auth-User`, `X-Auth-Email`, `X-Auth-Name`, `X-Auth-Groups
   (`services/runtime/host/setup-sandbox-host.sh`).
 - The example gets public ACME certificates. On-prem with a corporate CA: add `tls <cert.pem> <key.pem>`
   (or `tls { ca <ACME directory URL> }` if the CA speaks ACME) to the app host, and set
-  `OAUTH2_PROXY_PROVIDER_CA_FILES` in `.env.auth` to the CA file mounted into oauth2-proxy. On-demand TLS for
+  `OAUTH2_PROXY_PROVIDER_CA_FILES` in `.env.auth` to the CA file's path inside oauth2-proxy. The compose file
+  does not mount it: add that volume to `oauth2-proxy` yourself, for example in the override file shown under
+  "Use the corporate OIDC provider directly". On-demand TLS for
   previews and deployed apps will not work there; use wildcard certificates for `*.<app host>` and
   `*.<apps domain>` instead.
 
@@ -101,7 +103,10 @@ secrets and sandboxes belong to that id. The pinned Dex gives static users no `p
 ids this way:
 
 1. One Dex static user per old account, with the **old username as its `email`** (lower case: Dex cannot sign
-   in a static email that has capitals) and the old bcrypt hash; users sign in with that username:
+   in a static email that has capitals) and the old bcrypt hash; users sign in with that username.
+   Stored user ids are case-sensitive, so a legacy username that contains capital letters cannot keep its id in
+   this mode: check the existing usernames first, and treat such a user as a new user or migrate their data
+   before switching.
 
    ```yaml
    staticPasswords:
@@ -127,6 +132,8 @@ removed from a group keeps access, and the old role, for up to 7 days; group cha
 To cut someone off at once, use **Disable** in `/admin/users`. To shorten the window, set
 `OAUTH2_PROXY_COOKIE_EXPIRE` (for example `12h`) in `.env.auth`; `OAUTH2_PROXY_COOKIE_REFRESH` re-checks the
 user with the IdP more often but needs a refresh token (with Dex: `offline_access` in `OAUTH2_PROXY_SCOPE`).
+The scope is set under `environment:` in `docker-compose.auth.yaml`, so a value in `.env.auth` is ignored;
+override it in a third compose file as shown under "Use the corporate OIDC provider directly".
 
 ## Security notes
 
