@@ -12,13 +12,26 @@ headers Caddy sets: `X-Auth-User`, `X-Auth-Email`, `X-Auth-Name`, `X-Auth-Groups
 | `.env.example` | secrets for oauth2-proxy and Dex (copy to `.env.auth`) |
 | `test/run.sh` | integration test (isolated stack, no host ports): `bash deploy/auth/test/run.sh` |
 
+## Prerequisites
+
+- `.env.local` exists in the repository root (the base `docker-compose.yaml` loads it; it may be empty).
+- `.env.runtime` in the repository root holds `RUNTIME_PROXY_SECRET=<at least 32 characters>`
+  (`openssl rand -hex 32`). Without it the runtime refuses to start and Caddy forwards an empty secret.
+- `--profile production` also starts the runtime, which needs the sandbox host set up first
+  (`services/runtime/host/setup-sandbox-host.sh`).
+- The example gets public ACME certificates. On-prem with a corporate CA: add `tls <cert.pem> <key.pem>`
+  (or `tls { ca <ACME directory URL> }` if the CA speaks ACME) to the app host, and set
+  `OAUTH2_PROXY_PROVIDER_CA_FILES` in `.env.auth` to the CA file mounted into oauth2-proxy. On-demand TLS for
+  previews and deployed apps will not work there; use wildcard certificates for `*.<app host>` and
+  `*.<apps domain>` instead.
+
 ## Configure
 
 1. In the root `.env` (read by the app and by compose):
 
    ```
    RUNTIME_PREVIEW_DOMAIN=rakit.example.com      # the app host; previews are p-<id>-<port>.<this host>
-   RUNTIME_APPS_DOMAIN=apps.example.com          # deployed apps
+   RUNTIME_APPS_DOMAIN=apps.example.com          # deployed apps (required, no default)
    VITE_PUBLIC_APP_URL=https://rakit.example.com
    AUTH_USER_HEADER=X-Auth-User
    AUTH_PROVIDER=oidc                            # trust X-Auth-Email / -Name / -Groups too
@@ -44,6 +57,11 @@ Sign in with the static Dex login (`DEX_ADMIN_EMAIL` and its password). Because 
 
 ## Switch to LDAP / Active Directory
 
+**Switching the identity source changes every user id.** `X-Auth-User` is the OIDC `sub`, which Dex derives
+from the connector id, and a corporate IdP issues its own subjects; so going static → LDAP or Dex → corporate
+OIDC gives everyone a new id and orphans their chats, encrypted keys and sandboxes. Pick the source before
+users start working, or plan a data migration.
+
 Uncomment the block between `BEGIN LDAP` and `END LDAP` in `dex.example.yaml` and set the `LDAP_*`
 variables in `.env.auth` (Active Directory: `sAMAccountName` and `(objectClass=group)`, see the comments).
 Keep or delete the static login. Use LDAPS (`:636`) in production.
@@ -53,10 +71,62 @@ Keep or delete the static login. Use LDAPS (`:636`) in production.
 
 ## Use the corporate OIDC provider directly (no Dex)
 
-Register a client at your IdP with redirect URI `https://<app host>/oauth2/callback`, then override
-oauth2-proxy: `OAUTH2_PROXY_OIDC_ISSUER_URL`, `OAUTH2_PROXY_CLIENT_ID`, `OAUTH2_PROXY_CLIENT_SECRET`, and
-`OAUTH2_PROXY_OIDC_GROUPS_CLAIM` if the claim is not `groups`. Drop the `dex` service and the `/dex/*` route.
-The claim must contain group **names** (Entra ID sends object IDs unless configured to emit names).
+Register a client at your IdP with redirect URI `https://<app host>/oauth2/callback` and put its secret in
+`.env.auth` as `OAUTH2_PROXY_CLIENT_SECRET`. The issuer, client id, scope and groups claim are set under
+`environment:` in `docker-compose.auth.yaml`, which wins over `.env.auth`, so override them in a third compose
+file (keep it out of git) and add `-f deploy/auth/docker-compose.oidc.yaml` to the start command:
+
+```yaml
+# deploy/auth/docker-compose.oidc.yaml
+services:
+  oauth2-proxy:
+    environment:
+      OAUTH2_PROXY_OIDC_ISSUER_URL: https://login.corp.example/realms/corp
+      OAUTH2_PROXY_CLIENT_ID: rakit
+      OAUTH2_PROXY_SCOPE: openid profile email # add your IdP's groups scope, if it has one
+      OAUTH2_PROXY_OIDC_GROUPS_CLAIM: groups
+    depends_on: !reset [] # dex no longer runs
+  dex:
+    profiles: !override [disabled] # never started with --profile production
+```
+
+The `/dex/*` route in the Caddyfile then answers 502 and can be deleted. Some IdPs reject the `groups` scope,
+hence the override. The claim must contain group **names** (Entra ID sends object IDs unless configured to
+emit names).
+
+## Migrating from basic auth without changing user ids
+
+With Caddy `basic_auth`, `X-Auth-User` was the basic-auth username (for example `robby`), and existing chats,
+secrets and sandboxes belong to that id. The pinned Dex gives static users no `preferred_username`, so keep the
+ids this way:
+
+1. One Dex static user per old account, with the **old username as its `email`** (lower case: Dex cannot sign
+   in a static email that has capitals) and the old bcrypt hash; users sign in with that username:
+
+   ```yaml
+   staticPasswords:
+     - email: robby
+       hash: '$2a$14$...'   # the hash from the old basic_auth block
+       username: robby
+       userID: <a new UUID>
+   ```
+
+2. Root `.env`: `AUTH_USER_SOURCE_HEADER=X-Auth-Request-Email` (Caddy then copies the email into
+   `X-Auth-User`), `AUTH_USER_HEADER=X-Auth-User`, and keep **`AUTH_PROVIDER=basic`**.
+   `ADMIN_USERS` lists the old usernames.
+
+In this mode the app gets no display name, email or groups (`X-Auth-Email`, `-Name`, `-Groups` are ignored or
+not sent), so group roles do not apply. The id must be unique per user and controlled by the admin: Dex static
+emails are, but **never add an LDAP or other connector in this mode**, because its users choose or share the
+email that would become their `X-Auth-User`. `bash deploy/auth/test/run.sh` (assertion 12) exercises it.
+
+## Revocation
+
+Sessions last `cookie_expire` (168 h by default) and are not refreshed, so a user disabled in the directory or
+removed from a group keeps access, and the old role, for up to 7 days; group changes apply at the next login.
+To cut someone off at once, use **Disable** in `/admin/users`. To shorten the window, set
+`OAUTH2_PROXY_COOKIE_EXPIRE` (for example `12h`) in `.env.auth`; `OAUTH2_PROXY_COOKIE_REFRESH` re-checks the
+user with the IdP more often but needs a refresh token (with Dex: `offline_access` in `OAUTH2_PROXY_SCOPE`).
 
 ## Security notes
 
@@ -72,3 +142,12 @@ The claim must contain group **names** (Entra ID sends object IDs unless configu
   and never set a cookie domain: previews are sibling subdomains running user code, and the prefix is what stops
   them from planting a session cookie for the app host (session fixation).
 - After login, `rd` is not URL-encoded: a deep link whose query contains `&` loses the part after it.
+- Never drop the header strip or move it out of the app host's `route`, and keep every `copy_headers` target
+  under `X-Auth-*`: Caddy 2.10 `copy_headers` only sets a header when oauth2-proxy returns it and never deletes a
+  client-sent one, so for a user without groups (or a static user, who has no name) the strip is all that
+  stops a forged `X-Auth-Groups`.
+- LDAP: Dex treats every `mail` as verified and `ADMIN_USERS` matches emails, so users must not be able to edit
+  their own `mail` attribute.
+- LDAP: groups are matched by name, so point `groupSearch.baseDN` at an OU only directory admins control; a comma
+  in a group name splits it into several groups.
+- With an external IdP, `/oauth2/sign_out` ends the RakIT session only, not the IdP session.
