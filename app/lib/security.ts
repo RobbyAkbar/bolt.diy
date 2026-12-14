@@ -360,7 +360,7 @@ export function withSecurity<T extends (args: ActionFunctionArgs | LoaderFunctio
     }
 
     if (options.requireAuth) {
-      const denied = requireLlmUser(request, args.context as UsageContext);
+      const denied = await requireLlmUser(request, args.context as UsageContext);
 
       if (denied) {
         return denied;

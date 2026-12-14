@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { guardApiRequest, normalizeApiPath } from './api-guard';
+import { guardApiRequest, guardApiUser, normalizeApiPath } from './api-guard';
+import { migrate } from '~/lib/.server/db/migrations';
+import { createTestD1 } from '~/lib/.server/usage/test-d1';
 
 const ON = { AUTH_USER_HEADER: 'X-Auth-User', ADMIN_USERS: 'robby' };
 
@@ -114,5 +116,69 @@ describe('normalizeApiPath', () => {
   });
   it('malformed percent-encoding → null', () => {
     expect(normalizeApiPath('/api/%E0%A4%A')).toBeNull();
+  });
+});
+
+describe('guardApiUser', () => {
+  const setup = async () => {
+    const db = createTestD1();
+    await migrate(db);
+
+    return { db, ctx: { cloudflare: { env: { ...ON, USAGE_DB: db, HISTORY_BLOBS: {} as R2Bucket } } } };
+  };
+
+  it('disabled account -> 403 on a route that never calls requireUser itself', async () => {
+    const { db, ctx } = await setup();
+    expect(await guardApiUser(req('/api/models', { user: 'erik' }), ctx)).toBeNull();
+    await db.prepare("UPDATE users SET status = 'disabled'").run();
+    expect((await guardApiUser(req('/api/models', { user: 'erik' }), ctx))?.status).toBe(403);
+    expect((await guardApiUser(req('/api/models.data', { user: 'erik' }), ctx))?.status).toBe(403);
+  });
+
+  it('admin through a group (not in ADMIN_USERS) may use admin paths; developer may not', async () => {
+    const { db, ctx } = await setup();
+    await migrate(db);
+    await db.prepare("INSERT INTO role_mappings VALUES ('it-admins', 'admin'), ('devs', 'developer')").run();
+
+    const post = (user: string, groups?: string) =>
+      req('/api/mcp-update-config', { method: 'POST', user, headers: groups ? { 'X-Auth-Groups': groups } : {} });
+    expect(await guardApiUser(post('sari', 'it-admins'), ctx)).toBeNull();
+    expect((await guardApiUser(post('budi'), ctx))?.status).toBe(403);
+    expect((await guardApiUser(post('dev', 'devs'), ctx))?.status).toBe(403);
+    expect((await guardApiUser(req('/api/System/Diagnostics.data', { user: 'budi' }), ctx))?.status).toBe(403);
+  });
+
+  it('first stage does not refuse a group admin outside ADMIN_USERS when D1/R2 are present', () => {
+    const env = { ...ON, USAGE_DB: {}, HISTORY_BLOBS: {} };
+    expect(guardApiRequest(req('/api/mcp-update-config', { method: 'POST', user: 'sari' }), env)).toBeNull();
+    expect(status(guardApiRequest(req('/api/mcp-update-config', { method: 'POST', user: 'sari' }), ON))).toBe(403);
+  });
+
+  it('OPTIONS on an admin-only path as a non-admin -> 403', async () => {
+    const { ctx } = await setup();
+    expect((await guardApiUser(req('/api/system/diagnostics', { method: 'OPTIONS', user: 'erik' }), ctx))?.status).toBe(
+      403,
+    );
+  });
+
+  it('not server mode, outside /api, /api/health, /api/internal/x -> null without touching the DB', async () => {
+    const db = { prepare: vi.fn() } as unknown as D1Database;
+    const ctx = { cloudflare: { env: { ...ON, USAGE_DB: db, HISTORY_BLOBS: {} as R2Bucket } } };
+
+    for (const path of ['/chat/1', '/apix', '/api/health', '/api/internal/x', '/api/Internal/x.data']) {
+      expect(await guardApiUser(req(path, { user: 'erik' }), ctx)).toBeNull();
+    }
+
+    expect(await guardApiUser(req('/api/models', { user: 'erik' }), { cloudflare: { env: ON } })).toBeNull();
+    expect(
+      await guardApiUser(req('/api/models', { user: 'erik' }), { cloudflare: { env: { ...ON, USAGE_DB: db } } }),
+    ).toBeNull();
+    expect(db.prepare).not.toHaveBeenCalled();
+  });
+
+  it('missing identity -> 401, malformed path -> 400', async () => {
+    const { ctx } = await setup();
+    expect((await guardApiUser(req('/api/models'), ctx))?.status).toBe(401);
+    expect((await guardApiUser(req('/api/%E0%A4%A', { user: 'erik' }), ctx))?.status).toBe(400);
   });
 });

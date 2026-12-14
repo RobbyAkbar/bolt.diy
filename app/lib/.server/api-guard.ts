@@ -1,4 +1,5 @@
-import { getAuthHeaderName, getRequestUser, isAdmin } from '~/lib/.server/usage/identity';
+import { isServerMode, requireUser } from '~/lib/.server/org/auth';
+import { getAuthHeaderName, getRequestUser, isAdmin, type UsageContext } from '~/lib/.server/usage/identity';
 import { isAllowedOrigin } from '~/lib/security';
 
 export const ADMIN_ONLY_PATHS = ['/api/mcp-update-config', '/api/system', '/api/git-info', '/api/update'];
@@ -23,7 +24,7 @@ export function normalizeApiPath(pathname: string): string | null {
  * rejects cross-origin writes and limits admin-only paths. Returns null to let the request through.
  */
 export function guardApiRequest(request: Request, env: Record<string, unknown>): Response | null {
-  const context = { cloudflare: { env: env as Partial<Env> } };
+  const context: UsageContext = { cloudflare: { env: env as Partial<Env> } };
 
   if (!getAuthHeaderName(context)) {
     return null;
@@ -51,9 +52,40 @@ export function guardApiRequest(request: Request, env: Record<string, unknown>):
     return Response.json({ error: 'Origin not allowed' }, { status: 403 });
   }
 
-  if (ADMIN_ONLY_PATHS.some((p) => path === p || path.startsWith(`${p}/`)) && !isAdmin(user, context)) {
+  // With D1/R2 present, guardApiUser decides admin-only paths by role (group-mapped admins included).
+  if (!isServerMode(context) && isAdminOnly(path) && !isAdmin(user, context)) {
     return Response.json({ error: 'Forbidden' }, { status: 403 });
   }
 
   return null;
+}
+
+const isAdminOnly = (path: string) => ADMIN_ONLY_PATHS.some((p) => path === p || path.startsWith(`${p}/`));
+
+/*
+ * Second stage (server mode only): disabled accounts are refused on every /api/* route, and admin-only paths
+ * follow the `admin` role. Skips /api/health and /api/internal/* without touching the database.
+ */
+export async function guardApiUser(request: Request, context: UsageContext): Promise<Response | null> {
+  if (!isServerMode(context)) {
+    return null;
+  }
+
+  const path = normalizeApiPath(new URL(request.url).pathname);
+
+  if (path === null) {
+    return Response.json({ error: 'Bad request' }, { status: 400 });
+  }
+
+  if (!path.startsWith('/api/') || path === '/api/health' || path.startsWith('/api/internal/')) {
+    return null;
+  }
+
+  const env = await requireUser(request, context);
+
+  if (env instanceof Response) {
+    return env;
+  }
+
+  return isAdminOnly(path) && env.user.role !== 'admin' ? Response.json({ error: 'Forbidden' }, { status: 403 }) : null;
 }

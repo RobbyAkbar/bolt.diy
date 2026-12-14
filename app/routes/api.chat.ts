@@ -43,7 +43,7 @@ export const action = withSecurity(chatAction, {
 });
 
 async function chatAction({ context, request }: ActionFunctionArgs) {
-  const denied = requireLlmUser(request, context);
+  const denied = await requireLlmUser(request, context);
 
   if (denied) {
     return denied;

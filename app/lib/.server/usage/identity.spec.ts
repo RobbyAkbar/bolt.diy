@@ -24,19 +24,19 @@ describe('usage identity', () => {
   });
 
   it('whitespace header → requireLlmUser returns status 401', async () => {
-    const res = requireLlmUser(req('   '), on);
+    const res = await requireLlmUser(req('   '), on);
     expect(res?.status).toBe(401);
     expect(await res?.json()).toEqual({ error: 'Authentication required' });
-    expect(requireLlmUser(req(), on)?.status).toBe(401);
+    expect((await requireLlmUser(req(), on))?.status).toBe(401);
   });
 
-  it('feature off → requireLlmUser returns null', () => {
+  it('feature off → requireLlmUser returns null', async () => {
     vi.stubEnv('AUTH_USER_HEADER', '');
-    expect(requireLlmUser(req(), off)).toBeNull();
+    expect(await requireLlmUser(req(), off)).toBeNull();
   });
 
-  it('feature on → requireLlmUser lets an authenticated request through', () => {
-    expect(requireLlmUser(req('alice'), on)).toBeNull();
+  it('feature on → requireLlmUser lets an authenticated request through', async () => {
+    expect(await requireLlmUser(req('alice'), on)).toBeNull();
   });
 
   it('context env wins over process.env for AUTH_USER_HEADER', () => {

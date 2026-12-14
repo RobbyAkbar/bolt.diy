@@ -15,7 +15,7 @@ export async function action(args: ActionFunctionArgs) {
 }
 
 async function enhancerAction({ context, request }: ActionFunctionArgs) {
-  const denied = requireLlmUser(request, context);
+  const denied = await requireLlmUser(request, context);
 
   if (denied) {
     return denied;

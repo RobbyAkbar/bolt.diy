@@ -26,6 +26,9 @@ interface Env {
   AUTH_USER_HEADER?: string;
   SECRETS_ENCRYPTION_KEY?: string;
   ADMIN_USERS?: string;
+  AUTH_PROVIDER?: string;
+  AUTH_LOGOUT_URL?: string;
+  RAKIT_RUNTIME_MODE?: string;
   GIT_PROXY_ALLOWED_HOSTS?: string;
   MCP_ALLOW_STDIO?: string;
 }

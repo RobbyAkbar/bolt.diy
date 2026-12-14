@@ -1,3 +1,5 @@
+import { isServerMode, requireUser } from '~/lib/.server/org/auth';
+
 /*
  * Identity comes from the reverse proxy (Caddy basic_auth → X-Auth-User). The
  * header is only trusted when AUTH_USER_HEADER is configured, which must only
@@ -23,7 +25,12 @@ export function getRequestUser(request: Request, context: UsageContext): string 
   return header ? request.headers.get(header)?.trim() || null : null;
 }
 
-export function requireLlmUser(request: Request, context: UsageContext): Response | null {
+export async function requireLlmUser(request: Request, context: UsageContext): Promise<Response | null> {
+  if (isServerMode(context)) {
+    const env = await requireUser(request, context);
+    return env instanceof Response ? env : null;
+  }
+
   if (!getAuthHeaderName(context) || getRequestUser(request, context)) {
     return null;
   }

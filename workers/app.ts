@@ -1,4 +1,4 @@
-import { guardApiRequest } from '~/lib/.server/api-guard';
+import { guardApiRequest, guardApiUser } from '~/lib/.server/api-guard';
 import { createRequestHandler, RouterContextProvider, type ServerBuild } from 'react-router';
 
 declare global {
@@ -20,7 +20,8 @@ export default {
 
     context.cloudflare = { env, ctx };
 
-    const denied = guardApiRequest(request, env as unknown as Record<string, unknown>);
+    const denied =
+      guardApiRequest(request, env as unknown as Record<string, unknown>) ?? (await guardApiUser(request, context));
 
     if (denied) {
       return denied;

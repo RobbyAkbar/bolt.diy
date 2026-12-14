@@ -80,7 +80,7 @@ function validateTokenLimits(modelDetails: ModelInfo, requestedTokens: number): 
 }
 
 async function llmCallAction({ context, request }: ActionFunctionArgs) {
-  const denied = requireLlmUser(request, context);
+  const denied = await requireLlmUser(request, context);
 
   if (denied) {
     return denied;
