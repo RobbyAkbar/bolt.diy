@@ -37,7 +37,7 @@ export async function listUsers(db: D1Database): Promise<UserRow[]> {
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
 }
 
-/** `role` null = back to automatic (role_source 'default', recomputed on the user's next request). null result = unknown id. */
+/** `role` null = back to automatic (role 'business' + role_source 'default'; recomputed on the user's next request). null result = unknown id. */
 export async function setUserRole(
   db: D1Database,
   id: string,
@@ -53,7 +53,7 @@ export async function setUserRole(
 
   await db
     .prepare('UPDATE users SET role = ?, role_source = ? WHERE id = ?')
-    .bind(role ?? row.role, role ? 'manual' : 'default', id)
+    .bind(role ?? 'business', role ? 'manual' : 'default', id)
     .run();
 
   return { from: row.role, to: role };

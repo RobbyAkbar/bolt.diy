@@ -107,6 +107,36 @@ describe('requireUser', () => {
     expect(await row(userId)).toMatchObject({ role: 'developer', role_source: 'manual' });
   });
 
+  it('a manual role set between the read and the write survives', async () => {
+    await set("INSERT INTO role_mappings VALUES ('it-admins', 'admin')");
+
+    const { userId } = (await requireUser(as('sari'), o)) as OrgEnv;
+
+    // Injects the admin's PATCH right before the role UPDATE runs.
+    const racing = {
+      prepare: (sql: string) => {
+        const stmt: any = db.prepare(sql);
+
+        return !sql.includes('role = ?')
+          ? stmt
+          : {
+              bind: (...v: unknown[]) => ({
+                run: async () => {
+                  await set("UPDATE users SET role = 'developer', role_source = 'manual' WHERE id = ?", userId);
+                  return stmt.bind(...v).run();
+                },
+              }),
+            };
+      },
+    } as unknown as D1Database;
+    const res = (await requireUser(
+      as('sari', { 'X-Auth-Groups': 'it-admins' }),
+      ctx({ AUTH_PROVIDER: 'oidc', USAGE_DB: racing }),
+    )) as OrgEnv;
+    expect(res.user.role).toBe('admin');
+    expect(await row(userId)).toMatchObject({ role: 'developer', role_source: 'manual' });
+  });
+
   it('ADMIN_USERS beats a manual business row, without rewriting the manual row', async () => {
     const { userId } = (await requireUser(as('robby'), c)) as OrgEnv;
     await set("UPDATE users SET role = 'business', role_source = 'manual' WHERE id = ?", userId);

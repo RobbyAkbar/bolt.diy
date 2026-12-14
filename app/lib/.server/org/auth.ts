@@ -52,6 +52,14 @@ export function matchesAdminUsers(context: UsageContext, subject: string, email:
   );
 }
 
+/* Applies only if role_source is still what was read: a concurrent admin change (manual) is never reverted. */
+async function writeRole(db: D1Database, userId: string, stored: { role: Role; source: string }, read: string | null) {
+  await db
+    .prepare('UPDATE users SET role = ?, role_source = ? WHERE id = ? AND role_source IS ?')
+    .bind(stored.role, stored.source, userId, read)
+    .run();
+}
+
 /** 404 outside server mode · 401 without identity header · 403 `Account disabled`. */
 export async function requireUser(request: Request, context: UsageContext): Promise<OrgEnv | Response> {
   if (!isServerMode(context)) {
@@ -134,36 +142,42 @@ export async function requireUser(request: Request, context: UsageContext): Prom
 
   const now = new Date();
 
-  const changed =
-    row?.display_name !== name ||
-    row?.email !== email ||
-    row?.role !== stored.role ||
-    row?.role_source !== stored.source;
+  const roleChanged = row?.role !== stored.role || row?.role_source !== stored.source;
+  const changed = row?.display_name !== name || row?.email !== email || roleChanged;
 
   const stale = !row?.last_seen_at || now.getTime() - Date.parse(row.last_seen_at) > STALE_MS;
   const user: SessionUser = { userId, subject, name, email, role, groups };
 
   if (changed || stale) {
-    const set = 'SET display_name = ?, email = ?, role = ?, role_source = ?, last_seen_at = ?';
-    const values = [name, email, stored.role, stored.source, now.toISOString(), userId];
+    const profile = 'SET display_name = ?, email = ?, last_seen_at = ?';
+    const values = [name, email, now.toISOString(), userId];
 
     if (!row?.last_seen_at) {
       const first = await db
-        .prepare(`UPDATE users ${set} WHERE id = ? AND last_seen_at IS NULL`)
+        .prepare(`UPDATE users ${profile} WHERE id = ? AND last_seen_at IS NULL`)
         .bind(...values)
         .run();
 
       // Only the request whose UPDATE flips last_seen_at from NULL is the first login.
       if (first.meta.changes === 1) {
+        if (roleChanged) {
+          await writeRole(db, userId, stored, row?.role_source ?? null);
+        }
+
         await audit({ db, user }, request, { action: 'user.first_login', targetType: 'user', targetId: userId });
+
         return { db, blobs, userId, user };
       }
     }
 
     await db
-      .prepare(`UPDATE users ${set} WHERE id = ?`)
+      .prepare(`UPDATE users ${profile} WHERE id = ?`)
       .bind(...values)
       .run();
+
+    if (roleChanged) {
+      await writeRole(db, userId, stored, row?.role_source ?? null);
+    }
   }
 
   return { db, blobs, userId, user };

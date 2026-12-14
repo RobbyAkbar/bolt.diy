@@ -49,7 +49,7 @@ describe('setUserRole', () => {
     expect((await listUsers(db))[0]).toMatchObject({ role: 'developer', roleSource: 'manual' });
 
     expect(await setUserRole(db, 'u1', null)).toEqual({ from: 'developer', to: null });
-    expect((await listUsers(db))[0]).toMatchObject({ roleSource: 'default' });
+    expect((await listUsers(db))[0]).toMatchObject({ role: 'business', roleSource: 'default' });
 
     expect(await setUserRole(db, 'nope', 'admin')).toBeNull();
   });
