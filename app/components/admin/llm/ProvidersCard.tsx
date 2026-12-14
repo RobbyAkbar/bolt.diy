@@ -34,7 +34,7 @@ function ProviderForm({
 
   async function submit(keyField: { key?: string | null }) {
     const ok = await save('PUT', `/api/admin/llm/providers/${encodeURIComponent(name)}`, {
-      enabled,
+      enabled: enabled && !blocked,
       baseUrl: baseUrl.trim() || null,
       dataLocation,
       ...keyField,

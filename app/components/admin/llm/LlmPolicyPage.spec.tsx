@@ -108,6 +108,15 @@ describe('LlmPolicyPage', () => {
     expect(calls[1].body.key).toBeNull();
   });
 
+  it('with noEgress on, saving an enabled cloud provider sends it as disabled and keeps the key untouched', async () => {
+    state.policy.noEgress = true;
+    render(<LlmPolicyPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Simpan penyedia Anthropic' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body.enabled).toBe(false);
+    expect('key' in calls[0].body).toBe(false);
+  });
+
   it('default selects offer only allowed models', async () => {
     render(<LlmPolicyPage />);
     fireEvent.keyDown(await screen.findByLabelText('Model default: agen'), { key: 'ArrowDown' });
