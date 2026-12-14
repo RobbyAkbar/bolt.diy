@@ -42,6 +42,14 @@ services:
       - ./deploy/auth/test/ldap-seed.ldif:/container/service/slapd/assets/config/bootstrap/ldif/custom/50-seed.ldif:ro
     profiles: [production]
 
+  # Stands in for the runtime: strips /runtime so whoami's /echo WebSocket and header echo are reachable.
+  runtime-stub:
+    image: caddy:2.10.2-alpine
+    configs:
+      - source: runtime-stub
+        target: /etc/caddy/Caddyfile
+    profiles: [production]
+
   whoami:
     image: traefik/whoami:v1.11.0
     profiles: [production]
@@ -50,3 +58,11 @@ services:
     image: curlimages/curl:8.16.0
     entrypoint: ['sleep', 'infinity']
     profiles: [production]
+
+configs:
+  runtime-stub:
+    content: |
+      :80 {
+      	uri strip_prefix /runtime
+      	reverse_proxy whoami:80
+      }

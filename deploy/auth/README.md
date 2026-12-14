@@ -68,4 +68,7 @@ The claim must contain group **names** (Entra ID sends object IDs unless configu
   `BUG_REPORT_TRUSTED_IP_HEADER=x-real-ip`. **Known limitation:** the committed `docker-compose.yaml` does not
   forward that variable to the worker (it is not in the `app-prod` `printf` to `.dev.vars`), so audit rows
   currently have no IP even if you set it in `.env`.
+- The session cookie is `__Host-rakit_session` (CSRF: `__Host-rakit_session_csrf`). Keep the `__Host-` prefix
+  and never set a cookie domain: previews are sibling subdomains running user code, and the prefix is what stops
+  them from planting a session cookie for the app host (session fixation).
 - After login, `rd` is not URL-encoded: a deep link whose query contains `&` loses the part after it.

@@ -47,6 +47,9 @@ services:
       OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: 'true'
       # 'force' (the default) makes Dex show its consent screen on every login despite skipApprovalScreen.
       OAUTH2_PROXY_APPROVAL_PROMPT: auto
+      # __Host- makes browsers refuse a Domain= copy, so a preview (p-*.<app host>, user code) cannot plant a
+      # session or CSRF cookie (session fixation). Keep the prefix; never set OAUTH2_PROXY_COOKIE_DOMAINS.
+      OAUTH2_PROXY_COOKIE_NAME: __Host-rakit_session
       OAUTH2_PROXY_COOKIE_SECURE: 'true'
       OAUTH2_PROXY_COOKIE_HTTPONLY: 'true'
       OAUTH2_PROXY_COOKIE_SAMESITE: lax

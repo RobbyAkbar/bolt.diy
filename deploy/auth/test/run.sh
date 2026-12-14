@@ -2,7 +2,7 @@
 # Integration test for the SSO example in deploy/auth: Caddy (Caddyfile.example) + oauth2-proxy + Dex (LDAP),
 # with traefik/whoami standing in for the app so we can see exactly which headers reach it.
 # Runs an isolated compose project (rakit-auth-test), publishes no host ports, and always tears it down.
-# Exit 0 only when all six assertions pass.
+# Exit 0 only when every assertion passes.
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -34,7 +34,7 @@ cat >"$AUTH_TEST_ENV_FILE" <<EOF
 RUNTIME_PREVIEW_DOMAIN=$HOST
 RUNTIME_APPS_DOMAIN=apps.$HOST
 APP_UPSTREAM=whoami:80
-RUNTIME_UPSTREAM=whoami:80
+RUNTIME_UPSTREAM=runtime-stub:80
 RUNTIME_PROXY_SECRET=$RUNTIME_SECRET
 OAUTH2_PROXY_CLIENT_SECRET=test-only-$(rnd)
 OAUTH2_PROXY_COOKIE_SECRET=$(rnd)
@@ -90,10 +90,10 @@ check "2 GET /api/me without session -> 401" $? "$out"
 unauth=$(c -w '\n%{http_code}' "${FORGED[@]}" "https://$HOST/api/me")
 
 # Login as sari: / -> /oauth2/start -> Dex (connector chooser) -> LDAP form -> POST -> callback -> /.
-page=$(c -L "https://$HOST/")
+page=$(c -L -D /tmp/h-start "https://$HOST/")
 link=$(grep -o 'href="/dex/auth/ldap[^"]*"' <<<"$page" | head -1 | sed -e 's/^href="//' -e 's/"$//' -e 's/&amp;/\&/g' -e 's/&#43;/+/g')
 form=$(c -L -o /dev/null -w '%{url_effective}' "https://$HOST${link:-/dex/auth/ldap}")
-body=$(c -L --data-urlencode login=sari --data-urlencode password=sari-test-only-pw "$form")
+body=$(c -L -D /tmp/h-login --data-urlencode login=sari --data-urlencode password=sari-test-only-pw "$form")
 hdr() { grep -i "^$1:" <<<"$2" | head -1 | cut -d: -f2- | sed -e 's/^ *//' -e 's/\r$//'; }
 
 # 3. Identity reaches the app.
@@ -104,7 +104,7 @@ check "3 after login: X-Auth-User set, X-Auth-Email sari@corp.example, X-Auth-Gr
 
 # 4. Forged headers (any case) are stripped, with and without a session.
 forged=$(c "${FORGED[@]}" "https://$HOST/")
-runtime=$(c "${FORGED[@]}" "https://$HOST/runtime/health")
+runtime=$(c "${FORGED[@]}" "https://$HOST/runtime/sandboxes/x")
 ok=0
 [ "$(hdr X-Auth-Email "$forged")" = sari@corp.example ] || ok=1
 [ "$(hdr X-Auth-User "$forged")" = "$user" ] || ok=1
@@ -119,6 +119,25 @@ check "4 forged X-Auth-*/X-Rakit-*/X-Runtime-* never reach the upstream (session
 out=$(status "https://$HOST/api/internal/authorize")
 [ "${out%% *}" = 404 ]
 check "5 GET /api/internal/authorize -> 404" $? "$out"
+
+# 7. Session and CSRF cookies are __Host- (no Domain=, so a preview subdomain cannot plant them).
+cookies=$(dc exec -T client cat /tmp/h-start /tmp/h-login | grep -i '^set-cookie:' | tr -d '\r')
+ok=0
+grep -q '__Host-rakit_session=' <<<"$cookies" && grep -q '__Host-rakit_session_csrf=' <<<"$cookies" || ok=1
+while IFS= read -r line; do
+  [[ "$line" =~ ^[Ss]et-[Cc]ookie:\ __Host- ]] && [[ "$line" == *"; Secure"* ]] && [[ "$line" == *"; HttpOnly"* ]] \
+    && [[ "$line" == *"Path=/;"* ]] && ! grep -qi 'domain=' <<<"$line" || ok=1
+done <<<"$cookies"
+check "7 login cookies are __Host- prefixed, Secure, HttpOnly, Path=/, no Domain" $ok "$(cut -d';' -f1 <<<"$cookies" | cut -d= -f1 | tr '\n' ' ')"
+
+# 8. WebSocket upgrades on /runtime/* pass forward_auth with a session; without one they get 401.
+# A 101 leaves the socket open, so curl stops at --max-time; the status code is still written out.
+ws() { dc exec -T client curl -sk --http1.1 --max-time 3 -o /dev/null -w '%{http_code}' -H 'Connection: Upgrade' \
+  -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+  "$@" "https://$HOST/runtime/echo"; }
+with=$(ws -b /tmp/jar) without=$(ws)
+[ "$with" = 101 ] && [ "$without" = 401 ]
+check "8 WebSocket upgrade on /runtime/*: session -> 101, no session -> 401" $? "with=$with without=$without"
 
 # 6. Sign-out ends the session.
 c -o /dev/null "https://$HOST/oauth2/sign_out"

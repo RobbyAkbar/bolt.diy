@@ -27,6 +27,8 @@ dist-ssr
 /build
 .env.local
 .env
+.env.auth
+.env.runtime
 .dev.vars
 *.vars
 .wrangler
