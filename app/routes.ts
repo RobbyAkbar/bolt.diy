@@ -24,6 +24,7 @@ export default [
       { file: 'routes/admin.users.tsx', path: 'users' },
       { file: 'routes/admin.audit.tsx', path: 'audit' },
       { file: 'routes/admin.usage.tsx', path: 'usage' },
+      { file: 'routes/admin.models.tsx', path: 'models' },
     ],
   },
   { file: 'routes/well-known.chrome-devtools.ts', path: '/.well-known/appspecific/com.chrome.devtools.json' },

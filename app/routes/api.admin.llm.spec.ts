@@ -1,5 +1,6 @@
 import { createStaticHandler } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loader as modelsPageLoader } from './admin.models';
 import { action as llmAction, loader as llmLoader } from './api.admin.llm';
 import { action as modelsAction } from './api.admin.llm.models';
 import { action as providerAction } from './api.admin.llm.providers.$provider';
@@ -76,6 +77,36 @@ describe('admin llm api', () => {
     vi.stubEnv('AUTH_USER_HEADER', '');
 
     expect((await send(method, path, body, asRole('admin'), plain)).status).toBe(404);
+  });
+
+  it('loader /admin/models → 403 for a developer, 404 outside server mode', async () => {
+    const run = async (headers: Record<string, string>, context: unknown) => {
+      try {
+        return await modelsPageLoader({
+          request: new Request('http://localhost/admin/models', { headers }),
+          context,
+          params: {},
+        } as any);
+      } catch (error) {
+        if (error instanceof Response) {
+          return error;
+        }
+
+        throw error;
+      }
+    };
+
+    expect(await run(asRole('admin'), kit.context)).toBeNull();
+    expect(((await run(asRole('developer'), kit.context)) as Response).status).toBe(403);
+
+    const { AUTH_USER_HEADER: _omit, ...rest } = kit.env;
+
+    const plain = Object.assign(Object.create(Object.getPrototypeOf(kit.context)), kit.context, {
+      cloudflare: { env: rest, ctx: kit.context.cloudflare.ctx },
+    });
+    vi.stubEnv('AUTH_USER_HEADER', '');
+
+    expect(((await run(asRole('admin'), plain)) as Response).status).toBe(404);
   });
 
   it('GET returns the state, including the allowed models and known providers', async () => {
