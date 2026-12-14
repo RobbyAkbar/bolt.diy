@@ -1,4 +1,4 @@
-import { MockLanguageModelV4 } from 'ai/test';
+import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 import { createStaticHandler } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { action as chatAction } from './api.chat';
@@ -192,6 +192,53 @@ describe('LLM routes enforce the org model policy', () => {
         endpoint: 'chat',
         user_id: await userIdOf(kit.db, 'dev1'),
       });
+      expect(await kit.db.prepare('SELECT COUNT(*) AS n FROM usage').first()).toEqual({ n: 1 });
+    });
+
+    it('a stop during the continuation hand-off records one row with the first segment counted once', async () => {
+      const controller = new AbortController();
+
+      const usage = {
+        inputTokens: { total: 5, noCache: 5, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 3, reasoning: 0, text: 3 },
+      };
+
+      // Segment 1 ends on the token limit; the request is stopped while segment 2 is being set up.
+      const segment1 = new MockLanguageModelV4({
+        doStream: async () => ({
+          stream: simulateReadableStream({
+            chunks: [
+              { type: 'text-start' as const, id: 't' },
+              { type: 'text-delta' as const, id: 't', delta: 'part one' },
+              { type: 'text-end' as const, id: 't' },
+              { type: 'finish' as const, finishReason: { unified: 'length' as const, raw: 'length' }, usage },
+            ],
+          }),
+        }),
+      });
+      openAILike.spy.mockReturnValueOnce(segment1 as any).mockImplementation(() => {
+        controller.abort();
+        return segment1 as any;
+      });
+
+      const res = (await queryRoute(
+        new Request('http://localhost/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...asRole('developer') },
+          body: JSON.stringify(chat('hi')),
+          signal: controller.signal,
+        }),
+        { requestContext: kit.context },
+      )) as Response;
+
+      await res.text().catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await Promise.all(kit.pending);
+
+      expect(openAILike.spy).toHaveBeenCalledTimes(2);
+      expect(
+        (await kit.db.prepare('SELECT input_tokens, output_tokens, total_tokens FROM usage').all()).results,
+      ).toEqual([{ input_tokens: 5, output_tokens: 3, total_tokens: 8 }]);
     });
 
     it('quota at the limit → 429 on /api/chat before any model call', async () => {

@@ -358,7 +358,18 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
         const mapStreamError = (error: unknown) =>
           toSafeStreamErrorMessage(recoveringAgent ? recovery.getError(error) : error);
 
-        const recordChatUsage = () =>
+        // One usage row per request, whichever of onEnd / onAbort (in whichever segment) gets there first.
+        let usageRecorded = false;
+
+        // Segments (SDK calls) whose onEnd already added their usage, so their onAbort must not add it again.
+        const endedCalls = new Set<string>();
+
+        const recordChatUsage = () => {
+          if (usageRecorded) {
+            return;
+          }
+
+          usageRecorded = true;
           void trackUsage({
             context,
             request,
@@ -376,6 +387,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
               totalTokens: cumulativeUsage.totalTokens,
             },
           });
+        };
 
         const options: Omit<StreamingOptions, 'messages'> = {
           supabaseConnection: supabase,
@@ -460,8 +472,8 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           },
 
           // A stopped stream never reaches onEnd; the SDK reports only finished steps, not the in-flight one.
-          onAbort: ({ steps }) => {
-            for (const { usage } of steps) {
+          onAbort: ({ callId, steps }) => {
+            for (const { usage } of endedCalls.has(callId) ? [] : steps) {
               cumulativeUsage.completionTokens += usage.outputTokens || 0;
               cumulativeUsage.promptTokens += usage.inputTokens || 0;
               cumulativeUsage.totalTokens += usage.totalTokens || 0;
@@ -469,7 +481,8 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
             recordChatUsage();
           },
-          onEnd: async ({ text: content, finishReason, usage }) => {
+          onEnd: async ({ callId, text: content, finishReason, usage }) => {
+            endedCalls.add(callId);
             logger.debug('usage', JSON.stringify(usage));
 
             if (usage) {
