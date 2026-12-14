@@ -127,14 +127,16 @@ export default function AdminUsers() {
                     <td className={cell}>{t(u.status === 'active' ? 'admin.users.active' : 'admin.users.disabled')}</td>
                     <td className={cell}>{u.lastSeenAt ?? t('admin.users.never')}</td>
                     <td className={cell}>
-                      <button
-                        type="button"
-                        className={button}
-                        disabled={self || revalidator.state !== 'idle'}
-                        onClick={() => patch(u.id, { status: u.status === 'active' ? 'disabled' : 'active' })}
-                      >
-                        {t(u.status === 'active' ? 'admin.users.disable' : 'admin.users.enable')}
-                      </button>
+                      {!(u.bootstrapAdmin && u.status === 'active') && (
+                        <button
+                          type="button"
+                          className={button}
+                          disabled={self || revalidator.state !== 'idle'}
+                          onClick={() => patch(u.id, { status: u.status === 'active' ? 'disabled' : 'active' })}
+                        >
+                          {t(u.status === 'active' ? 'admin.users.disable' : 'admin.users.enable')}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 );

@@ -1,7 +1,8 @@
 import type { ActionFunctionArgs } from 'react-router';
 import { audit } from '~/lib/.server/org/audit';
-import { withUser } from '~/lib/.server/org/auth';
-import { setUserRole, setUserStatus } from '~/lib/.server/org/users';
+import { matchesAdminUsers, withUser } from '~/lib/.server/org/auth';
+import { listUsers, setUserRole, setUserStatus } from '~/lib/.server/org/users';
+import type { UsageContext } from '~/lib/.server/usage/identity';
 
 const fail = (error: string, status = 400) => Response.json({ error }, { status });
 const ROLES = ['admin', 'developer', 'business'] as const;
@@ -35,6 +36,15 @@ export async function action(args: ActionFunctionArgs) {
     // Compared against the effective identity (SessionUser.userId), as ADMIN_USERS admins are admin only there.
     if (id === env.user.userId) {
       return fail('You cannot demote or disable your own account');
+    }
+
+    // requireUser refuses a disabled account before the ADMIN_USERS override: disabling the break-glass list would lock it out.
+    if (status === 'disabled') {
+      const target = (await listUsers(env.db)).find((u) => u.id === id);
+
+      if (target && matchesAdminUsers(args.context as UsageContext, target.subject, target.email)) {
+        return fail('This account is listed in ADMIN_USERS and cannot be disabled here');
+      }
     }
 
     const user = { db: env.db, user: env.user };

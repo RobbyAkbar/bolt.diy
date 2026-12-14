@@ -157,6 +157,37 @@ describe('PATCH /api/admin/users/:id', () => {
     },
   );
 
+  describe('bootstrap admin (listed in ADMIN_USERS)', () => {
+    let bossId: string;
+
+    beforeEach(async () => {
+      env.ADMIN_USERS = 'robby,boss';
+      bossId = ((await requireUser(new Request('http://x/', { headers: { 'X-Auth-User': 'boss' } }), ctx())) as OrgEnv)
+        .userId;
+    });
+
+    it('cannot be disabled: 400, row unchanged, nothing audited', async () => {
+      const before = await auditCount();
+      const res = await patch(bossId, { status: 'disabled' });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({
+        error: 'This account is listed in ADMIN_USERS and cannot be disabled here',
+      });
+      expect(await db.prepare('SELECT status FROM users WHERE id = ?').bind(bossId).first()).toEqual({
+        status: 'active',
+      });
+      expect(await auditCount()).toBe(before);
+    });
+
+    it('a disabled one can be enabled', async () => {
+      await db.prepare("UPDATE users SET status = 'disabled' WHERE id = ?").bind(bossId).run();
+      expect((await patch(bossId, { status: 'active' })).status).toBe(200);
+      expect(await db.prepare('SELECT status FROM users WHERE id = ?').bind(bossId).first()).toEqual({
+        status: 'active',
+      });
+    });
+  });
+
   it('unknown id -> 404; body without role or status, unknown role, bad types, non-JSON -> 400', async () => {
     const before = await auditCount();
     expect((await patch('nope', { role: 'developer' })).status).toBe(404);
