@@ -30,6 +30,7 @@ export default function McpTab() {
   const settings = useMCPStore((state) => state.settings);
   const isInitialized = useMCPStore((state) => state.isInitialized);
   const serverTools = useMCPStore((state) => state.serverTools);
+  const managedByAdmin = useMCPStore((state) => state.managedByAdmin);
   const initialize = useMCPStore((state) => state.initialize);
   const updateSettings = useMCPStore((state) => state.updateSettings);
   const checkServersAvailabilities = useMCPStore((state) => state.checkServersAvailabilities);
@@ -161,6 +162,9 @@ export default function McpTab() {
         <h2 className="text-base font-medium text-bolt-elements-textPrimary mb-3">Configuration</h2>
 
         <div className="space-y-4">
+          {managedByAdmin && (
+            <p className="text-sm text-bolt-elements-textSecondary">MCP servers are managed by your administrator.</p>
+          )}
           <div>
             <label htmlFor="mcp-config" className="block text-sm text-bolt-elements-textSecondary mb-2">
               Configuration JSON
@@ -169,6 +173,7 @@ export default function McpTab() {
               id="mcp-config"
               value={mcpConfigText}
               onChange={(e) => setMCPConfigText(e.target.value)}
+              disabled={managedByAdmin}
               className={classNames(
                 'w-full px-3 py-2 rounded-lg text-sm font-mono h-72',
                 'bg-[#F8F8F8] dark:bg-[#1A1A1A]',
@@ -192,6 +197,7 @@ export default function McpTab() {
               max="20"
               value={maxLLMSteps}
               onChange={(e) => handleMaxLLMCallChange(e.target.value)}
+              disabled={managedByAdmin}
               className="w-full px-3 py-2 text-bolt-elements-textPrimary text-sm rounded-lg bg-white dark:bg-bolt-elements-background-depth-4 border border-bolt-elements-borderColor dark:border-bolt-elements-borderColor-dark focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
@@ -213,6 +219,7 @@ export default function McpTab() {
       <div className="flex flex-wrap justify-between gap-3 mt-6">
         <button
           onClick={handleLoadExample}
+          disabled={managedByAdmin}
           className="px-4 py-2 rounded-lg text-sm border border-bolt-elements-borderColor
                     bg-bolt-elements-background-depth-2 text-bolt-elements-textSecondary
                     hover:bg-bolt-elements-background-depth-3"
@@ -223,8 +230,8 @@ export default function McpTab() {
         <div className="flex gap-2">
           <button
             onClick={handleSave}
-            disabled={isSaving || !parsedConfig}
-            aria-disabled={isSaving || !parsedConfig}
+            disabled={isSaving || !parsedConfig || managedByAdmin}
+            aria-disabled={isSaving || !parsedConfig || managedByAdmin}
             className={classNames(
               'px-4 py-2 rounded-lg text-sm flex items-center gap-2',
               'bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent',

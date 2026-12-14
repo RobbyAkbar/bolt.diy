@@ -39,6 +39,7 @@ type Store = {
   serverTools: MCPServerTools;
   error: string | null;
   isUpdatingConfig: boolean;
+  managedByAdmin: boolean;
 };
 
 type Actions = {
@@ -56,6 +57,7 @@ export const useMCPStore = create<Store & Actions>((set, get) => ({
   serverTools: {},
   error: null,
   isUpdatingConfig: false,
+  managedByAdmin: false,
   initialize: async () => {
     if (get().isInitialized) {
       return;
@@ -165,6 +167,19 @@ async function updateServerConfig(config: MCPConfig) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(config),
   });
+
+  if (response.status === 403) {
+    // Non-admin in server mode: config is managed by the administrator, just show the server state.
+    useMCPStore.setState({ managedByAdmin: true });
+
+    const check = await fetch('/api/mcp-check', { method: 'GET' });
+
+    if (!check.ok) {
+      throw new Error(`Server responded with ${check.status}: ${check.statusText}`);
+    }
+
+    return (await check.json()) as MCPServerTools;
+  }
 
   if (!response.ok) {
     throw new Error(`Server responded with ${response.status}: ${response.statusText}`);

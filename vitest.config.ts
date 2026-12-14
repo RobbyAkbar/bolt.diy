@@ -56,6 +56,7 @@ const DOM_TESTS = [
   'app/lib/api/cookies.spec.ts',
   'app/lib/persistence/chatCache.spec.ts',
   'app/lib/services/importExportService.spec.ts',
+  'app/lib/stores/mcp.spec.ts',
   'app/lib/stores/previews.spec.ts',
   'app/lib/stores/userSettings.spec.ts',
 
