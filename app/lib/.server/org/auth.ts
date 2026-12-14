@@ -58,10 +58,13 @@ export async function requireUser(request: Request, context: UsageContext): Prom
   const userId = await resolveUserId(db, provider, subject);
 
   const header = (name: string) => request.headers.get(name)?.trim() || null;
-  const name = header('X-Auth-Name') ?? subject;
-  const email = header('X-Auth-Email');
 
-  const groups = (request.headers.get('X-Auth-Groups') ?? '')
+  // A proxy that vouches for the subject only (basic) cannot be trusted for profile headers: clients can send them.
+  const trustProfile = provider !== 'basic';
+  const name = (trustProfile && header('X-Auth-Name')) || subject;
+  const email = trustProfile ? header('X-Auth-Email') : null;
+
+  const groups = (trustProfile ? (request.headers.get('X-Auth-Groups') ?? '') : '')
     .split(',')
     .map((g) => g.trim())
     .filter(Boolean);
@@ -92,7 +95,8 @@ export async function requireUser(request: Request, context: UsageContext): Prom
     .map((a) => a.trim().toLowerCase())
     .filter(Boolean);
 
-  const isBootstrapAdmin = admins.includes(subject.toLowerCase()) || (!!email && admins.includes(email.toLowerCase()));
+  const isBootstrapAdmin =
+    admins.includes(subject.toLowerCase()) || (!!email && email.includes('@') && admins.includes(email.toLowerCase()));
 
   let role: Role = 'business';
   let source = 'default';
@@ -115,15 +119,11 @@ export async function requireUser(request: Request, context: UsageContext): Prom
     }
   }
 
-  // A manual row keeps its stored role/source; the bootstrap list only raises the effective role.
+  // The row keeps the role computed before the ADMIN_USERS override: that is an env var, not a stored fact.
   const stored = { role, source };
 
   if (isBootstrapAdmin) {
     role = 'admin';
-
-    if (source !== 'manual') {
-      stored.role = 'admin';
-    }
   }
 
   const now = new Date();

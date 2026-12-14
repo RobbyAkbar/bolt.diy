@@ -6,6 +6,7 @@ import { createTestD1 } from '~/lib/.server/usage/test-d1';
 
 let db: D1Database;
 let c: any;
+let o: any; // identity-provider proxy: profile headers honoured
 
 const ctx = (env: Record<string, unknown> = {}) => ({
   cloudflare: { env: { AUTH_USER_HEADER: 'X-Auth-User', USAGE_DB: db, HISTORY_BLOBS: {} as R2Bucket, ...env } },
@@ -29,6 +30,7 @@ beforeEach(async () => {
   db = createTestD1();
   await migrate(db);
   c = ctx();
+  o = ctx({ AUTH_PROVIDER: 'oidc' });
 });
 
 describe('requireUser', () => {
@@ -58,7 +60,7 @@ describe('requireUser', () => {
   it('header values are trimmed; groups drop empty pieces', async () => {
     const env = (await requireUser(
       as('  erik ', { 'X-Auth-Name': '  Erik K ', 'X-Auth-Email': ' e@x.io ', 'X-Auth-Groups': ' a , ,b,, ' }),
-      c,
+      o,
     )) as OrgEnv;
     expect(env.user).toMatchObject({ subject: 'erik', name: 'Erik K', email: 'e@x.io', groups: ['a', 'b'] });
   });
@@ -66,8 +68,10 @@ describe('requireUser', () => {
   it.each([
     ['robby', {}],
     ['x1', { 'X-Auth-Email': 'Robby@Corp.Example' }],
-  ])('ADMIN_USERS matches subject or email -> admin', async (subject, headers) => {
-    expect(await roleOf(subject, headers, ctx({ ADMIN_USERS: 'robby, robby@corp.example' }))).toBe('admin');
+  ])('ADMIN_USERS matches subject or (oidc) email -> admin', async (subject, headers) => {
+    expect(
+      await roleOf(subject, headers, ctx({ AUTH_PROVIDER: 'oidc', ADMIN_USERS: 'robby, robby@corp.example' })),
+    ).toBe('admin');
   });
 
   it('ADMIN_USERS is case-insensitive and trims entries; empty list makes nobody admin', async () => {
@@ -78,24 +82,24 @@ describe('requireUser', () => {
 
   it('group mapping: highest role wins; revoked group -> back to business', async () => {
     await set("INSERT INTO role_mappings VALUES ('devs', 'developer'), ('it-admins', 'admin')");
-    expect(await roleOf('sari', { 'X-Auth-Groups': 'staff, devs' })).toBe('developer');
-    expect(await roleOf('sari', { 'X-Auth-Groups': 'devs,it-admins' })).toBe('admin');
-    expect(await roleOf('sari', { 'X-Auth-Groups': 'staff' })).toBe('business');
+    expect(await roleOf('sari', { 'X-Auth-Groups': 'staff, devs' }, o)).toBe('developer');
+    expect(await roleOf('sari', { 'X-Auth-Groups': 'devs,it-admins' }, o)).toBe('admin');
+    expect(await roleOf('sari', { 'X-Auth-Groups': 'staff' }, o)).toBe('business');
   });
 
   it('group matching is exact: no substring or prefix match, LDAP DN pieces never match', async () => {
     await set("INSERT INTO role_mappings VALUES ('groups', 'admin'), ('dev', 'developer')");
-    expect(await roleOf('budi', { 'X-Auth-Groups': 'cn=dev,ou=groups,dc=corp' })).toBe('business');
-    expect(await roleOf('budi', { 'X-Auth-Groups': 'developers,mygroups,GROUPS' })).toBe('business');
-    expect(await roleOf('budi', { 'X-Auth-Groups': 'dev' })).toBe('developer');
+    expect(await roleOf('budi', { 'X-Auth-Groups': 'cn=dev,ou=groups,dc=corp' }, o)).toBe('business');
+    expect(await roleOf('budi', { 'X-Auth-Groups': 'developers,mygroups,GROUPS' }, o)).toBe('business');
+    expect(await roleOf('budi', { 'X-Auth-Groups': 'dev' }, o)).toBe('developer');
   });
 
   it('manual role is not overwritten by groups', async () => {
     await set("INSERT INTO role_mappings VALUES ('it-admins', 'admin')");
 
-    const { userId } = (await requireUser(as('sari'), c)) as OrgEnv;
+    const { userId } = (await requireUser(as('sari'), o)) as OrgEnv;
     await set("UPDATE users SET role = 'developer', role_source = 'manual' WHERE id = ?", userId);
-    expect(await roleOf('sari', { 'X-Auth-Groups': 'it-admins' })).toBe('developer');
+    expect(await roleOf('sari', { 'X-Auth-Groups': 'it-admins' }, o)).toBe('developer');
     expect(await row(userId)).toMatchObject({ role: 'developer', role_source: 'manual' });
   });
 
@@ -112,7 +116,7 @@ describe('requireUser', () => {
     expect(await roleOf('sari')).toBe('business');
     await set("INSERT INTO role_mappings VALUES ('g', 'root')");
     await set("UPDATE users SET role_source = 'default' WHERE id = ?", userId);
-    expect(await roleOf('sari', { 'X-Auth-Groups': 'g' })).toBe('business');
+    expect(await roleOf('sari', { 'X-Auth-Groups': 'g' }, o)).toBe('business');
   });
 
   it('disabled -> 403 Account disabled, even for an ADMIN_USERS subject', async () => {
@@ -147,9 +151,78 @@ describe('requireUser', () => {
   });
 
   it('a changed name is written back', async () => {
-    const { userId } = (await requireUser(as('erik', { 'X-Auth-Name': 'Erik' }), c)) as OrgEnv;
-    await requireUser(as('erik', { 'X-Auth-Name': 'Erik K' }), c);
+    const { userId } = (await requireUser(as('erik', { 'X-Auth-Name': 'Erik' }), o)) as OrgEnv;
+    await requireUser(as('erik', { 'X-Auth-Name': 'Erik K' }), o);
     expect((await row(userId)).display_name).toBe('Erik K');
+  });
+});
+
+describe('profile headers are trusted only from an identity-provider proxy', () => {
+  it.each([[undefined], ['basic']])(
+    'AUTH_PROVIDER=%s: spoofed X-Auth-Email matching ADMIN_USERS is ignored',
+    async (provider) => {
+      const context = ctx({ ADMIN_USERS: 'robby', AUTH_PROVIDER: provider });
+      const env = (await requireUser(as('mallory', { 'X-Auth-Email': 'robby' }), context)) as OrgEnv;
+      expect(env.user.role).toBe('business');
+      expect(env.user.email).toBeNull();
+    },
+  );
+
+  it('basic/unset: spoofed X-Auth-Groups gives no role and no groups', async () => {
+    await set("INSERT INTO role_mappings VALUES ('it-admins', 'admin')");
+
+    const env = (await requireUser(as('mallory', { 'X-Auth-Groups': 'it-admins' }), c)) as OrgEnv;
+    expect(env.user.role).toBe('business');
+    expect(env.user.groups).toEqual([]);
+  });
+
+  it('basic/unset: X-Auth-Name is ignored and changing it causes no UPDATE users', async () => {
+    const first = (await requireUser(as('erik', { 'X-Auth-Name': 'Someone Else' }), c)) as OrgEnv;
+    expect(first.user.name).toBe('erik');
+
+    const prepare = vi.spyOn(db, 'prepare');
+    await requireUser(as('erik', { 'X-Auth-Name': 'Another' }), c);
+    expect(prepare.mock.calls.filter(([sql]) => /^\s*UPDATE users/i.test(sql))).toHaveLength(0);
+  });
+
+  it('oidc: an email without @ never matches ADMIN_USERS; a real email does', async () => {
+    const bare = ctx({ AUTH_PROVIDER: 'oidc', ADMIN_USERS: 'robby' });
+    expect(await roleOf('other', { 'X-Auth-Email': 'robby' }, bare)).toBe('business');
+
+    const real = ctx({ AUTH_PROVIDER: 'oidc', ADMIN_USERS: 'robby@corp.example' });
+    expect(await roleOf('other', { 'X-Auth-Email': 'robby@corp.example' }, real)).toBe('admin');
+  });
+
+  it('the subject is still matched against ADMIN_USERS in basic mode', async () => {
+    expect(await roleOf('robby', {}, ctx({ ADMIN_USERS: 'robby' }))).toBe('admin');
+  });
+
+  it('AUTH_PROVIDER unset stores identities under provider basic', async () => {
+    await requireUser(as('erik'), c);
+    expect(await db.prepare('SELECT provider FROM user_identities WHERE subject = ?').bind('erik').first()).toEqual({
+      provider: 'basic',
+    });
+  });
+});
+
+describe('bootstrap admins are not persisted as admin', () => {
+  it('row keeps the pre-override role; removing the subject from ADMIN_USERS drops back to business', async () => {
+    const withAdmin = ctx({ ADMIN_USERS: 'robby' });
+    const env = (await requireUser(as('robby'), withAdmin)) as OrgEnv;
+    expect(env.user.role).toBe('admin');
+    expect(await row(env.userId)).toMatchObject({ role: 'business', role_source: 'default' });
+    expect(await roleOf('robby', {}, ctx({ ADMIN_USERS: '' }))).toBe('business');
+  });
+
+  it('group-derived role is what the row stores for a bootstrap admin', async () => {
+    await set("INSERT INTO role_mappings VALUES ('devs', 'developer')");
+
+    const env = (await requireUser(
+      as('robby', { 'X-Auth-Groups': 'devs' }),
+      ctx({ AUTH_PROVIDER: 'oidc', ADMIN_USERS: 'robby' }),
+    )) as OrgEnv;
+    expect(env.user.role).toBe('admin');
+    expect(await row(env.userId)).toMatchObject({ role: 'developer', role_source: 'group' });
   });
 });
 

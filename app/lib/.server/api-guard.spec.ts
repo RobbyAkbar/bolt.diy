@@ -124,7 +124,10 @@ describe('guardApiUser', () => {
     const db = createTestD1();
     await migrate(db);
 
-    return { db, ctx: { cloudflare: { env: { ...ON, USAGE_DB: db, HISTORY_BLOBS: {} as R2Bucket } } } };
+    return {
+      db,
+      ctx: { cloudflare: { env: { ...ON, AUTH_PROVIDER: 'oidc', USAGE_DB: db, HISTORY_BLOBS: {} as R2Bucket } } },
+    };
   };
 
   it('disabled account -> 403 on a route that never calls requireUser itself', async () => {
@@ -146,6 +149,27 @@ describe('guardApiUser', () => {
     expect((await guardApiUser(post('budi'), ctx))?.status).toBe(403);
     expect((await guardApiUser(post('dev', 'devs'), ctx))?.status).toBe(403);
     expect((await guardApiUser(req('/api/System/Diagnostics.data', { user: 'budi' }), ctx))?.status).toBe(403);
+  });
+
+  it('basic provider: a spoofed X-Auth-Groups does not open an admin-only path', async () => {
+    const { db, ctx } = await setup();
+    await db.prepare("INSERT INTO role_mappings VALUES ('it-admins', 'admin')").run();
+
+    const basic = { cloudflare: { env: { ...ctx.cloudflare.env, AUTH_PROVIDER: undefined } } };
+
+    const post = req('/api/mcp-update-config', {
+      method: 'POST',
+      user: 'mallory',
+      headers: { 'X-Auth-Groups': 'it-admins' },
+    });
+    expect((await guardApiUser(post, basic))?.status).toBe(403);
+  });
+
+  it('exact path /api is guarded like the first stage (disabled -> 403)', async () => {
+    const { db, ctx } = await setup();
+    await guardApiUser(req('/api/models', { user: 'erik' }), ctx);
+    await db.prepare("UPDATE users SET status = 'disabled'").run();
+    expect((await guardApiUser(req('/api', { user: 'erik' }), ctx))?.status).toBe(403);
   });
 
   it('first stage does not refuse a group admin outside ADMIN_USERS when D1/R2 are present', () => {

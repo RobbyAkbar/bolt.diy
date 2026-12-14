@@ -77,7 +77,7 @@ describe('/api/mcp-check', () => {
     await migrate(db);
     await db.prepare("INSERT INTO role_mappings VALUES ('it-admins', 'admin')").run();
 
-    const env = { AUTH_USER_HEADER: 'X-Auth-User', USAGE_DB: db, HISTORY_BLOBS: {} };
+    const env = { AUTH_USER_HEADER: 'X-Auth-User', AUTH_PROVIDER: 'oidc', USAGE_DB: db, HISTORY_BLOBS: {} };
     expect((await get(env, 'sari', { 'X-Auth-Groups': 'it-admins' })).text).toContain('SECRET-TOKEN');
     expect((await get(env, 'erik')).text).not.toContain('SECRET-TOKEN');
   });

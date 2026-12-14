@@ -77,7 +77,7 @@ export async function guardApiUser(request: Request, context: UsageContext): Pro
     return Response.json({ error: 'Bad request' }, { status: 400 });
   }
 
-  if (!path.startsWith('/api/') || path === '/api/health' || path.startsWith('/api/internal/')) {
+  if (!(path === '/api' || path.startsWith('/api/')) || path === '/api/health' || path.startsWith('/api/internal/')) {
     return null;
   }
 
