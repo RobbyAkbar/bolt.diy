@@ -80,7 +80,7 @@ export async function setOrgProviderKey(db: D1Database, mk: MasterKey, provider:
   const { ciphertext, iv } = await encryptSecret(mk, 'org', provider, value);
 
   // Same rule as putSecret: short values do not expose a last4.
-  await db
+  const res = await db
     .prepare(
       'UPDATE org_providers SET ciphertext = ?, iv = ?, key_fp = ?, last4 = ?, updated_at = ? WHERE provider = ?',
     )
@@ -93,6 +93,10 @@ export async function setOrgProviderKey(db: D1Database, mk: MasterKey, provider:
       provider,
     )
     .run();
+
+  if (!res.meta.changes) {
+    throw new Error(`Unknown org provider: ${provider}`);
+  }
 }
 
 export async function deleteOrgProviderKey(db: D1Database, provider: string): Promise<void> {
