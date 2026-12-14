@@ -88,10 +88,13 @@ export async function listAudit(
     params.push(filter.to);
   }
 
-  if (filter.before !== undefined) {
+  if (filter.before !== undefined && Number.isFinite(filter.before)) {
     where.push('id < ?');
     params.push(filter.before);
   }
+
+  // Bound the page size: -1 would mean "no limit" in SQLite, NaN can make bind throw.
+  const limit = Number.isFinite(filter.limit) ? Math.min(500, Math.max(1, Math.trunc(filter.limit))) : 1;
 
   const sql =
     'SELECT id, ts, actor_id, actor_name, action, target_type, target_id, project_id, ip, detail FROM audit_log' +
@@ -100,7 +103,7 @@ export async function listAudit(
 
   const { results } = await db
     .prepare(sql)
-    .bind(...params, filter.limit)
+    .bind(...params, limit)
     .all<Record<string, any>>();
 
   return results.map((r) => ({

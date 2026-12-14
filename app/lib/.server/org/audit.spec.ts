@@ -66,6 +66,20 @@ describe('audit', () => {
     expect(page2[0]).toMatchObject({ action: 'b.two', actorId: 'u1', actorName: 'Erik', detail: null });
   });
 
+  it('listAudit: clamps limit to an integer in 1-500 and ignores a non-finite cursor', async () => {
+    const db = createTestD1();
+
+    for (let i = 0; i < 3; i++) {
+      await audit({ db, user }, null, { action: 'a.b' });
+    }
+
+    expect(await listAudit(db, { limit: -1 })).toHaveLength(1);
+    expect(await listAudit(db, { limit: NaN })).toHaveLength(1);
+    expect(await listAudit(db, { limit: 2.9 })).toHaveLength(2);
+    expect(await listAudit(db, { limit: 100000 })).toHaveLength(3);
+    expect(await listAudit(db, { limit: 10, before: NaN })).toHaveLength(3);
+  });
+
   it('listAudit: actor matches actor_id or actor_name exactly', async () => {
     const db = createTestD1();
     await audit({ db, user }, null, { action: 'a.b' });
