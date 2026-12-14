@@ -51,6 +51,12 @@ const ORG_DDL = [
   'CREATE INDEX IF NOT EXISTS audit_project ON audit_log(project_id, ts)',
 ];
 
+const LLM_POLICY_DDL = [
+  'CREATE TABLE IF NOT EXISTS org_providers (provider TEXT PRIMARY KEY, enabled INTEGER NOT NULL, base_url TEXT, data_location TEXT NOT NULL, ciphertext TEXT, iv TEXT, key_fp TEXT, last4 TEXT, updated_at TEXT)',
+  'CREATE TABLE IF NOT EXISTS org_models (provider TEXT, model TEXT, label TEXT, tier TEXT NOT NULL, context_window INTEGER, enabled INTEGER NOT NULL, PRIMARY KEY (provider, model))',
+  'CREATE TABLE IF NOT EXISTS quotas (scope TEXT, scope_id TEXT, period TEXT, token_limit INTEGER, PRIMARY KEY (scope, scope_id, period))',
+];
+
 export const MIGRATIONS: Migration[] = [
   {
     version: 1,
@@ -84,6 +90,21 @@ export const MIGRATIONS: Migration[] = [
       for (const sql of ORG_DDL) {
         await db.prepare(sql).run();
       }
+    },
+  },
+  {
+    version: 4,
+    name: 'llm_policy',
+    up: async (db) => {
+      for (const sql of LLM_POLICY_DDL) {
+        await db.prepare(sql).run();
+      }
+
+      for (const c of ['user_id', 'project_id', 'task_class']) {
+        await addColumnIfMissing(db, 'usage', c, 'TEXT');
+      }
+
+      await db.prepare('CREATE INDEX IF NOT EXISTS idx_usage_userid_ts ON usage(user_id, ts)').run();
     },
   },
 ];
