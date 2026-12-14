@@ -1,0 +1,26 @@
+# Test-only directory for deploy/auth/test/run.sh. The password below is a throwaway fixture.
+dn: ou=people,dc=corp,dc=example
+objectClass: organizationalUnit
+ou: people
+
+dn: ou=groups,dc=corp,dc=example
+objectClass: organizationalUnit
+ou: groups
+
+dn: uid=sari,ou=people,dc=corp,dc=example
+objectClass: inetOrgPerson
+uid: sari
+cn: Sari Wulandari
+sn: Wulandari
+mail: sari@corp.example
+userPassword: sari-test-only-pw
+
+dn: cn=devs,ou=groups,dc=corp,dc=example
+objectClass: groupOfNames
+cn: devs
+member: uid=sari,ou=people,dc=corp,dc=example
+
+dn: cn=staff,ou=groups,dc=corp,dc=example
+objectClass: groupOfNames
+cn: staff
+member: uid=sari,ou=people,dc=corp,dc=example

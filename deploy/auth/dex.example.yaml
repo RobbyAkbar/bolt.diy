@@ -1,0 +1,60 @@
+# Dex for RakIT SSO, rendered with gomplate by the Dex image entrypoint (template tags read env from .env.auth).
+# One static login works out of the box; for the corporate directory uncomment the LDAP block.
+# See deploy/auth/README.md.
+issuer: https://{{ .Env.RAKIT_DOMAIN }}/dex
+
+storage:
+  type: sqlite3
+  config:
+    file: /var/dex/dex.db
+
+web:
+  http: 0.0.0.0:5556
+
+oauth2:
+  skipApprovalScreen: true
+
+staticClients:
+  - id: rakit
+    name: RakIT
+    secretEnv: OAUTH2_PROXY_CLIENT_SECRET
+    redirectURIs:
+      - https://{{ .Env.RAKIT_DOMAIN }}/oauth2/callback
+
+# Static login (first admin / small teams). Hash: `docker run --rm caddy:2.10.2-alpine caddy hash-password`.
+enablePasswordDB: true
+staticPasswords:
+  - email: '{{ .Env.DEX_ADMIN_EMAIL }}'
+    hashFromEnv: DEX_ADMIN_PASSWORD_HASH
+    username: admin
+    userID: 4f6b2a8e-3c1d-4e5f-9a7b-1d2c3e4f5a6b
+
+# Corporate LDAP / Active Directory. Groups MUST be sent as plain names (groupSearch.nameAttr: cn), never
+# as DNs: the app matches group names. Remove the leading "# " of every line between the markers.
+# --- BEGIN LDAP ---
+# connectors:
+#   - type: ldap
+#     id: ldap
+#     name: Corporate directory
+#     config:
+#       host: {{ getenv "LDAP_HOST" "ldap.corp.example:636" }}
+#       insecureNoSSL: {{ getenv "LDAP_INSECURE_NO_SSL" "false" }}
+#       bindDN: '{{ getenv "LDAP_BIND_DN" "cn=dex,ou=services,dc=corp,dc=example" }}'
+#       bindPW: '{{ getenv "LDAP_BIND_PW" }}'
+#       usernamePrompt: Username
+#       userSearch:
+#         baseDN: '{{ getenv "LDAP_USER_BASE_DN" "ou=people,dc=corp,dc=example" }}'
+#         filter: '(objectClass=inetOrgPerson)' # AD: (objectClass=person)
+#         username: uid # AD: sAMAccountName
+#         idAttr: uid # AD: sAMAccountName
+#         emailAttr: mail
+#         nameAttr: cn
+#         preferredUsernameAttr: uid # AD: sAMAccountName
+#       groupSearch:
+#         baseDN: '{{ getenv "LDAP_GROUP_BASE_DN" "ou=groups,dc=corp,dc=example" }}'
+#         filter: '(objectClass=groupOfNames)' # AD: (objectClass=group)
+#         userMatchers:
+#           - userAttr: DN
+#             groupAttr: member
+#         nameAttr: cn # group NAME, not DN
+# --- END LDAP ---

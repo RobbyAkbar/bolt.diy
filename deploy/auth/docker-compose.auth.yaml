@@ -1,0 +1,77 @@
+# SSO example: Caddy (forward_auth) -> oauth2-proxy (OIDC) -> Dex (static users, LDAP/AD).
+# Use on top of the main file, from the repository root:
+#   docker compose -f docker-compose.yaml -f deploy/auth/docker-compose.auth.yaml --profile production up -d
+# Paths are relative to the repository root (the first compose file). See deploy/auth/README.md.
+services:
+  caddy:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    environment:
+      # The app host; previews are p-<id>-<port>.<this host>, so it equals the runtime's preview domain.
+      - RAKIT_DOMAIN=${RUNTIME_PREVIEW_DOMAIN:?set RUNTIME_PREVIEW_DOMAIN in .env to the app host}
+      - RUNTIME_APPS_DOMAIN=${RUNTIME_APPS_DOMAIN:-apps.microo.dev}
+    # RUNTIME_PROXY_SECRET, shared with the runtime service only (see docker-compose.yaml).
+    env_file:
+      - path: .env.runtime
+        required: false
+    volumes:
+      - ./deploy/auth/Caddyfile.example:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    profiles:
+      - production
+
+  oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.12.0
+    restart: unless-stopped
+    # OAUTH2_PROXY_CLIENT_SECRET, OAUTH2_PROXY_COOKIE_SECRET.
+    env_file:
+      - .env.auth
+    environment:
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_PROVIDER: oidc
+      OAUTH2_PROXY_OIDC_ISSUER_URL: https://${RUNTIME_PREVIEW_DOMAIN:?}/dex
+      OAUTH2_PROXY_CLIENT_ID: rakit
+      OAUTH2_PROXY_REDIRECT_URL: https://${RUNTIME_PREVIEW_DOMAIN:?}/oauth2/callback
+      OAUTH2_PROXY_SCOPE: openid profile email groups
+      OAUTH2_PROXY_OIDC_GROUPS_CLAIM: groups
+      OAUTH2_PROXY_EMAIL_DOMAINS: '*'
+      # Only reached through Caddy's forward_auth: answer 202, never proxy anything.
+      OAUTH2_PROXY_UPSTREAMS: static://202
+      OAUTH2_PROXY_SET_XAUTHREQUEST: 'true'
+      OAUTH2_PROXY_REVERSE_PROXY: 'true'
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: 'true'
+      # 'force' (the default) makes Dex show its consent screen on every login despite skipApprovalScreen.
+      OAUTH2_PROXY_APPROVAL_PROMPT: auto
+      OAUTH2_PROXY_COOKIE_SECURE: 'true'
+      OAUTH2_PROXY_COOKIE_HTTPONLY: 'true'
+      OAUTH2_PROXY_COOKIE_SAMESITE: lax
+      # Never set OAUTH2_PROXY_INSECURE_OIDC_ALLOW_UNVERIFIED_EMAIL: emails are identities (ADMIN_USERS).
+    depends_on:
+      - dex
+    profiles:
+      - production
+
+  dex:
+    image: ghcr.io/dexidp/dex:v2.44.0
+    restart: unless-stopped
+    command: ['dex', 'serve', '/etc/dex/config.yaml']
+    environment:
+      - RAKIT_DOMAIN=${RUNTIME_PREVIEW_DOMAIN:?}
+    # OAUTH2_PROXY_CLIENT_SECRET, DEX_ADMIN_EMAIL, DEX_ADMIN_PASSWORD_HASH, LDAP_* (see deploy/auth/.env.example).
+    env_file:
+      - .env.auth
+    volumes:
+      - ./deploy/auth/dex.example.yaml:/etc/dex/config.yaml:ro
+      - dex-data:/var/dex
+    profiles:
+      - production
+
+volumes:
+  caddy-data:
+  caddy-config:
+  dex-data:
