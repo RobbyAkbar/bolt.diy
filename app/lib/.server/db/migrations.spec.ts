@@ -147,6 +147,32 @@ describe('migration 2 (org)', () => {
     expect(await db.prepare("SELECT role FROM users WHERE id = 'a'").first()).toEqual({ role: 'admin' });
   });
 
+  it('fails partway and is retried → pre-existing users still become developer/manual', async () => {
+    const db = createTestD1();
+    await migrate(db, [MIGRATIONS[0]]);
+    await db.prepare("INSERT INTO users (id, created_at) VALUES ('old', '2026-11-01T00:00:00.000Z')").run();
+
+    let failed = false;
+
+    const flaky = {
+      prepare: (sql: string) => {
+        if (!failed && sql.includes('ADD COLUMN status')) {
+          failed = true;
+          throw new Error('transient');
+        }
+
+        return db.prepare(sql);
+      },
+    } as unknown as D1Database;
+    await expect(migrate(flaky)).rejects.toThrow('transient');
+    await migrate(createSameDb(db));
+    expect(await db.prepare("SELECT role, role_source FROM users WHERE id = 'old'").first()).toEqual({
+      role: 'developer',
+      role_source: 'manual',
+    });
+    expect(await versions(db)).toContain(2);
+  });
+
   it('role_mappings, org_settings, audit_log tables and audit indexes exist', async () => {
     const db = createTestD1();
     await migrate(db);

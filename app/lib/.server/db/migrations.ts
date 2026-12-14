@@ -67,15 +67,17 @@ export const MIGRATIONS: Migration[] = [
     version: 2,
     name: 'org',
     up: async (db) => {
-      const added = await addColumnIfMissing(db, 'users', 'role', "TEXT NOT NULL DEFAULT 'business'");
       await addColumnIfMissing(db, 'users', 'display_name', 'TEXT');
       await addColumnIfMissing(db, 'users', 'email', 'TEXT');
       await addColumnIfMissing(db, 'users', 'role_source', "TEXT NOT NULL DEFAULT 'default'");
       await addColumnIfMissing(db, 'users', 'status', "TEXT NOT NULL DEFAULT 'active'");
       await addColumnIfMissing(db, 'users', 'last_seen_at', 'TEXT');
 
-      // Only on first add: existing dogfood users are all IT staff; client installs start empty.
-      if (added) {
+      /*
+       * `role` goes last and the UPDATE directly after it, so a partial failure cannot leave `role` added without the UPDATE.
+       * Only on first add: existing dogfood users are all IT staff; client installs start empty.
+       */
+      if (await addColumnIfMissing(db, 'users', 'role', "TEXT NOT NULL DEFAULT 'business'")) {
         await db.prepare("UPDATE users SET role = 'developer', role_source = 'manual'").run();
       }
 
