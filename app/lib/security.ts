@@ -1,4 +1,5 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
+import { getRequestUser, type UsageContext } from '~/lib/.server/usage/identity';
 
 // Rate limiting store (in-memory for serverless environments)
 const rateLimitStore = new Map<string, { count: number; resetTime: number }>();
@@ -27,13 +28,22 @@ export function checkRateLimit(
   endpoint: string,
   context?: unknown,
 ): { allowed: boolean; resetTime?: number; unavailable?: boolean } {
-  const clientIP = getTrustedClientIP(request, context);
+  // Behind the auth proxy every user shares the NAT's IP, so key by user and skip the IP requirement.
+  const user = getRequestUser(request, (context ?? {}) as UsageContext);
 
-  if (!clientIP) {
-    return { allowed: false, unavailable: true };
+  let key: string;
+
+  if (user) {
+    key = `u:${user}:${endpoint}`;
+  } else {
+    const clientIP = getTrustedClientIP(request, context);
+
+    if (!clientIP) {
+      return { allowed: false, unavailable: true };
+    }
+
+    key = `ip:${clientIP}:${endpoint}`;
   }
-
-  const key = `${clientIP}:${endpoint}`;
 
   // Find matching rate limit rule: exact match first, then specific prefix, then generic wildcard
   const entries = Object.entries(RATE_LIMITS);

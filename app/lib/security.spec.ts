@@ -50,6 +50,41 @@ describe('security middleware', () => {
 
       expect(checkRateLimit(request, '/api/chat')).toEqual({ allowed: false, unavailable: true });
     });
+
+    describe('server mode (keyed by signed-in user)', () => {
+      const serverCtx = (ip?: string) => ({
+        clientAddress: ip,
+        cloudflare: { env: { AUTH_USER_HEADER: 'X-Auth-User' } },
+      });
+
+      const as = (user: string) => new Request('http://localhost/api/llmcall', { headers: { 'X-Auth-User': user } });
+
+      it('gives two users behind one IP separate buckets', () => {
+        for (let i = 0; i < 30; i++) {
+          expect(checkRateLimit(as('alice'), '/api/llmcall', serverCtx('10.0.0.1')).allowed).toBe(true);
+        }
+
+        expect(checkRateLimit(as('alice'), '/api/llmcall', serverCtx('10.0.0.1')).allowed).toBe(false);
+        expect(checkRateLimit(as('bob'), '/api/llmcall', serverCtx('10.0.0.1')).allowed).toBe(true);
+      });
+
+      it('limits a known user per user without a trusted IP instead of answering 503', () => {
+        const result = checkRateLimit(as('carol'), '/api/llmcall', serverCtx(undefined));
+        expect(result.allowed).toBe(true);
+        expect(result.unavailable).not.toBe(true);
+      });
+
+      it('keeps user keys and IP keys apart (user named "10.0.0.9")', () => {
+        for (let i = 0; i < 30; i++) {
+          checkRateLimit(as('10.0.0.9'), '/api/llmcall', serverCtx('10.0.0.2'));
+        }
+
+        expect(
+          checkRateLimit(new Request('http://localhost/api/llmcall'), '/api/llmcall', { clientAddress: '10.0.0.9' })
+            .allowed,
+        ).toBe(true);
+      });
+    });
   });
 
   describe('createSecurityHeaders', () => {
