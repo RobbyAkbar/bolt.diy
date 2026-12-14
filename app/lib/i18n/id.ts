@@ -108,7 +108,7 @@ export const id: Record<string, string> = {
   'admin.llm.savePolicy': 'Simpan kebijakan',
   'admin.llm.noEgressConfirmTitle': 'Aktifkan "kode tidak keluar jaringan"?',
   'admin.llm.noEgressConfirm':
-    'Semua penyedia cloud dan alat web akan diblokir. Hanya model lokal yang dapat dipakai. Perubahan berlaku setelah kebijakan disimpan.',
+    'Semua penyedia cloud dan alat web akan diblokir. Hanya model lokal yang dapat dipakai. Perubahan berlaku setelah kebijakan disimpan. Sakelar ini memblokir model AI cloud, pencarian web, dan template publik; server MCP dan host Git yang dikonfigurasi admin tidak diblokir, jadi arahkan ke alamat internal.',
   'admin.llm.noEgressConfirmYes': 'Aktifkan',
   'admin.llm.cancel': 'Batal',
   'admin.llm.colScope': 'Cakupan',

@@ -107,7 +107,7 @@ export const en: Record<string, string> = {
   'admin.llm.savePolicy': 'Save policy',
   'admin.llm.noEgressConfirmTitle': 'Turn on "code stays inside the network"?',
   'admin.llm.noEgressConfirm':
-    'All cloud providers and web tools will be blocked. Only local models can be used. The change takes effect once the policy is saved.',
+    'All cloud providers and web tools will be blocked. Only local models can be used. The change takes effect once the policy is saved. This switch blocks cloud AI models, web search and public templates; it does not block MCP servers or Git hosts the admin has configured, so point those to internal addresses.',
   'admin.llm.noEgressConfirmYes': 'Turn on',
   'admin.llm.cancel': 'Cancel',
   'admin.llm.colScope': 'Scope',
