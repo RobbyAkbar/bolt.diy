@@ -26,4 +26,6 @@ interface Env {
   AUTH_USER_HEADER?: string;
   SECRETS_ENCRYPTION_KEY?: string;
   ADMIN_USERS?: string;
+  GIT_PROXY_ALLOWED_HOSTS?: string;
+  MCP_ALLOW_STDIO?: string;
 }
