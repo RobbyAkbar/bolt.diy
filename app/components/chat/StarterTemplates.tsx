@@ -1,4 +1,5 @@
 import React from 'react';
+import { useLlmPolicy } from '~/lib/stores/llmPolicy';
 import type { Template } from '~/types/template';
 import { STARTER_TEMPLATES } from '~/utils/constants';
 
@@ -22,6 +23,10 @@ const FrameworkLink: React.FC<FrameworkLinkProps> = ({ template }) => (
 );
 
 const StarterTemplates: React.FC = () => {
+  if (useLlmPolicy()?.noEgress) {
+    return null;
+  }
+
   return (
     <div className="flex flex-col items-center gap-4">
       <span className="text-sm text-gray-500">or start a blank app with your favorite stack</span>

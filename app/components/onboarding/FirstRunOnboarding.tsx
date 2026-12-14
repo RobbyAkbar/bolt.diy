@@ -8,8 +8,10 @@ import { setSecureCookie } from '~/lib/api/secure-cookies';
 import { getAll, isServerHistory, openDatabase } from '~/lib/persistence/db';
 import { fetchUserSettings } from '~/lib/persistence/serverSettings';
 import type { MCPConfig } from '~/lib/services/mcpService';
+import { nextOnboardingStep } from '~/lib/stores/llmPolicy';
 import { useMCPStore } from '~/lib/stores/mcp';
 import { DEFAULT_AVATARS, DEFAULT_AVATAR, updateProfile } from '~/lib/stores/profile';
+import { useSession } from '~/lib/stores/session';
 import { providersStore, updateProviderSettings } from '~/lib/stores/settings';
 import { setTheme, themeStore } from '~/lib/stores/theme';
 import { initUserSettings, saveSecret, serverKeysActive } from '~/lib/stores/userSettings';
@@ -50,6 +52,9 @@ export function FirstRunOnboarding() {
   const updateMcpSettings = useMCPStore((store) => store.updateSettings);
   const mcpInitialized = useMCPStore((store) => store.isInitialized);
   const stepTitles = useMemo(() => ['Your profile', 'Connect an AI provider', 'MCP servers', 'Appearance'], []);
+  const skipProvider = useSession().me?.features.orgModels === true;
+  const shownTitles = skipProvider ? stepTitles.filter((_, index) => index !== 1) : stepTitles;
+  const shownStep = skipProvider && step > 1 ? step - 1 : step;
 
   useEffect(() => {
     let active = true;
@@ -226,7 +231,7 @@ export function FirstRunOnboarding() {
     if (step >= 3) {
       finish();
     } else {
-      setStep((current) => current + 1);
+      setStep((current) => nextOnboardingStep(current, 1, skipProvider));
     }
   };
 
@@ -250,13 +255,14 @@ export function FirstRunOnboarding() {
       >
         <div className="mb-5">
           <div className="mb-2 text-xs font-medium text-[#a09baa]">
-            Step {step + 1} of {stepTitles.length}
+            Step {shownStep + 1} of {shownTitles.length}
+            {skipProvider && ` · ${shownTitles[shownStep]}`}
           </div>
           <div className="mb-3 flex gap-1" aria-hidden="true">
-            {stepTitles.map((title, index) => (
+            {shownTitles.map((title, index) => (
               <span
                 key={title}
-                className={`h-1 flex-1 rounded-full ${index <= step ? 'bg-[#D9500C]' : 'bg-[#393641]'}`}
+                className={`h-1 flex-1 rounded-full ${index <= shownStep ? 'bg-[#D9500C]' : 'bg-[#393641]'}`}
               />
             ))}
           </div>
@@ -497,7 +503,7 @@ export function FirstRunOnboarding() {
             {step > 0 && (
               <button
                 type="button"
-                onClick={() => setStep((current) => current - 1)}
+                onClick={() => setStep((current) => nextOnboardingStep(current, -1, skipProvider))}
                 className="appearance-none rounded-md border border-[#393641] bg-[#302e39] px-4 py-2 text-sm text-[#eeeaf5] hover:bg-[#3b3846] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9500C]"
               >
                 Back

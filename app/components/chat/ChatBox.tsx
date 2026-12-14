@@ -21,6 +21,7 @@ import { ExpoQrModal } from '~/components/workbench/ExpoQrModal';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import { isGitHubConnected } from '~/lib/stores/githubConnection';
 import { isGitLabConnected } from '~/lib/stores/gitlabConnection';
+import { modelControls, useLlmPolicy } from '~/lib/stores/llmPolicy';
 import { useMCPStore, type ConnectorId } from '~/lib/stores/mcp';
 import { netlifyConnection } from '~/lib/stores/netlify';
 import { LOCAL_PROVIDERS } from '~/lib/stores/settings';
@@ -97,6 +98,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
   const vercelConnected = !!useStore(vercelConnection).user;
   const netlifyConnected = !!useStore(netlifyConnection).user;
   const browserUseCloudAvailable = serverTools['browser-use-cloud']?.status === 'available';
+  const controls = modelControls(useLlmPolicy());
 
   const connectors = (
     [
@@ -215,18 +217,21 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
         <ClientOnly>
           {() => (
             <div className={props.isModelSettingsCollapsed ? 'hidden' : ''}>
-              <ModelSelector
-                key={props.provider?.name}
-                model={props.model}
-                setModel={props.setModel}
-                modelList={props.modelList}
-                provider={props.provider}
-                setProvider={props.setProvider}
-                providerList={props.providerList || (PROVIDER_LIST as ProviderInfo[])}
-                apiKeys={props.apiKeys}
-                modelLoading={props.isModelLoading}
-              />
-              {(props.providerList || []).length > 0 &&
+              {controls.selector && (
+                <ModelSelector
+                  key={props.provider?.name}
+                  model={props.model}
+                  setModel={props.setModel}
+                  modelList={props.modelList}
+                  provider={props.provider}
+                  setProvider={props.setProvider}
+                  providerList={props.providerList || (PROVIDER_LIST as ProviderInfo[])}
+                  apiKeys={props.apiKeys}
+                  modelLoading={props.isModelLoading}
+                />
+              )}
+              {controls.apiKeys &&
+                (props.providerList || []).length > 0 &&
                 props.provider &&
                 !LOCAL_PROVIDERS.includes(props.provider.name) && (
                   <APIKeyManager
@@ -500,26 +505,28 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
-            <IconButton
-              title="Model Settings"
-              className={classNames('transition-all flex shrink-0 items-center gap-1 whitespace-nowrap', {
-                'bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent':
-                  props.isModelSettingsCollapsed,
-                'bg-bolt-elements-item-backgroundDefault text-bolt-elements-item-contentDefault':
-                  !props.isModelSettingsCollapsed,
-              })}
-              onClick={() => props.setIsModelSettingsCollapsed(!props.isModelSettingsCollapsed)}
-              disabled={!props.providerList || props.providerList.length === 0}
-            >
-              {props.isModelSettingsCollapsed ? (
-                <span className="block max-w-[11rem] truncate text-xs" title={props.model}>
-                  {props.model}
-                </span>
-              ) : (
-                <span className="text-xs">Model Settings</span>
-              )}
-              <div className={`i-ph:caret-${props.isModelSettingsCollapsed ? 'right' : 'down'} text-lg`} />
-            </IconButton>
+            {controls.selector && (
+              <IconButton
+                title="Model Settings"
+                className={classNames('transition-all flex shrink-0 items-center gap-1 whitespace-nowrap', {
+                  'bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent':
+                    props.isModelSettingsCollapsed,
+                  'bg-bolt-elements-item-backgroundDefault text-bolt-elements-item-contentDefault':
+                    !props.isModelSettingsCollapsed,
+                })}
+                onClick={() => props.setIsModelSettingsCollapsed(!props.isModelSettingsCollapsed)}
+                disabled={!props.providerList || props.providerList.length === 0}
+              >
+                {props.isModelSettingsCollapsed ? (
+                  <span className="block max-w-[11rem] truncate text-xs" title={props.model}>
+                    {props.model}
+                  </span>
+                ) : (
+                  <span className="text-xs">Model Settings</span>
+                )}
+                <div className={`i-ph:caret-${props.isModelSettingsCollapsed ? 'right' : 'down'} text-lg`} />
+              </IconButton>
+            )}
             <ClientOnly>{() => <RuntimeToggle />}</ClientOnly>
           </div>
           <ExpoQrModal open={props.qrModalOpen} onClose={() => props.setQrModalOpen(false)} />

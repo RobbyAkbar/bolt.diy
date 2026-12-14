@@ -1,6 +1,7 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FirstRunOnboarding } from './FirstRunOnboarding';
+import { sessionStore, type Me } from '~/lib/stores/session';
 
 const mocks = vi.hoisted(() => ({ fetchUserSettings: vi.fn() }));
 
@@ -45,5 +46,28 @@ describe('FirstRunOnboarding when signed in', () => {
     render(<FirstRunOnboarding />);
     expect(await screen.findByText('Welcome to RakIT')).toBeTruthy();
     expect(localStorage.getItem(COMPLETED_KEY)).toBeNull();
+  });
+
+  it('org mode skips the provider step', async () => {
+    sessionStore.set({
+      status: 'ready',
+      me: { userId: 'u1', features: { projects: false, orgModels: true } } as Me,
+    });
+    mocks.fetchUserSettings.mockResolvedValue({ settings: null, keysEnabled: true, secrets: {} });
+    render(<FirstRunOnboarding />);
+    expect(await screen.findByText('Welcome to RakIT')).toBeTruthy();
+    expect(screen.queryByText(/Connect an AI provider/)).toBeNull();
+    expect(screen.getByText(/Step 1 of 3/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+
+    expect(await screen.findByText(/MCP servers/)).toBeTruthy();
+    expect(screen.getByText(/Step 2 of 3/)).toBeTruthy();
+    expect(screen.queryByText(/Connect an AI provider/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(await screen.findByText(/Your profile/)).toBeTruthy();
+    expect(screen.queryByText(/Connect an AI provider/)).toBeNull();
+    sessionStore.set({ status: 'loading', me: null });
   });
 });

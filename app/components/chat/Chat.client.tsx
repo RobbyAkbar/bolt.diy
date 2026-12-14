@@ -35,6 +35,7 @@ import { pluginManifestSchema } from '~/lib/plugins/schema';
 import { callProjectMcpTool, PROJECT_TOOL_NAMES, startRestoredProject } from '~/lib/runtime/projectMcp';
 import { runtimeKind } from '~/lib/runtime-adapter/choice';
 import { chatStore } from '~/lib/stores/chat';
+import { defaultSelection, orgProviderList, useLlmPolicy } from '~/lib/stores/llmPolicy';
 import { logStore } from '~/lib/stores/logs';
 import { useMCPStore } from '~/lib/stores/mcp';
 import { usePluginStore } from '~/lib/stores/plugins';
@@ -195,6 +196,7 @@ export const ChatImpl = memo(
 
     // const _supabaseAlert = undefined;
     const { activeProviders, promptId, autoSelectTemplate, contextOptimizationEnabled } = useSettings();
+    const llmPolicy = useLlmPolicy();
 
     const smokeTestMode =
       import.meta.env.DEV && new URLSearchParams(window.location.search).get('smokeTest') === 'true';
@@ -289,7 +291,7 @@ export const ChatImpl = memo(
         },
       },
       maxLLMSteps: mcpSettings.maxLLMSteps,
-      webSearchEnabled: mcpSettings.webSearchEnabled,
+      webSearchEnabled: mcpSettings.webSearchEnabled && llmPolicy?.webTools !== false,
       connectorEnabled: mcpSettings.connectorEnabled,
       toolEnabled: mcpSettings.toolEnabled,
       plugins: activePlugins,
@@ -883,12 +885,12 @@ export const ChatImpl = memo(
         if (errorInfo.statusCode === 401 || errorInfo.message.toLowerCase().includes('api key')) {
           errorType = 'authentication';
           title = 'Authentication Error';
+        } else if (/quota|kuota/i.test(errorInfo.message)) {
+          errorType = 'quota';
+          title = 'Quota Exceeded';
         } else if (errorInfo.statusCode === 429 || errorInfo.message.toLowerCase().includes('rate limit')) {
           errorType = 'rate_limit';
           title = 'Rate Limit Exceeded';
-        } else if (errorInfo.message.toLowerCase().includes('quota')) {
-          errorType = 'quota';
-          title = 'Quota Exceeded';
         } else if (errorInfo.statusCode >= 500) {
           errorType = 'network';
           title = 'Server Error';
@@ -1051,7 +1053,7 @@ export const ChatImpl = memo(
       if (!chatStarted) {
         setFakeLoading(true);
 
-        if (autoSelectTemplate) {
+        if (autoSelectTemplate && !llmPolicy?.noEgress) {
           const { template, title } = await selectStarterTemplate({
             message: finalMessageContent,
             model,
@@ -1234,6 +1236,17 @@ export const ChatImpl = memo(
       }
     }, [accountMode, accountSelectedProvider, accountSelectedModel]);
 
+    // The org default replaces a selection the company policy does not allow, without saving it as the user's choice.
+    useEffect(() => {
+      const d = defaultSelection(llmPolicy, { provider: provider.name, model });
+      const p = d && PROVIDER_LIST.find((item) => item.name === d.provider);
+
+      if (d && p) {
+        setProvider(p as ProviderInfo);
+        setModel(d.model);
+      }
+    }, [llmPolicy, provider.name, model]);
+
     const handleModelChange = (newModel: string) => {
       setModel(newModel);
       setSecureCookie('selectedModel', newModel, { expires: 30 });
@@ -1272,7 +1285,11 @@ export const ChatImpl = memo(
         setModel={handleModelChange}
         provider={provider}
         setProvider={handleProviderChange}
-        providerList={smokeTestMode ? [SMOKE_TEST_PROVIDER] : activeProviders}
+        providerList={
+          smokeTestMode
+            ? [SMOKE_TEST_PROVIDER]
+            : (orgProviderList(llmPolicy, PROVIDER_LIST as ProviderInfo[]) ?? activeProviders)
+        }
         handleInputChange={(e) => {
           onTextareaChange(e);
           debouncedCachePrompt(e);

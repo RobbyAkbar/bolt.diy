@@ -1,6 +1,7 @@
 import { useStore } from '@nanostores/react';
 import { ClientOnly } from 'remix-utils/client-only';
 import { HeaderActionButtons } from './HeaderActionButtons.client';
+import { NoEgressBadge } from './NoEgressBadge';
 import { ChatDescription } from '~/lib/persistence/ChatDescription.client';
 import { chatStore } from '~/lib/stores/chat';
 import { classNames } from '~/utils/classNames';
@@ -28,6 +29,7 @@ export function Header() {
           <img src="/logo-dark-styled.png" alt="RakIT" className="w-[90px] inline-block hidden dark:block" />
         </a>
       </div>
+      <ClientOnly>{() => <NoEgressBadge />}</ClientOnly>
       {chat.started && ( // Display ChatDescription and HeaderActionButtons only when the chat has started.
         <>
           <span className="flex-1 px-4 truncate text-center text-bolt-elements-textPrimary">
