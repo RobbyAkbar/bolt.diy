@@ -159,6 +159,28 @@ describe('LlmPolicyPage', () => {
     });
   });
 
+  it('an emptied quota limit cannot be saved; an explicit 0 still saves', async () => {
+    state.quotas = [{ scope: 'global', scopeId: '*', tokenLimit: 1000 }] as any;
+    render(<LlmPolicyPage />);
+
+    const limit = await screen.findByRole('spinbutton', { name: 'Batas token Global' });
+    const save = screen.getByRole('button', { name: 'Simpan kuota Global' }) as HTMLButtonElement;
+
+    fireEvent.change(limit, { target: { value: '' } });
+    expect(save.disabled).toBe(true);
+    fireEvent.click(save);
+    expect(calls).toHaveLength(0);
+
+    fireEvent.change(limit, { target: { value: '0' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toMatchObject({
+      method: 'PUT',
+      url: '/api/admin/llm/quotas',
+      body: { scope: 'global', scopeId: '*', tokenLimit: 0 },
+    });
+  });
+
   it('shows the server error from body.error', async () => {
     vi.stubGlobal('fetch', async (_u: string, init?: RequestInit) =>
       init?.method && init.method !== 'GET'

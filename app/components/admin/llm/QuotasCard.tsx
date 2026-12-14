@@ -37,6 +37,7 @@ function QuotaRow({ quota, state, save }: { quota: Quota; state: LlmState; save:
         <Button
           size="sm"
           aria-label={t('admin.llm.saveQuota', { who })}
+          disabled={limit === ''}
           onClick={() => save('PUT', '/api/admin/llm/quotas', { ...target, tokenLimit: Number(limit) })}
         >
           {t('admin.llm.save')}
