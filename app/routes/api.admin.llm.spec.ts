@@ -178,6 +178,18 @@ describe('admin llm api', () => {
     expect((await send('PUT', `/api/admin/llm/providers/${name}`, body)).status).toBe(400);
   });
 
+  it('PUT a provider that ignores base URLs with a base URL (local) → 400, no row written', async () => {
+    const res = await send('PUT', '/api/admin/llm/providers/OpenAI', {
+      enabled: true,
+      baseUrl: 'http://llm.internal/v1',
+      dataLocation: 'local',
+    });
+
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as any).error).toMatch(/base URL/);
+    expect((await state()).providers.find((p: any) => p.provider === 'OpenAI')).toBeUndefined();
+  });
+
   it('noEgress on: a cloud provider cannot be enabled or tested, and nothing is fetched', async () => {
     const anthropic = mockProvider('Anthropic');
     await setOrgSetting(kit.db, 'llm', { ...(await state()).policy, noEgress: true }, 'root');

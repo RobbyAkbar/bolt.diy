@@ -91,6 +91,11 @@ export async function action(args: ActionFunctionArgs) {
       return fail('A local provider needs a base URL');
     }
 
+    // Only providers with a baseUrlKey read a base URL; others would silently call the vendor's public API.
+    if (body.baseUrl && !impl.config.baseUrlKey) {
+      return fail('This provider does not support a custom base URL');
+    }
+
     if (snapshot.policy.noEgress && body.enabled && body.dataLocation === 'cloud') {
       return fail('Cloud providers cannot be enabled while "no egress" is on');
     }
