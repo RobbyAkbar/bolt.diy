@@ -1,5 +1,6 @@
 export const id: Record<string, string> = {
   'common.signOut': 'Keluar',
+  'chat.enhanceFailed': 'Gagal menyempurnakan prompt',
   'common.admin': 'Admin',
   'admin.nav.users': 'Pengguna',
   'admin.nav.audit': 'Audit',

@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { toast } from 'react-toastify';
+import { t } from '~/lib/i18n';
 import type { ProviderInfo } from '~/types/model';
 import { createScopedLogger } from '~/utils/logger';
 
@@ -37,6 +39,15 @@ export function usePromptEnhancer() {
       method: 'POST',
       body: JSON.stringify(requestBody),
     });
+
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as { message?: string } | null;
+      toast.error(body?.message || t('chat.enhanceFailed'));
+      setInput(input);
+      resetEnhancer();
+
+      return;
+    }
 
     const reader = response.body?.getReader();
 

@@ -50,6 +50,7 @@ const DOM_TESTS = [
   'app/lib/persistence/ChatDescription.spec.tsx',
   'app/lib/hooks/useMessageParser.spec.ts',
   'app/lib/hooks/useDataOperations.spec.ts',
+  'app/lib/hooks/usePromptEnhancer.spec.ts',
   'app/lib/persistence/useChatHistory.spec.tsx',
   'app/lib/persistence/migrateSettingsToServer.spec.ts',
 

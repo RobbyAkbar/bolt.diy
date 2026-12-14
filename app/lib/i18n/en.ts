@@ -1,5 +1,6 @@
 export const en: Record<string, string> = {
   'common.signOut': 'Sign out',
+  'chat.enhanceFailed': 'Prompt enhancement failed',
   'common.admin': 'Admin',
   'admin.nav.users': 'Users',
   'admin.nav.audit': 'Audit',
