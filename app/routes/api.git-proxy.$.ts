@@ -153,7 +153,9 @@ async function handleProxyRequest(request: Request, path: string | undefined, co
       let next: URL | null = null;
 
       try {
-        next = new URL(response.headers.get('location') ?? '', finalUrl);
+        const location = response.headers.get('location');
+
+        next = location ? new URL(location, finalUrl) : null;
       } catch {
         // invalid Location: treated as disallowed below
       }
@@ -170,6 +172,12 @@ async function handleProxyRequest(request: Request, path: string | undefined, co
       }
 
       hops++;
+
+      // the old `redirect: 'follow'` dropped credentials on cross-host redirects
+      if (next.hostname !== new URL(finalUrl).hostname) {
+        headers.delete('authorization');
+      }
+
       finalUrl = next.href;
       headers.set('Host', next.hostname);
       response = await fetch(finalUrl, fetchOptions);

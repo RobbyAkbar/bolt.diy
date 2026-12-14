@@ -4,7 +4,7 @@ import { action, isAllowedGitHost, loader } from './api.git-proxy.$';
 
 const { queryRoute } = createStaticHandler([{ path: '/api/git-proxy/*', loader, action }]);
 
-const fetchMock = vi.fn();
+const fetchMock = Object.assign(vi.fn(), { responses: [] as Response[] });
 
 let logSpy: ReturnType<typeof vi.spyOn>;
 
@@ -96,6 +96,55 @@ describe('/api/git-proxy', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     },
   );
+  describe('redirect handling', () => {
+    const auth = { Authorization: 'Basic abc' };
+    const env = { GIT_PROXY_ALLOWED_HOSTS: 'github.com,gitlab.com' };
+
+    const redirect = (location?: string) =>
+      new Response(null, { status: 302, headers: location ? { Location: location } : {} });
+
+    // the proxy mutates one Headers object between hops, so record the value at call time
+    const sentAuth: Array<string | null> = [];
+
+    beforeEach(() => {
+      sentAuth.length = 0;
+      fetchMock.responses.length = 0;
+      fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
+        sentAuth.push(new Headers(init.headers).get('authorization'));
+
+        return fetchMock.responses.shift() ?? new Response('ok');
+      });
+    });
+
+    it('cross-host redirect drops Authorization; the first request carries it', async () => {
+      fetchMock.responses.push(redirect('https://gitlab.com/x'));
+      expect((await get('/api/git-proxy/github.com/a/b', env, auth)).status).toBe(200);
+      expect(sentAuth).toEqual(['Basic abc', null]);
+    });
+    it('same-host redirect keeps Authorization', async () => {
+      fetchMock.responses.push(redirect('https://github.com/new/b'));
+      await get('/api/git-proxy/github.com/a/b', env, auth);
+      expect(sentAuth).toEqual(['Basic abc', 'Basic abc']);
+    });
+    it('four consecutive redirects → 502 after 4 fetches', async () => {
+      for (let i = 0; i < 4; i++) {
+        fetchMock.responses.push(redirect(`https://github.com/r${i}`));
+      }
+
+      expect((await get('/api/git-proxy/github.com/a/b', env, auth)).status).toBe(502);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
+    it('redirect to a host with a port → 502, one fetch', async () => {
+      fetchMock.responses.push(redirect('https://github.com:8443/x'));
+      expect((await get('/api/git-proxy/github.com/a/b', env, auth)).status).toBe(502);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+    it('redirect without Location → 502, one fetch', async () => {
+      fetchMock.responses.push(redirect());
+      expect((await get('/api/git-proxy/github.com/a/b', env, auth)).status).toBe(502);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+  });
   it('redirect on POST → 502', async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 307, headers: { Location: 'https://github.com/x' } }));
     expect((await post('/api/git-proxy/github.com/a/b.git/git-upload-pack')).status).toBe(502);
