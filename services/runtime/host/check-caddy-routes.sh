@@ -6,7 +6,7 @@ pass() { echo "PASS $1"; }
 bad() { echo "FAIL $1"; fail=1; }
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 
-[ "$(code https://rakit.microo.dev/runtime/health)" = 401 ] && pass "runtime API behind basic_auth" || bad "runtime API not behind basic_auth"
+[ "$(code https://rakit.microo.dev/runtime/health)" = 401 ] && pass "runtime API behind login" || bad "runtime API not behind login"
 [ "$(code -H 'X-Auth-User: robby' 'http://127.0.0.1:7070/runtime/sandboxes/x/fs?path=a')" = 403 ] \
   && pass "direct calls without the proxy secret are refused" || bad "direct call without secret was not refused"
 
@@ -21,5 +21,7 @@ case "$out" in 000|404) pass "no app served for unknown apps host ($out)" ;; *) 
 [ "$(docker exec boltdiy-caddy-1 wget -qO- http://runtime:7070/runtime/health 2>/dev/null)" = ok ] \
   && pass "caddy reaches runtime over the compose network" || bad "caddy cannot reach runtime"
 
-[ "$(code https://rakit.microo.dev/)" = 401 ] && pass "app still behind basic_auth" || bad "app login changed"
+# basic_auth answers 401; SSO (deploy/auth) redirects pages to the oauth2-proxy login.
+out=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' https://rakit.microo.dev/)
+case "$out" in 401*|"302 https://rakit.microo.dev/oauth2/start"*) pass "app behind login ($out)" ;; *) bad "app login changed ($out)" ;; esac
 exit $fail
