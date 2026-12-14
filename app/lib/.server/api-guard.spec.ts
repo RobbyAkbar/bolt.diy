@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { guardApiRequest, guardApiUser, normalizeApiPath } from './api-guard';
+import { guardApi, guardApiRequest, guardApiUser, normalizeApiPath } from './api-guard';
 import { migrate } from '~/lib/.server/db/migrations';
 import { createTestD1 } from '~/lib/.server/usage/test-d1';
 
@@ -205,5 +205,42 @@ describe('guardApiUser', () => {
     const { ctx } = await setup();
     expect((await guardApiUser(req('/api/models'), ctx))?.status).toBe(401);
     expect((await guardApiUser(req('/api/%E0%A4%A', { user: 'erik' }), ctx))?.status).toBe(400);
+  });
+});
+
+describe('guardApi (both stages)', () => {
+  const setup = async () => {
+    const db = createTestD1();
+    await migrate(db);
+
+    const env = { ...ON, AUTH_PROVIDER: 'oidc', USAGE_DB: db, HISTORY_BLOBS: {} as R2Bucket };
+
+    return { db, env, run: (r: Request) => guardApi(r, env, { cloudflare: { env } }) };
+  };
+  const post = (user: string) =>
+    req('/api/mcp-update-config', { method: 'POST', user, origin: 'http://app-prod:5173' });
+
+  it('no identity -> 401', async () => {
+    const { run } = await setup();
+    expect((await run(req('/api/models')))?.status).toBe(401);
+  });
+  it('disabled account -> 403', async () => {
+    const { db, run } = await setup();
+    expect(await run(req('/api/models', { user: 'erik' }))).toBeNull();
+    await db.prepare("UPDATE users SET status = 'disabled'").run();
+    expect((await run(req('/api/models', { user: 'erik' })))?.status).toBe(403);
+  });
+  it('admin-only path: non-admin 403, admin null', async () => {
+    const { run } = await setup();
+    expect((await run(post('erik')))?.status).toBe(403);
+    expect(await run(post('robby'))).toBeNull();
+  });
+  it('/api/admin/* is admin-only in the guard', async () => {
+    const { run } = await setup();
+    expect((await run(req('/api/admin/anything', { user: 'erik' })))?.status).toBe(403);
+    expect(await run(req('/api/admin/anything', { user: 'robby' }))).toBeNull();
+  });
+  it('outside server mode -> null', async () => {
+    expect(await guardApi(req('/api/models'), {}, { cloudflare: { env: {} } })).toBeNull();
   });
 });

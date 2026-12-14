@@ -2,7 +2,7 @@ import { isServerMode, requireUser } from '~/lib/.server/org/auth';
 import { getAuthHeaderName, getRequestUser, isAdmin, type UsageContext } from '~/lib/.server/usage/identity';
 import { isAllowedOrigin } from '~/lib/security';
 
-export const ADMIN_ONLY_PATHS = ['/api/mcp-update-config', '/api/system', '/api/git-info', '/api/update'];
+export const ADMIN_ONLY_PATHS = ['/api/mcp-update-config', '/api/system', '/api/git-info', '/api/update', '/api/admin'];
 
 /*
  * Mirrors react-router's getNormalizedPath (case-sensitive `/_.data` then `.data` suffix), so the guard
@@ -88,4 +88,13 @@ export async function guardApiUser(request: Request, context: UsageContext): Pro
   }
 
   return isAdminOnly(path) && env.user.role !== 'admin' ? Response.json({ error: 'Forbidden' }, { status: 403 }) : null;
+}
+
+/** The one entry point workers/app.ts uses: stage one, then (only if it passes) stage two. */
+export async function guardApi(
+  request: Request,
+  env: Record<string, unknown>,
+  context: UsageContext,
+): Promise<Response | null> {
+  return guardApiRequest(request, env) ?? (await guardApiUser(request, context));
 }
