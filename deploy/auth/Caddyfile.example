@@ -4,7 +4,7 @@
 # The proxy is the trust boundary: client-sent X-Auth-*, X-Runtime-* and X-Rakit-* headers are dropped
 # BEFORE anything else runs; only Caddy sets them afterwards.
 #
-# Env: RAKIT_DOMAIN, RUNTIME_APPS_DOMAIN, RUNTIME_PROXY_SECRET (from .env.runtime);
+# Env: RAKIT_DOMAIN, RUNTIME_APPS_DOMAIN, RUNTIME_PROXY_SECRET (from .env.runtime), AUTH_USER_SOURCE_HEADER;
 # APP_UPSTREAM / RUNTIME_UPSTREAM only to point at other upstreams (the integration test does).
 {
 	on_demand_tls {
@@ -26,7 +26,8 @@
 }
 
 {$RAKIT_DOMAIN} {
-	# route = run in the order written (strip first, set later).
+	# route = run in the order written (strip first, set later). Never drop the strip or move it out of this
+	# route: it is the only thing removing client-sent identity headers that oauth2-proxy does not overwrite.
 	route {
 		import strip_client_headers
 
@@ -41,9 +42,14 @@
 			respond 404
 		}
 
+		# Keep the strip above first in this route and keep every copy_headers target under X-Auth-*: Caddy 2.10
+		# copy_headers only sets a header the auth response has; it never deletes a client-sent one.
+		# AUTH_USER_SOURCE_HEADER is X-Auth-Request-Email only in the basic-auth migration mode (README). Caddy keeps
+		# one target per source header and the last one wins, so X-Auth-User is listed last: in that mode it gets
+		# the email and X-Auth-Email is not sent (the app ignores it with AUTH_PROVIDER=basic).
 		forward_auth oauth2-proxy:4180 {
 			uri /oauth2/auth
-			copy_headers X-Auth-Request-User>X-Auth-User X-Auth-Request-Email>X-Auth-Email X-Auth-Request-Preferred-Username>X-Auth-Name X-Auth-Request-Groups>X-Auth-Groups
+			copy_headers X-Auth-Request-Email>X-Auth-Email X-Auth-Request-Preferred-Username>X-Auth-Name X-Auth-Request-Groups>X-Auth-Groups {$AUTH_USER_SOURCE_HEADER:X-Auth-Request-User}>X-Auth-User
 
 			@unauthorized status 401
 			handle_response @unauthorized {

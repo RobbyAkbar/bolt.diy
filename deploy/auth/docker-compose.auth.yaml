@@ -13,7 +13,9 @@ services:
     environment:
       # The app host; previews are p-<id>-<port>.<this host>, so it equals the runtime's preview domain.
       - RAKIT_DOMAIN=${RUNTIME_PREVIEW_DOMAIN:?set RUNTIME_PREVIEW_DOMAIN in .env to the app host}
-      - RUNTIME_APPS_DOMAIN=${RUNTIME_APPS_DOMAIN:-apps.microo.dev}
+      - RUNTIME_APPS_DOMAIN=${RUNTIME_APPS_DOMAIN:?set RUNTIME_APPS_DOMAIN in .env to the deployed-apps domain}
+      # X-Auth-Request-Email only for the basic-auth migration mode (README); never empty.
+      - AUTH_USER_SOURCE_HEADER=${AUTH_USER_SOURCE_HEADER:-X-Auth-Request-User}
     # RUNTIME_PROXY_SECRET, shared with the runtime service only (see docker-compose.yaml).
     env_file:
       - path: .env.runtime
@@ -22,6 +24,10 @@ services:
       - ./deploy/auth/Caddyfile.example:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+    networks:
+      default:
+        # oauth2-proxy reaches the issuer https://<app host>/dex here, not via public DNS (NAT hairpin).
+        aliases: ['${RUNTIME_PREVIEW_DOMAIN:?}']
     profiles:
       - production
 
