@@ -71,6 +71,12 @@ describe('llm-store', () => {
     expect((await listOrgProviders(db, mk))[0]).toMatchObject({ hasKey: false, last4: null });
   });
 
+  it('setOrgProviderKey rejects an unknown provider without leaking the key', async () => {
+    const attempt = setOrgProviderKey(db, mk, 'Nope', 'sk-org-1234567890abcd');
+    await expect(attempt).rejects.toThrow(/Nope/);
+    await expect(attempt).rejects.not.toThrow(/sk-org/);
+  });
+
   it('a key written under another master key is unreadable and not returned', async () => {
     await putOrgProvider(db, { provider: 'OpenAI', enabled: true, baseUrl: null, dataLocation: 'cloud' });
     await setOrgProviderKey(db, mk, 'OpenAI', 'sk-org-1234567890abcd');
