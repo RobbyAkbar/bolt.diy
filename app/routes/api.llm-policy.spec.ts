@@ -1,0 +1,194 @@
+import { createStaticHandler } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { action as chatAction } from './api.chat';
+import { action as enhancerAction } from './api.enhancer';
+import { action as llmcallAction } from './api.llmcall';
+import { putQuota } from '~/lib/.server/org/llm-store';
+import {
+  asRole,
+  createOrgTestEnv,
+  makeHostile,
+  mockProvider,
+  seedOrgLlm,
+  TEST_MASTER_KEY,
+  USER_KEY,
+  userIdOf,
+} from '~/lib/.server/org/llm-test-kit';
+import { POLICY_MESSAGES } from '~/lib/.server/org/model-policy';
+import { loadMasterKey } from '~/lib/.server/settings/crypto';
+import { putSecret } from '~/lib/.server/settings/store';
+import { recordUsage } from '~/lib/.server/usage/store';
+import { LLMManager } from '~/lib/modules/llm/manager';
+import { PROVIDER_LIST } from '~/utils/constants';
+
+const { queryRoute } = createStaticHandler([
+  { path: '/api/chat', action: chatAction },
+  { path: '/api/enhancer', action: enhancerAction },
+  { path: '/api/llmcall', action: llmcallAction },
+]);
+
+const chat = (text: string) => ({
+  messages: [{ id: 'm1', role: 'user', parts: [{ type: 'text', text }] }],
+  chatMode: 'discuss',
+});
+
+describe('LLM routes enforce the org model policy', () => {
+  let kit: ReturnType<typeof createOrgTestEnv>;
+  let openAILike: ReturnType<typeof mockProvider>;
+  let anthropic: ReturnType<typeof mockProvider>;
+  let openAI: ReturnType<typeof mockProvider>;
+
+  const post = (path: string, body: unknown, headers: Record<string, string>) =>
+    queryRoute(
+      new Request(`http://localhost${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      }),
+      { requestContext: kit.context },
+    ) as Promise<Response>;
+
+  beforeEach(() => {
+    kit = createOrgTestEnv();
+    openAILike = mockProvider('OpenAILike');
+    anthropic = mockProvider('Anthropic');
+    openAI = mockProvider('OpenAI');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  describe('org mode', () => {
+    beforeEach(() => seedOrgLlm(kit.db));
+
+    it.each([
+      ['/api/chat', chat('[Model: gpt-4o]\n\n[Provider: OpenAI]\n\nhi')],
+      ['/api/llmcall', { message: 'hi', model: 'gpt-4o', provider: { name: 'OpenAI' } }],
+      ['/api/enhancer', { message: 'hi', model: 'gpt-4o', provider: { name: 'OpenAI' } }],
+    ])(
+      'org: developer editing the request to a model outside the allowlist → 400 on %s, no model call',
+      async (path, body) => {
+        const res = await post(path, body, asRole('developer'));
+        expect(res.status).toBe(400);
+        expect(((await res.json()) as any).message).toBe(POLICY_MESSAGES.modelNotAllowed('OpenAI', 'gpt-4o'));
+
+        for (const p of [openAILike, anthropic, openAI]) {
+          expect(p.spy).not.toHaveBeenCalled();
+        }
+      },
+    );
+
+    const bizCall = () =>
+      post(
+        '/api/llmcall',
+        { message: 'hi', model: 'claude-test', provider: { name: 'Anthropic' }, streamOutput: true },
+        asRole('business'),
+      );
+
+    it('org: business sending another allowed model still gets the class default', async () => {
+      await (await bizCall()).text();
+      expect((openAILike.spy.mock.calls[0][0] as any).model).toBe('corp-small');
+      expect(anthropic.spy).not.toHaveBeenCalled();
+    });
+
+    it('org: the user key and baseUrl never reach the provider', async () => {
+      await makeHostile(kit.db, 'dev1');
+
+      const res = await post(
+        '/api/enhancer',
+        { message: 'hi', model: 'corp-coder', provider: { name: 'OpenAILike' } },
+        asRole('developer'),
+      );
+
+      // The enhancer body is a string stream (pre-existing): Node's Response cannot read it, so only the status is checked.
+      expect(res.status).toBe(200);
+
+      const arg = openAILike.spy.mock.calls[0][0] as any;
+      expect(arg.apiKeys.OpenAILike).toBe('sk-org-local-000000000001');
+      expect(arg.providerSettings.OpenAILike.baseUrl).toBe('http://llm.internal:8000/v1');
+    });
+
+    it('org: a chat message without a [Model:] marker uses the class default, not DEFAULT_MODEL', async () => {
+      const res = await post('/api/chat', chat('hi'), asRole('developer'));
+      await res.text();
+      expect(res.status).toBe(200);
+      expect((openAILike.spy.mock.calls[0][0] as any).model).toBe('corp-coder');
+    });
+
+    it('org: non-stream llmcall uses the pinned model without listing provider models', async () => {
+      const listing = vi.spyOn(LLMManager.prototype, 'updateModelList');
+
+      const res = await post(
+        '/api/llmcall',
+        { message: 'hi', model: 'corp-coder', provider: { name: 'OpenAILike' }, streamOutput: false },
+        asRole('developer'),
+      );
+      await res.text();
+      expect(res.status).toBe(200);
+      expect(listing).not.toHaveBeenCalled();
+      expect((openAILike.spy.mock.calls[0][0] as any).model).toBe('corp-coder');
+    });
+
+    it('usage row carries user_id, project_id and task_class', async () => {
+      await (await bizCall()).text();
+      await Promise.all(kit.pending);
+      expect(
+        await kit.db.prepare('SELECT user_id, project_id, task_class, provider, model, key_source FROM usage').first(),
+      ).toEqual({
+        user_id: await userIdOf(kit.db, 'biz1'),
+        project_id: null,
+        task_class: 'utility',
+        provider: 'OpenAILike',
+        model: 'corp-small',
+        key_source: 'server',
+      });
+    });
+
+    it('quota at the limit → 429 on /api/chat before any model call', async () => {
+      const userId = await userIdOf(kit.db, 'biz1');
+      await putQuota(kit.db, { scope: 'user', scopeId: userId, tokenLimit: 10 });
+      await recordUsage(kit.db, {
+        ts: new Date().toISOString(),
+        user: 'biz1',
+        endpoint: 'chat',
+        provider: 'OpenAILike',
+        model: 'corp-coder',
+        keySource: 'server',
+        tokens: { totalTokens: 10 },
+        userId,
+      });
+
+      const res = await post('/api/chat', chat('hi'), asRole('business'));
+      expect(res.status).toBe(429);
+      expect(((await res.json()) as any).message).toBe(POLICY_MESSAGES.quotaExceeded);
+
+      for (const p of [openAILike, anthropic, openAI]) {
+        expect(p.spy).not.toHaveBeenCalled();
+      }
+    });
+  });
+
+  it('byok (no policy row): the requested model and the account key are used as before', async () => {
+    const mk = (await loadMasterKey({ cloudflare: { env: { SECRETS_ENCRYPTION_KEY: TEST_MASTER_KEY } } }))!;
+    await putSecret(kit.db, mk, await userIdOf(kit.db, 'dev1'), 'OpenAI', USER_KEY);
+
+    const openAIStatic = PROVIDER_LIST.find((p) => p.name === 'OpenAI')!.staticModels[0].name;
+
+    const res = await post(
+      '/api/llmcall',
+      { message: 'hi', model: openAIStatic, provider: { name: 'OpenAI' }, streamOutput: true },
+      asRole('developer'),
+    );
+    await res.text();
+    await Promise.all(kit.pending);
+
+    expect(openAI.spy.mock.calls[0][0]).toMatchObject({ model: openAIStatic, apiKeys: { OpenAI: USER_KEY } });
+    expect(await kit.db.prepare('SELECT task_class, key_source, model FROM usage').first()).toEqual({
+      task_class: 'utility',
+      key_source: 'user',
+      model: openAIStatic,
+    });
+  });
+});

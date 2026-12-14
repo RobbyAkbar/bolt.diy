@@ -4,7 +4,7 @@ import { toApiErrorResponse, toMissingCredentialError } from '~/lib/.server/api/
 import { readJsonBody } from '~/lib/.server/api/read-body';
 import { REQUEST_LIMITS, enhancerRequestSchema, parseBody } from '~/lib/.server/api/schemas';
 import { streamText } from '~/lib/.server/llm/stream-text';
-import { getRequestCredentials } from '~/lib/.server/settings/credentials';
+import { authorizeLlm } from '~/lib/.server/org/model-policy';
 import { requireLlmUser } from '~/lib/.server/usage/identity';
 import { trackUsage } from '~/lib/.server/usage/store';
 import { createMessage } from '~/lib/persistence/messageMigration';
@@ -38,7 +38,16 @@ async function enhancerAction({ context, request }: ActionFunctionArgs) {
   const { message, model } = body;
   const providerName = body.provider.name;
 
-  const { apiKeys, providerSettings } = await getRequestCredentials(request, context);
+  const grant = await authorizeLlm(request, context, {
+    requested: { provider: providerName, model },
+    taskClass: 'utility',
+  });
+
+  if (grant instanceof Response) {
+    return grant;
+  }
+
+  const { apiKeys, providerSettings } = grant;
 
   try {
     const result = await streamText({
@@ -80,6 +89,7 @@ async function enhancerAction({ context, request }: ActionFunctionArgs) {
       env: context.cloudflare?.env as any,
       apiKeys,
       providerSettings,
+      ...grant.pin,
       options: {
         system:
           'You are a senior software principal architect, you should help the user analyse the user query and enrich it with the necessary context and constraints to make it more specific, actionable, and effective. You should also ensure that the prompt is self-contained and uses professional language. Your response should ONLY contain the enhanced prompt text. Do not include any explanations, metadata, or wrapper tags.',
@@ -99,9 +109,13 @@ async function enhancerAction({ context, request }: ActionFunctionArgs) {
       context,
       request,
       endpoint: 'enhancer',
-      provider: providerName,
-      model,
+      provider: grant.provider,
+      model: grant.model,
       apiKeys,
+      keySource: grant.keySource,
+      userId: grant.userId,
+      projectId: grant.projectId,
+      taskClass: grant.taskClass,
       usage: result.totalUsage,
     });
 

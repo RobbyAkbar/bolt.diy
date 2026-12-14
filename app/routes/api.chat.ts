@@ -20,8 +20,8 @@ import { repairBuildToolCall } from '~/lib/.server/llm/project-tool-input';
 import { getWebResearchInstructions } from '~/lib/.server/llm/prompt-web-tools';
 import { getFilePaths, selectContext } from '~/lib/.server/llm/select-context';
 import { streamText, type StreamingOptions } from '~/lib/.server/llm/stream-text';
-import { extractPropertiesFromMessage } from '~/lib/.server/llm/utils';
-import { getRequestCredentials } from '~/lib/.server/settings/credentials';
+import { extractPropertiesFromMessage, hasModelMarker } from '~/lib/.server/llm/utils';
+import { authorizeLlm } from '~/lib/.server/org/model-policy';
 import { requireLlmUser } from '~/lib/.server/usage/identity';
 import { isFinalChatSegment, trackUsage } from '~/lib/.server/usage/store';
 import { getAgentLoopProgress } from '~/lib/common/agentLoop';
@@ -87,7 +87,17 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   const files = asFileMap(body.files);
   const designScheme = asDesignScheme(body.designScheme);
 
-  const { apiKeys, providerSettings } = await getRequestCredentials(request, context);
+  const grant = await authorizeLlm(request, context, {
+    requested: lastUserMessage && hasModelMarker(lastUserMessage) ? usageTarget : null,
+    taskClass: chatMode === 'build' ? 'agent' : 'chat',
+    projectId: null,
+  });
+
+  if (grant instanceof Response) {
+    return grant;
+  }
+
+  const { apiKeys, providerSettings } = grant;
 
   /*
    * SwitchableStream is no longer used: its .switches counter was the only
@@ -169,6 +179,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
             env: context.cloudflare?.env,
             apiKeys,
             providerSettings,
+            llm: grant.utilityPin,
             promptId,
             contextOptimization,
             onFinish(resp) {
@@ -217,6 +228,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
             apiKeys,
             files: files ?? {},
             providerSettings,
+            llm: grant.utilityPin,
             promptId,
             contextOptimization,
             summary,
@@ -432,14 +444,18 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
               cumulativeUsage.totalTokens += usage.totalTokens || 0;
             }
 
-            if (usageTarget && isFinalChatSegment(finishReason, responseSegments, MAX_RESPONSE_SEGMENTS)) {
+            if (isFinalChatSegment(finishReason, responseSegments, MAX_RESPONSE_SEGMENTS)) {
               void trackUsage({
                 context,
                 request,
                 endpoint: 'chat',
-                provider: usageTarget.provider,
-                model: usageTarget.model,
+                provider: grant.provider,
+                model: grant.model,
                 apiKeys,
+                keySource: grant.keySource,
+                userId: grant.userId,
+                projectId: grant.projectId,
+                taskClass: grant.taskClass,
                 usage: {
                   inputTokens: cumulativeUsage.promptTokens,
                   outputTokens: cumulativeUsage.completionTokens,
@@ -513,6 +529,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
               designScheme,
               summary,
               messageSliceId,
+              ...grant.pin,
             });
 
             writer.merge(
@@ -555,6 +572,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           designScheme,
           summary,
           messageSliceId,
+          ...grant.pin,
         });
 
         writer.merge(

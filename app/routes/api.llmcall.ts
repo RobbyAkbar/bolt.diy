@@ -13,7 +13,7 @@ import { REQUEST_LIMITS, asProviderInfo, llmCallRequestSchema, parseBody } from 
 import { MAX_TOKENS, PROVIDER_COMPLETION_LIMITS, isReasoningModel } from '~/lib/.server/llm/constants';
 import { toLlmCallResponse } from '~/lib/.server/llm/llmcall-response';
 import { streamText } from '~/lib/.server/llm/stream-text';
-import { getRequestCredentials } from '~/lib/.server/settings/credentials';
+import { authorizeLlm } from '~/lib/.server/org/model-policy';
 import { requireLlmUser } from '~/lib/.server/usage/identity';
 import { trackUsage } from '~/lib/.server/usage/store';
 import { LLMManager } from '~/lib/modules/llm/manager';
@@ -107,7 +107,16 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
   const provider = asProviderInfo(body.provider);
   const { name: providerName } = provider;
 
-  const { apiKeys, providerSettings } = await getRequestCredentials(request, context);
+  const grant = await authorizeLlm(request, context, {
+    requested: { provider: providerName, model },
+    taskClass: 'utility',
+  });
+
+  if (grant instanceof Response) {
+    return grant;
+  }
+
+  const { apiKeys, providerSettings } = grant;
 
   if (streamOutput) {
     try {
@@ -126,17 +135,22 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
         env: context.cloudflare?.env as any,
         apiKeys,
         providerSettings,
-        model,
-        provider: providerName,
+        model: grant.model,
+        provider: grant.provider,
+        modelInfo: grant.pin?.modelInfo,
       });
 
       void trackUsage({
         context,
         request,
         endpoint: 'llmcall',
-        provider: providerName,
-        model,
+        provider: grant.provider,
+        model: grant.model,
         apiKeys,
+        keySource: grant.keySource,
+        userId: grant.userId,
+        projectId: grant.projectId,
+        taskClass: grant.taskClass,
         usage: result.totalUsage,
       });
 
@@ -159,8 +173,11 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
     }
   } else {
     try {
-      const models = await getModelList({ apiKeys, providerSettings, serverEnv: context.cloudflare?.env as any });
-      const modelDetails = models.find((m: ModelInfo) => m.name === model);
+      const modelDetails =
+        grant.pin?.modelInfo ??
+        (await getModelList({ apiKeys, providerSettings, serverEnv: context.cloudflare?.env as any })).find(
+          (m: ModelInfo) => m.name === model,
+        );
 
       if (!modelDetails) {
         throw new ApiError(`Model "${model}" is not available for this provider.`, {
@@ -185,7 +202,7 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
         });
       }
 
-      const providerInfo = PROVIDER_LIST.find((p) => p.name === provider.name);
+      const providerInfo = PROVIDER_LIST.find((p) => p.name === grant.provider);
 
       if (!providerInfo) {
         throw new ApiError(`Provider "${provider.name}" is not a supported provider.`, {
@@ -257,9 +274,13 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
         context,
         request,
         endpoint: 'llmcall',
-        provider: providerName,
-        model,
+        provider: grant.provider,
+        model: grant.model,
         apiKeys,
+        keySource: grant.keySource,
+        userId: grant.userId,
+        projectId: grant.projectId,
+        taskClass: grant.taskClass,
         usage: result.totalUsage,
       });
       logger.info(`Generated response`);

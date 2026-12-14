@@ -9,6 +9,10 @@ import {
 import type { ContextAnnotation } from '~/types/context';
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, MODEL_REGEX, PROVIDER_REGEX } from '~/utils/constants';
 
+export function hasModelMarker(message: AnyMessage): boolean {
+  return MODEL_REGEX.test(getFirstTextPart(message));
+}
+
 export function extractPropertiesFromMessage(message: AnyMessage): {
   model: string;
   provider: string;
