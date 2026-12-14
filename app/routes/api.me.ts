@@ -1,5 +1,6 @@
 import type { LoaderFunctionArgs } from 'react-router';
 import { requireUser } from '~/lib/.server/org/auth';
+import { getLlmPolicy } from '~/lib/.server/org/model-policy';
 import { readEnv, type UsageContext } from '~/lib/.server/usage/identity';
 import type { Me } from '~/lib/stores/session';
 
@@ -32,7 +33,7 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
     runtimeMode: ['', 'hybrid'].includes(readEnv(ctx, 'RAKIT_RUNTIME_MODE')?.trim().toLowerCase() ?? '')
       ? 'hybrid'
       : 'remote-only',
-    features: { projects: false, orgModels: false },
+    features: { projects: false, orgModels: (await getLlmPolicy(env.db)).mode === 'org' },
     logoutUrl: safeLogoutUrl(readEnv(ctx, 'AUTH_LOGOUT_URL')),
   };
 

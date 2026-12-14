@@ -1,4 +1,5 @@
 import type { LoaderFunction } from 'react-router';
+import { getRequestPolicy } from '~/lib/.server/org/model-policy';
 import { getRequestCredentials } from '~/lib/.server/settings/credentials';
 import { LLMManager } from '~/lib/modules/llm/manager';
 
@@ -12,6 +13,12 @@ export const loader: LoaderFunction = async ({ context, request }) => {
 
   const llmManager = LLMManager.getInstance(context?.cloudflare?.env as any);
   const providerInstance = llmManager.getProvider(provider);
+
+  const orgPolicy = providerInstance ? await getRequestPolicy(request, context) : null;
+
+  if (orgPolicy?.snapshot.policy.mode === 'org') {
+    return Response.json({ isSet: orgPolicy.snapshot.providers.some((p) => p.provider === provider && p.enabled) });
+  }
 
   if (!providerInstance || !providerInstance.config.apiTokenKey) {
     return Response.json({ isSet: false });

@@ -50,6 +50,7 @@ export default [
   { file: 'routes/api.history.me.ts', path: '/api/history/me' },
   { file: 'routes/api.history.$id.ts', path: '/api/history/:id' },
   { file: 'routes/api.history.$id.$kind.ts', path: '/api/history/:id/:kind' },
+  { file: 'routes/api.llm.policy.ts', path: '/api/llm/policy' },
   { file: 'routes/api.llmcall.ts', path: '/api/llmcall' },
   { file: 'routes/api.me.ts', path: '/api/me' },
   { file: 'routes/api.mcp-check.ts', path: '/api/mcp-check' },

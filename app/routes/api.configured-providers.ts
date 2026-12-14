@@ -1,5 +1,6 @@
 import type { LoaderFunction } from 'react-router';
 
+import { getRequestPolicy } from '~/lib/.server/org/model-policy';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { LOCAL_PROVIDERS } from '~/lib/stores/settings';
 
@@ -13,8 +14,14 @@ interface ConfiguredProvider {
  * API endpoint that detects which providers are configured via environment variables
  * This helps auto-enable providers that have been set up by the user
  */
-export const loader: LoaderFunction = async ({ context }) => {
+export const loader: LoaderFunction = async ({ context, request }) => {
   try {
+    if ((await getRequestPolicy(request, context))?.snapshot.policy.mode === 'org') {
+      return Response.json({
+        providers: LOCAL_PROVIDERS.map((name) => ({ name, isConfigured: false, configMethod: 'none' as const })),
+      });
+    }
+
     const llmManager = LLMManager.getInstance(context?.cloudflare?.env as any);
     const configuredProviders: ConfiguredProvider[] = [];
 
