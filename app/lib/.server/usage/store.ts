@@ -1,4 +1,5 @@
 import { getRequestUser, type UsageContext } from './identity';
+import { migrate } from '~/lib/.server/db/migrations';
 import { createScopedLogger } from '~/utils/logger';
 
 const logger = createScopedLogger('Usage');
@@ -11,29 +12,10 @@ export type UsageRange = { from: string; to: string };
 
 type KeySource = 'server' | 'user';
 
-const schemaReady = new WeakMap<D1Database, Promise<void>>();
-
 let warnedMissingDb = false;
 
 export function ensureSchema(db: D1Database): Promise<void> {
-  let ready = schemaReady.get(db);
-
-  if (!ready) {
-    ready = (async () => {
-      await db
-        .prepare(
-          'CREATE TABLE IF NOT EXISTS usage (id INTEGER PRIMARY KEY, ts TEXT NOT NULL, user TEXT NOT NULL, endpoint TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, total_tokens INTEGER NOT NULL, key_source TEXT NOT NULL)',
-        )
-        .run();
-      await db.prepare('CREATE INDEX IF NOT EXISTS idx_usage_user_ts ON usage(user, ts)').run();
-    })();
-
-    // A failed attempt is forgotten so the next request retries.
-    ready.catch(() => schemaReady.delete(db));
-    schemaReady.set(db, ready);
-  }
-
-  return ready;
+  return migrate(db);
 }
 
 const count = (value: unknown) =>

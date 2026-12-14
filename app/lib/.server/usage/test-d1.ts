@@ -11,8 +11,8 @@ export function createTestD1(): D1Database {
   const prepare = (sql: string, params: SQLInputValue[] = []) => ({
     bind: (...values: SQLInputValue[]) => prepare(sql, values),
     run: async () => {
-      sqlite.prepare(sql).run(...params);
-      return { success: true, results: [], meta: {} };
+      const result = sqlite.prepare(sql).run(...params);
+      return { success: true, results: [], meta: { changes: Number(result.changes) } };
     },
     all: async () => ({ success: true, results: sqlite.prepare(sql).all(...params), meta: {} }),
     first: async () => sqlite.prepare(sql).get(...params) ?? null,

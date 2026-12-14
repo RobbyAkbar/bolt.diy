@@ -1,5 +1,5 @@
 import { decryptSecret, encryptSecret, type MasterKey } from './crypto';
-import { ensureHistorySchema } from '~/lib/.server/history/users';
+import { migrate } from '~/lib/.server/db/migrations';
 import type { IProviderSetting } from '~/types/model';
 
 export type AccountSettings = {
@@ -11,31 +11,9 @@ export type SecretInfo = { last4: string | null; unreadable: boolean; updatedAt:
 
 const MAX_SETTINGS_BYTES = 64 * 1024;
 const MAX_SECRET_CHARS = 4096;
-const schemaReady = new WeakMap<D1Database, Promise<void>>();
-
-const SCHEMA = [
-  'CREATE TABLE IF NOT EXISTS user_settings (user_id TEXT PRIMARY KEY, settings TEXT, updated_at TEXT)',
-  'CREATE TABLE IF NOT EXISTS user_secrets (user_id TEXT, name TEXT, ciphertext TEXT, iv TEXT, key_version INTEGER, key_fp TEXT, last4 TEXT, updated_at TEXT, PRIMARY KEY (user_id, name))',
-];
 
 export function ensureSettingsSchema(db: D1Database): Promise<void> {
-  let ready = schemaReady.get(db);
-
-  if (!ready) {
-    ready = (async () => {
-      await ensureHistorySchema(db);
-
-      for (const sql of SCHEMA) {
-        await db.prepare(sql).run();
-      }
-    })();
-
-    // A failed attempt is forgotten so the next request retries.
-    ready.catch(() => schemaReady.delete(db));
-    schemaReady.set(db, ready);
-  }
-
-  return ready;
+  return migrate(db);
 }
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>

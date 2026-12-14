@@ -1,0 +1,85 @@
+export type Migration = { version: number; name: string; up: (db: D1Database) => Promise<void> };
+
+const migrated = new WeakMap<D1Database, Promise<void>>();
+
+/** `table`, `column` and `definition` must be constants, never user input. Returns true if the column was added. */
+export async function addColumnIfMissing(
+  db: D1Database,
+  table: string,
+  column: string,
+  definition: string,
+): Promise<boolean> {
+  // CREATE TABLE IF NOT EXISTS never alters a table that predates the column.
+  const { results } = await db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
+
+  if (results.some((c) => c.name === column)) {
+    return false;
+  }
+
+  await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`).run();
+
+  return true;
+}
+
+const BASELINE = [
+  'CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, created_at TEXT)',
+  'CREATE TABLE IF NOT EXISTS user_identities (provider TEXT, subject TEXT, user_id TEXT, PRIMARY KEY (provider, subject))',
+  'CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, user_id TEXT, url_id TEXT, description TEXT, metadata TEXT, messages TEXT, timestamp TEXT, revision INTEGER, import_key TEXT, updated_at TEXT)',
+  'CREATE UNIQUE INDEX IF NOT EXISTS idx_chats_user_url ON chats(user_id, url_id)',
+  'CREATE UNIQUE INDEX IF NOT EXISTS idx_chats_user_import ON chats(user_id, import_key)',
+  'CREATE INDEX IF NOT EXISTS idx_chats_user_updated ON chats(user_id, updated_at)',
+  'CREATE TABLE IF NOT EXISTS user_settings (user_id TEXT PRIMARY KEY, settings TEXT, updated_at TEXT)',
+  'CREATE TABLE IF NOT EXISTS user_secrets (user_id TEXT, name TEXT, ciphertext TEXT, iv TEXT, key_version INTEGER, key_fp TEXT, last4 TEXT, updated_at TEXT, PRIMARY KEY (user_id, name))',
+  'CREATE TABLE IF NOT EXISTS usage (id INTEGER PRIMARY KEY, ts TEXT NOT NULL, user TEXT NOT NULL, endpoint TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, total_tokens INTEGER NOT NULL, key_source TEXT NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS idx_usage_user_ts ON usage(user, ts)',
+];
+
+export const MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    name: 'baseline',
+    up: async (db) => {
+      for (const sql of BASELINE) {
+        await db.prepare(sql).run();
+      }
+
+      await addColumnIfMissing(db, 'chats', 'messages_key', 'TEXT');
+    },
+  },
+];
+
+async function apply(db: D1Database, migrations: Migration[]): Promise<void> {
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)',
+    )
+    .run();
+
+  const { results } = await db.prepare('SELECT version FROM schema_migrations').all<{ version: number }>();
+  const done = new Set(results.map((r) => r.version));
+
+  for (const m of [...migrations].sort((a, b) => a.version - b.version)) {
+    if (done.has(m.version)) {
+      continue;
+    }
+
+    await m.up(db);
+    await db
+      .prepare('INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)')
+      .bind(m.version, m.name, new Date().toISOString())
+      .run();
+  }
+}
+
+/** Applies every unrecorded migration in ascending order; memoized per D1 instance; a failed attempt is forgotten. */
+export function migrate(db: D1Database, migrations: Migration[] = MIGRATIONS): Promise<void> {
+  let ready = migrated.get(db);
+
+  if (!ready) {
+    ready = apply(db, migrations);
+    ready.catch(() => migrated.delete(db));
+    migrated.set(db, ready);
+  }
+
+  return ready;
+}

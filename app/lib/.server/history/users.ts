@@ -1,41 +1,10 @@
+import { migrate } from '~/lib/.server/db/migrations';
 import { getAuthHeaderName, getRequestUser, type UsageContext } from '~/lib/.server/usage/identity';
 
 export type HistoryEnv = { db: D1Database; blobs: R2Bucket; userId: string };
 
-const schemaReady = new WeakMap<D1Database, Promise<void>>();
-
-const SCHEMA = [
-  'CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, created_at TEXT)',
-  'CREATE TABLE IF NOT EXISTS user_identities (provider TEXT, subject TEXT, user_id TEXT, PRIMARY KEY (provider, subject))',
-  'CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, user_id TEXT, url_id TEXT, description TEXT, metadata TEXT, messages TEXT, timestamp TEXT, revision INTEGER, import_key TEXT, updated_at TEXT)',
-  'CREATE UNIQUE INDEX IF NOT EXISTS idx_chats_user_url ON chats(user_id, url_id)',
-  'CREATE UNIQUE INDEX IF NOT EXISTS idx_chats_user_import ON chats(user_id, import_key)',
-  'CREATE INDEX IF NOT EXISTS idx_chats_user_updated ON chats(user_id, updated_at)',
-];
-
 export function ensureHistorySchema(db: D1Database): Promise<void> {
-  let ready = schemaReady.get(db);
-
-  if (!ready) {
-    ready = (async () => {
-      for (const sql of SCHEMA) {
-        await db.prepare(sql).run();
-      }
-
-      // CREATE TABLE IF NOT EXISTS never alters a table that predates the column.
-      const { results } = await db.prepare('PRAGMA table_info(chats)').all<{ name: string }>();
-
-      if (!results.some((c) => c.name === 'messages_key')) {
-        await db.prepare('ALTER TABLE chats ADD COLUMN messages_key TEXT').run();
-      }
-    })();
-
-    // A failed attempt is forgotten so the next request retries.
-    ready.catch(() => schemaReady.delete(db));
-    schemaReady.set(db, ready);
-  }
-
-  return ready;
+  return migrate(db);
 }
 
 export async function resolveUserId(db: D1Database, provider: string, subject: string): Promise<string> {
