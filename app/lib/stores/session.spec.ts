@@ -82,6 +82,19 @@ describe('session store', () => {
     expect(sessionOf(mod)).toEqual({ status: 'ready', me });
   });
 
+  it('a 200 body without a userId key (e.g. { error }) is a failed attempt, twice -> sessionLoadFailed', async () => {
+    fetchMock.mockImplementation(async () => Response.json({ error: 'x' }));
+    await mod.loadSession();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(mod.sessionLoadFailed.get()).toBe(true);
+  });
+
+  it('every attempt carries a timeout signal', async () => {
+    fetchMock.mockResolvedValue(Response.json({ userId: null }));
+    await mod.loadSession();
+    expect(fetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+  });
+
   it('a 200 { userId: null } is a success: one fetch, no failure flag', async () => {
     fetchMock.mockResolvedValue(Response.json({ userId: null }));
     expect(await mod.loadSession()).toBeNull();

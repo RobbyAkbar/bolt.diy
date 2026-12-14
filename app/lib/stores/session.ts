@@ -21,15 +21,20 @@ let pending: Promise<Me | null> | undefined;
 /** One attempt. `undefined` = failed; `null` = a valid "no session" answer (200 { userId: null }). */
 async function attempt(): Promise<Me | null | undefined> {
   try {
-    const res = await fetch('/api/me');
+    const res = await fetch('/api/me', { signal: AbortSignal.timeout(8000) });
 
     if (!res.ok) {
       return undefined;
     }
 
-    const body = (await res.json()) as Partial<Me>;
+    const body = (await res.json()) as Partial<Me> | null;
 
-    return body?.userId ? (body as Me) : null;
+    // An object without a `userId` key (an error page, `{ error }`) is not an answer.
+    if (!body || typeof body !== 'object' || !('userId' in body)) {
+      return undefined;
+    }
+
+    return body.userId ? (body as Me) : null;
   } catch {
     return undefined;
   }

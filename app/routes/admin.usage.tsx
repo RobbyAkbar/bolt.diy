@@ -140,7 +140,7 @@ export default function AdminUsage() {
         head={['User', 'Requests', 'Input', 'Output', 'Total', 'On server key', 'On own key']}
         rows={summary.map((row) => [
           <a key={row.user} href={userLink(row.user)} className="underline">
-            {row.name ? `${row.name} (${row.user})` : row.user}
+            {row.name && row.name !== row.user ? `${row.name} (${row.user})` : row.user}
           </a>,
           fmt(row.requests),
           fmt(row.inputTokens),
