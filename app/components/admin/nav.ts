@@ -1,0 +1,6 @@
+/** `label` is a `t()` key. Later plans append their pages here. */
+export const ADMIN_NAV: { to: string; label: string }[] = [
+  { to: '/admin/users', label: 'admin.nav.users' },
+  { to: '/admin/audit', label: 'admin.nav.audit' },
+  { to: '/admin/usage', label: 'admin.nav.usage' },
+];

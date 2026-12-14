@@ -40,6 +40,18 @@ type UserRow = {
   last_seen_at: string | null;
 };
 
+/** ADMIN_USERS match: by subject, or by email only when it contains `@`. Case-insensitive. */
+export function matchesAdminUsers(context: UsageContext, subject: string, email: string | null): boolean {
+  const admins = (readEnv(context, 'ADMIN_USERS') ?? '')
+    .split(',')
+    .map((a) => a.trim().toLowerCase())
+    .filter(Boolean);
+
+  return (
+    admins.includes(subject.toLowerCase()) || (!!email && email.includes('@') && admins.includes(email.toLowerCase()))
+  );
+}
+
 /** 404 outside server mode · 401 without identity header · 403 `Account disabled`. */
 export async function requireUser(request: Request, context: UsageContext): Promise<OrgEnv | Response> {
   if (!isServerMode(context)) {
@@ -90,13 +102,7 @@ export async function requireUser(request: Request, context: UsageContext): Prom
     return reply('Account disabled', 403);
   }
 
-  const admins = (readEnv(context, 'ADMIN_USERS') ?? '')
-    .split(',')
-    .map((a) => a.trim().toLowerCase())
-    .filter(Boolean);
-
-  const isBootstrapAdmin =
-    admins.includes(subject.toLowerCase()) || (!!email && email.includes('@') && admins.includes(email.toLowerCase()));
+  const isBootstrapAdmin = matchesAdminUsers(context, subject, email);
 
   let role: Role = 'business';
   let source = 'default';

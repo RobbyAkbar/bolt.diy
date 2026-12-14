@@ -7,6 +7,7 @@ import { createTestD1 } from '~/lib/.server/usage/test-d1';
 let db: D1Database;
 
 beforeEach(async () => {
+  vi.stubEnv('AUTH_PROVIDER', '');
   db = createTestD1();
 
   for (const [user, total] of [
@@ -27,7 +28,7 @@ beforeEach(async () => {
 
 afterEach(() => vi.unstubAllEnvs());
 
-const ADMIN_ENV = { AUTH_USER_HEADER: 'X-Auth-User', ADMIN_USERS: 'alice' };
+const ADMIN_ENV = { AUTH_USER_HEADER: 'X-Auth-User', ADMIN_USERS: 'alice', HISTORY_BLOBS: {} as R2Bucket };
 
 async function load(query: string, env: Partial<Env>, user?: string) {
   const request = new Request(`http://localhost/admin/usage${query}`, {
@@ -79,10 +80,9 @@ describe('/admin/usage loader', () => {
     expect(ghost.breakdown).toEqual({ byModel: [], daily: [] });
   });
 
-  it('missing USAGE_DB → empty tables with a notice, not 500', async () => {
-    const data = (await load('', ADMIN_ENV, 'alice')) as Awaited<ReturnType<typeof loader>>;
-    expect(data.summary).toEqual([]);
-    expect(data.dbMissing).toBe(true);
+  it('missing USAGE_DB → 404 (no longer server mode)', async () => {
+    const res = await load('', ADMIN_ENV, 'alice');
+    expect((res as Response).status).toBe(404);
   });
 });
 
