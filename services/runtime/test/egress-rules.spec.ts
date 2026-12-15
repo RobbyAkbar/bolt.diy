@@ -807,16 +807,167 @@ describe('kata', () => {
     );
   });
 
-  it('verify-kata-host reads one key as data and never sources egress.env', () => {
-    const script = readFileSync(join(HOST, 'kata', 'verify-kata-host.sh'), 'utf8');
-
-    expect(script).toContain("grep '^RAKIT_EGRESS_INTERNET=' /etc/rakit/egress.env");
-    expect(script).not.toMatch(/^\s*(\.|source)\s+\S*egress\.env/m);
-  });
-
   it('every touched host script is valid sh', () => {
     for (const f of ['bolt-vm-firewall.sh', 'firewalld-sync.sh']) {
       expect(spawnSync('sh', ['-n', join(HOST, 'kata', f)]).status).toBe(0);
     }
+  });
+});
+
+/*
+ * The verify scripts with fake docker/sudo/id/ip/hostname on PATH and the real generator (EGRESS_RULES). The fake
+ * docker answers the npm probe with FAKE_NPM_RC/FAKE_NPM_CODE, through the proxy with FAKE_PROXY_RC, the
+ * RAKIT_EGRESS_VERIFY probe with FAKE_VERIFY_RC; every other probe target is refused (curl 7 / bash 1).
+ */
+describe('verify scripts', () => {
+  const sh = (body: string) => `#!/bin/sh\n${body}\n`;
+
+  const verify = (script: string, args: string[], config: string, env: Env = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), 'verify-'));
+    const log = join(dir, 'docker.log');
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+
+    const files: Record<string, string> = {
+      id: '[ "$*" = -u ] && echo 0 || echo 990',
+      sudo: '[ "$1" = -u ] && shift 2; exec "$@"',
+      hostname: 'echo "10.0.0.4 "',
+      sleep: 'exit 0',
+      ip: 'case "$*" in "link show docker0") exit 0 ;; *"scope global"*) echo "2: eth0 inet 10.0.0.4/24 brd 10.0.0.255 scope global eth0" ;; *) exit 1 ;; esac',
+      docker: [
+        `printf '%s\\n' "$*" >> "${log}"`,
+        // Only curl -w prints the status code.
+        'w() { case "$*" in *http_code*) printf "$1" ;; esac; }',
+        'case "$*" in',
+        '  *" -x "*registry.npmjs.org*) w "${FAKE_PROXY_CODE:-200}" "$@"; exit "${FAKE_PROXY_RC:-0}" ;;',
+        '  *registry.npmjs.org*) w "${FAKE_NPM_CODE:-000}" "$@"; exit "${FAKE_NPM_RC:-7}" ;;',
+        '  *10.20.5.7:5432*) exit "${FAKE_VERIFY_RC:-52}" ;;',
+        '  " ps"* | *" ps") exit 1 ;;',
+        '  *State.Running*) echo true ;;',
+        '  inspect*) echo 10.211.0.5 ;;',
+        '  *"uname -r"*) echo kata-guest ;;',
+        '  *"test -e /dev/kvm"*) exit 1 ;;',
+        '  *"/dev/tcp/127.0.0.1/8000"*) exit 0 ;;',
+        '  *"/dev/tcp/"*) exit 1 ;;',
+        '  *"curl"* | *" run --rm "*) exit 7 ;;',
+        'esac',
+        'exit 0',
+      ].join('\n'),
+    };
+
+    for (const [name, body] of Object.entries(files)) {
+      writeFileSync(join(bin, name), sh(body));
+      chmodSync(join(bin, name), 0o755);
+    }
+
+    writeFileSync(join(dir, 'user.env'), 'RUNTIME_DOCKER_SOCKET=/run/user/990/docker.sock\n');
+    writeFileSync(join(dir, 'egress.env'), config);
+
+    const r = spawnSync('bash', [script, ...args], {
+      env: Object.fromEntries(
+        Object.entries({
+          PATH: `${bin}:${process.env.PATH}`,
+          EGRESS_RULES: SCRIPT,
+          VERIFY_USER_ENV: join(dir, 'user.env'),
+          RAKIT_EGRESS_FILE: join(dir, 'egress.env'),
+          RAKIT_EGRESS_HOST_BRIDGES: '',
+          RAKIT_EGRESS_RESOLV: RESOLV,
+          ...env,
+        }).filter(([, v]) => v !== undefined),
+      ),
+      encoding: 'utf8',
+    });
+    let calls = '';
+
+    try {
+      calls = readFileSync(log, 'utf8');
+    } catch {
+      // docker never called
+    }
+
+    return { status: r.status, out: r.stdout, fails: r.stdout.split('\n').filter((l) => l.startsWith('FAIL')), calls };
+  };
+
+  const OFF = 'RAKIT_EGRESS_INTERNET=off\nRAKIT_EGRESS_DNS=10.0.0.2,10.0.0.3\n';
+
+  for (const [name, script, args] of [
+    ['verify-sandbox-host', join(HOST, 'verify-sandbox-host.sh'), ['bolt-sandbox']],
+    ['verify-kata-host', join(HOST, 'kata', 'verify-kata-host.sh'), []],
+  ] as const) {
+    describe(name, () => {
+      it('all good: no FAIL, exit 0', () => {
+        const r = verify(script, [...args], 'RAKIT_EGRESS_ALLOW=10.20.5.7:5432\n', {
+          FAKE_NPM_RC: '0',
+          FAKE_NPM_CODE: '200',
+          RAKIT_EGRESS_VERIFY: '10.20.5.7:5432',
+        });
+
+        expect(r.fails).toEqual([]);
+        expect(r.status).toBe(0);
+        expect(r.out).toContain('PASS allowlisted 10.20.5.7:5432 reachable');
+      });
+
+      it('allowlist probe: a docker failure is a FAIL, never a pass; -m 10 is set', () => {
+        const env = { FAKE_NPM_RC: '0', FAKE_NPM_CODE: '200', RAKIT_EGRESS_VERIFY: '10.20.5.7:5432' };
+
+        for (const rc of ['125', '126', '127', '7', '28', '6']) {
+          const r = verify(script, [...args], '', { ...env, FAKE_VERIFY_RC: rc });
+          expect(r.fails.join('\n'), rc).toContain('10.20.5.7:5432');
+          expect(r.status).toBe(1);
+        }
+
+        for (const rc of ['0', '1', '52', '56']) {
+          expect(verify(script, [...args], '', { ...env, FAKE_VERIFY_RC: rc }).fails, rc).toEqual([]);
+        }
+
+        expect(verify(script, [...args], '', env).calls).toMatch(/-m 10 .*10\.20\.5\.7:5432/);
+      });
+
+      it('off: blocked passes only on curl 7 or 28; a docker or DNS failure is a FAIL', () => {
+        for (const rc of ['7', '28']) {
+          const r = verify(script, [...args], OFF, { FAKE_NPM_RC: rc });
+          expect(r.fails, rc).toEqual([]);
+          expect(r.out).toContain('PASS internet not reachable');
+        }
+
+        for (const rc of ['125', '6', '0']) {
+          const r = verify(script, [...args], OFF, { FAKE_NPM_RC: rc, FAKE_NPM_CODE: rc === '0' ? '200' : '000' });
+          expect(r.fails, rc).toHaveLength(1);
+          expect(r.out).not.toContain('PASS internet not reachable');
+          expect(r.status).toBe(1);
+        }
+      });
+
+      it('proxy: the URL comes from egress-rules check; blocked without it only on 7 or 28', () => {
+        const conf = 'RAKIT_EGRESS_INTERNET=proxy:http://10.0.0.9:3128\nRAKIT_EGRESS_DNS=10.0.0.2\n';
+
+        const ok = verify(script, [...args], conf, { FAKE_NPM_RC: '7' });
+        expect(ok.fails).toEqual([]);
+        expect(ok.calls).toContain('-x http://10.0.0.9:3128');
+
+        expect(verify(script, [...args], conf, { FAKE_NPM_RC: '125' }).fails).toHaveLength(1);
+      });
+
+      it('an invalid configuration (export line) is a FAIL naming the line, exit 1', () => {
+        const r = verify(script, [...args], 'export RAKIT_EGRESS_INTERNET=off\n');
+
+        expect(r.status).toBe(1);
+        expect(r.fails.join('\n')).toContain('line 1');
+      });
+
+      it('never sources or greps egress.env itself', () => {
+        const text = readFileSync(script, 'utf8');
+
+        expect(text).not.toMatch(/^\s*(\.|source)\s+\S*egress\.env/m);
+        expect(text).not.toContain("grep '^RAKIT_EGRESS");
+      });
+    });
+  }
+
+  it('kata: the test sandbox resolves through the first RAKIT_EGRESS_DNS, 8.8.8.8 only without one', () => {
+    const script = join(HOST, 'kata', 'verify-kata-host.sh');
+
+    expect(verify(script, [], OFF).calls).toContain('nameserver 10.0.0.2\\n');
+    expect(verify(script, [], '', { FAKE_NPM_RC: '0' }).calls).toContain('nameserver 8.8.8.8\\n');
   });
 });

@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # Proves a rootless daemon (default bolt-sandbox; or bolt-deploy) is isolated: host / private networks / cloud metadata
 # are blocked, and internet follows /etc/rakit/egress.env (on: reachable; off: not; proxy:<url>: only through it).
+# EGRESS_RULES and VERIFY_USER_ENV are for tests only (sudo drops them).
 set -uo pipefail
 
 [ "$(id -u)" -eq 0 ] || { echo "run as root"; exit 2; }
 U=${1:-bolt-sandbox}
-[ -r "/etc/$U.env" ] || { echo "FAIL /etc/$U.env missing (run setup-sandbox-host.sh $U)"; exit 1; }
+USER_ENV=${VERIFY_USER_ENV:-/etc/$U.env}
+[ -r "$USER_ENV" ] || { echo "FAIL $USER_ENV missing (run setup-sandbox-host.sh $U)"; exit 1; }
 # shellcheck disable=SC1090
-. "/etc/$U.env"
-# Same egress configuration the firewall reads; absent means internet on. Read as data, one key, never sourced.
-RAKIT_EGRESS_INTERNET=$(grep '^RAKIT_EGRESS_INTERNET=' /etc/rakit/egress.env 2>/dev/null | tail -n 1 | sed -e 's/^[^=]*=//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/")
-mode=${RAKIT_EGRESS_INTERNET:-on}
+. "$USER_ENV"
+# The egress configuration exactly as the firewall reads it (one reader); invalid means the firewall rejects all.
+check=$("${EGRESS_RULES:-/usr/local/sbin/egress-rules}" check 2>&1) || { echo "FAIL egress configuration invalid: $check"; exit 1; }
+internet=$(printf '%s\n' "$check" | sed -n 's/^internet //p')
+case $internet in proxy\ *) mode=proxy proxy_url=${internet##* } ;; *) mode=$internet ;; esac
 
 fail=0
 run() { sudo -u "$U" env XDG_RUNTIME_DIR="/run/user/$(id -u "$U")" \
@@ -18,26 +21,31 @@ run() { sudo -u "$U" env XDG_RUNTIME_DIR="/run/user/$(id -u "$U")" \
 pass() { echo "PASS $1"; }
 bad() { echo "FAIL $1"; fail=1; }
 
-npm_code() { run -sS -m 15 -o /dev/null -w '%{http_code}' "$@" https://registry.npmjs.org/ 2>/dev/null; }
+# curl exit 7 = connection refused/rejected, 28 = timeout: blocked. Any other failure (docker 125-127, DNS 6, ...)
+# proves nothing, so it is an error, never a pass.
+npm_code() { code=$(run -sS -m 15 -o /dev/null -w '%{http_code}' "$@" https://registry.npmjs.org/ 2>/dev/null); rc=$?; }
+npm_blocked() {
+  npm_code
+  case $rc in
+    7|28) pass "$1" ;;
+    0) bad "internet reachable ($1 expected; got '$code')" ;;
+    *) bad "could not test that $1 (curl/docker exit $rc, got '$code')" ;;
+  esac
+}
 case $mode in
-  off)
-    code=$(npm_code)
-    [ "$code" = 200 ] && bad "internet reachable (egress is off)" || pass "internet not reachable (egress is off)"
-    ;;
-  proxy:*)
-    code=$(npm_code -x "${mode#proxy:}")
-    [ "$code" = 200 ] && pass "internet reachable through the proxy" || bad "proxy ${mode#proxy:} not usable (got '$code')"
-    code=$(npm_code)
-    [ "$code" = 200 ] && bad "internet reachable without the proxy" || pass "internet blocked without the proxy"
+  off) npm_blocked "internet not reachable (egress is off)" ;;
+  proxy)
+    npm_code -x "$proxy_url"
+    [ "$code" = 200 ] && pass "internet reachable through the proxy" || bad "proxy $proxy_url not usable (got '$code', exit $rc)"
+    npm_blocked "internet blocked without the proxy"
     ;;
   *)
-    code=$(npm_code)
-    [ "$code" = 200 ] && pass "internet reachable" || bad "internet not reachable (got '$code')"
+    npm_code
+    [ "$code" = 200 ] && pass "internet reachable" || bad "internet not reachable (got '$code', exit $rc)"
     ;;
 esac
 
 # Targets that really listen (sshd on 0.0.0.0:22), so a PASS means the firewall blocked it, not that nothing was there.
-# curl exit 7 = connection refused/rejected, 28 = connect timeout; anything else means a TCP connection was made.
 blocked() {
   run -sS --connect-timeout 5 -o /dev/null "$1" >/dev/null 2>&1
   case $? in 7|28) pass "blocked $1" ;; *) bad "reached $1" ;; esac
@@ -49,10 +57,16 @@ blocked "http://169.254.169.254/"
 blocked "http://168.63.129.16/"
 for ip in "$host_ip" 10.0.2.2 172.17.0.1 ${ts_ip:+"$ts_ip"}; do blocked "http://$ip:22/"; done
 
-# Optional: an allowlisted ip:port that really listens must connect (curl exit 7/28 = blocked, 1/52/56 = connected).
+# Optional: an allowlisted ip:port that really listens must connect. Only curl 0/1/52/56 mean a TCP connection was
+# made; 7/28 mean blocked, anything else (docker failure, ...) proves nothing.
 if [ -n "${RAKIT_EGRESS_VERIFY:-}" ]; then
-  run -sS --connect-timeout 5 -o /dev/null "http://$RAKIT_EGRESS_VERIFY/" >/dev/null 2>&1
-  case $? in 7|28) bad "allowlisted $RAKIT_EGRESS_VERIFY not reachable" ;; *) pass "allowlisted $RAKIT_EGRESS_VERIFY reachable" ;; esac
+  run -sS -m 10 --connect-timeout 5 -o /dev/null "http://$RAKIT_EGRESS_VERIFY/" >/dev/null 2>&1
+  rc=$?
+  case $rc in
+    0|1|52|56) pass "allowlisted $RAKIT_EGRESS_VERIFY reachable" ;;
+    7|28) bad "allowlisted $RAKIT_EGRESS_VERIFY not reachable (curl exit $rc)" ;;
+    *) bad "could not test allowlisted $RAKIT_EGRESS_VERIFY (curl/docker exit $rc)" ;;
+  esac
 fi
 
 if sudo -u "$U" docker -H unix:///var/run/docker.sock ps >/dev/null 2>&1; then
