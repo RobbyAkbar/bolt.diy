@@ -135,7 +135,7 @@ services:
       - RUNTIME_APPS_DOMAIN=${RUNTIME_APPS_DOMAIN:-apps.microo.dev}
       # Every sandbox, exec and preview request is authorized by the app.
       - RAKIT_APP_URL=${RAKIT_APP_URL:-http://app-prod:5173}
-    # RAKIT_INTERNAL_SECRET is read from .env.runtime too and must equal the app's value in .env.
+    # RAKIT_INTERNAL_SECRET is read from .env.runtime too and must equal the app's value in .env.local.
     # RUNTIME_PROXY_SECRET lives here, shared only with Caddy (which adds it to every request it forwards).
     # Not in .env: app-prod loads .env, and nothing running there should be able to call the service directly.
     env_file:

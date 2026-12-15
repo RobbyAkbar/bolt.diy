@@ -31,6 +31,23 @@ headers Caddy sets: `X-Auth-User`, `X-Auth-Email`, `X-Auth-Name`, `X-Auth-Groups
   previews and deployed apps will not work there; use wildcard certificates for `*.<app host>` and
   `*.<apps domain>` instead.
 
+## Upgrading to shared projects
+
+Do these before recreating the containers on a version with shared projects:
+
+1. Back up the `bolt-usage-d1` volume (and `bolt-history-r2`). On the first request after the upgrade, migration 3
+   turns every existing chat into a project with that chat as its only thread; there is no automatic way back.
+2. Put `RAKIT_INTERNAL_SECRET` (`openssl rand -hex 32`, at least 32 characters) with the **same value** in the app's
+   `.env.local` and in `.env.runtime`. Without it in `.env.runtime` the runtime refuses to start, which also stops
+   previews and every deployed app it proxies; with different values every sandbox answers "Sandbox not found".
+3. `ALLOWED_HOSTS` must include `app-prod`, or the app rejects the runtime's internal request.
+4. Recreate `runtime-docker-guard` together with `runtime` (and `app-prod`): the old guard refuses the volume check
+   the new runtime makes, and opening a project whose container does not exist yet then fails.
+5. The reverse proxy must answer 404 for `/api/internal/*` and strip client-sent `X-Rakit-*` headers.
+   `Caddyfile.example` does both; a proxy you maintain yourself must be changed to match.
+6. Global administrators are owners of every project, so after the upgrade they can open every user's migrated
+   chats, files and sandboxes. Tell your users.
+
 ## Configure
 
 1. In the root `.env` (read by the app and by compose):
