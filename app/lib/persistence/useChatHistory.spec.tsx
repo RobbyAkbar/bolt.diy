@@ -1484,6 +1484,75 @@ describe('shared project workspace', () => {
     expect(m.settleWorkspace).not.toHaveBeenCalled();
   });
 
+  it('reloads on Remote before touching the sandbox when a thread of another project is opened after /?project=', async () => {
+    const m = await mocks();
+    const choice = await import('~/lib/runtime-adapter/choice');
+    const reload = vi.spyOn(choice.page, 'reload').mockImplementation(() => undefined);
+    choice.runtimeKind.set('remote');
+    choice.remoteRuntimeAvailable.set(true);
+    m.openThreadWorkspace.mockImplementation(async ({ projectId }) => {
+      m.currentProject.set({ id: projectId, held: true } as never);
+      return { runtimeKind: 'remote', fresh: false, held: true };
+    });
+
+    const inP1 = m.getCachedMessages.getMockImplementation()!;
+    m.getCachedMessages.mockImplementation(async (database, id) => ({
+      ...(await inP1(database, id)),
+      projectId: 'p2',
+      metadata: { runtime: 'remote' as const },
+    }));
+
+    routeId = undefined;
+    routeSearch = 'project=p1';
+
+    const useChatHistory = await importHook();
+    const { rerender } = renderHook(() => useChatHistory());
+    await waitFor(() => expect(loadTree).toHaveBeenCalledTimes(1));
+    m.openThreadWorkspace.mockClear();
+
+    // The new-thread page of P1 has opened P1's sandbox; the user now clicks a thread of P2 in the sidebar.
+    routeId = 'chat-b';
+    routeSearch = '';
+    rerender();
+
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+    expect(m.openThreadWorkspace).not.toHaveBeenCalled();
+    expect(loadTree).toHaveBeenCalledTimes(1);
+    expect(resetWorkbench).not.toHaveBeenCalled();
+
+    reload.mockRestore();
+    choice.runtimeKind.set('webcontainer');
+    choice.remoteRuntimeAvailable.set(false);
+  });
+
+  it('reloads on Remote when the new-thread page of another project is opened after /?project=', async () => {
+    const m = await mocks();
+    const choice = await import('~/lib/runtime-adapter/choice');
+    const reload = vi.spyOn(choice.page, 'reload').mockImplementation(() => undefined);
+    choice.runtimeKind.set('remote');
+    m.openThreadWorkspace.mockImplementation(async ({ projectId }) => {
+      m.currentProject.set({ id: projectId, held: true } as never);
+      return { runtimeKind: 'remote', fresh: false, held: true };
+    });
+    routeId = undefined;
+    routeSearch = 'project=p1';
+
+    const useChatHistory = await importHook();
+    const { rerender } = renderHook(() => useChatHistory());
+    await waitFor(() => expect(loadTree).toHaveBeenCalledTimes(1));
+    m.openThreadWorkspace.mockClear();
+
+    routeSearch = 'project=p2';
+    rerender();
+
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+    expect(m.openThreadWorkspace).not.toHaveBeenCalled();
+    expect(loadTree).toHaveBeenCalledTimes(1);
+
+    reload.mockRestore();
+    choice.runtimeKind.set('webcontainer');
+  });
+
   it('a chat without a project uploads again after a project thread whose workspace stayed unknown', async () => {
     const m = await mocks();
     m.openThreadWorkspace.mockResolvedValue({ runtimeKind: 'remote', fresh: false, held: true });

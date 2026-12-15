@@ -138,6 +138,13 @@ async function planSharedWorkspace(
 }
 
 /** Stand-ins for a thread whose messages stay archived because its files are already in the workspace. */
+/** The Remote adapter keeps the first sandbox it opened for the life of the page: another project needs a fresh page. */
+function enteredOtherProject(projectId: string | undefined): boolean {
+  const entered = currentProject.get()?.id;
+
+  return entered !== undefined && entered !== projectId;
+}
+
 function threadOpenedMessages(messageId: string, summary: string | undefined): UIMessage[] {
   const text = t('project.thread.opened');
 
@@ -301,7 +308,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
             if (
               switchedChat &&
               needsFreshPage(storedMessages.metadata?.runtime, {
-                leavingProject: loadedChatIdRef.current !== undefined,
+                leavingProject: loadedChatIdRef.current !== undefined || enteredOtherProject(storedMessages.projectId),
               })
             ) {
               page.reload();
@@ -629,6 +636,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       }
 
       const projectParam = searchParams.get('project');
+      const otherProject = enteredOtherProject(projectParam ?? undefined);
 
       if (!(shared && projectParam)) {
         leaveProject();
@@ -639,7 +647,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       // Clean reset when switching to a fresh chat (e.g., /)
       const leftChat = loadedChatIdRef.current !== undefined;
 
-      if (leftChat && runtimeKind.get() === 'remote') {
+      if ((leftChat || otherProject) && runtimeKind.get() === 'remote') {
         page.reload();
         return cleanup;
       }
