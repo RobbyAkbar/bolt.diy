@@ -8,6 +8,8 @@
 import { Buffer } from 'buffer';
 import { getEncoding } from 'istextorbinary';
 import { map, type MapStore } from 'nanostores';
+import { toast } from 'react-toastify';
+import { t } from '~/lib/i18n';
 import {
   addLockedFile,
   removeLockedFile,
@@ -22,6 +24,7 @@ import {
   clearAllLocksForChat,
 } from '~/lib/persistence/lockedFiles';
 import type { Runtime, RuntimeWatchEvent } from '~/lib/runtime-adapter';
+import { MAX_WATCH_CONTENT_BYTES } from '~/lib/runtime-adapter/types';
 import { bufferWatchEvents } from '~/utils/buffer';
 import { WORK_DIR } from '~/utils/constants';
 import { computeFileModifications } from '~/utils/diff';
@@ -620,17 +623,36 @@ export class FilesStore {
   }
 
   /**
-   * Lists the working directory into the map as the watcher would have reported it. A Remote volume has no initial
-   * listing (its watcher reports changes only), so a workspace opened without a restore starts empty. Marks nothing
-   * as modified; throws when the listing fails. A listing that is no longer current is dropped, never applied.
+   * Lists the working directory into the map as the watcher would have reported it (bodies over the watcher's cap
+   * omitted). A Remote volume has no initial listing (its watcher reports changes only), so a workspace opened without
+   * a restore starts empty. Marks nothing as modified. Entries that vanish mid-walk are skipped and the rest applied;
+   * resolves true only for a clean walk. Throws (after a message) when the listing fails; the map is then left as it
+   * was. A listing that is no longer current is dropped, never applied.
    */
-  async loadTree(isCurrent: () => boolean = () => true) {
+  async loadTree(isCurrent: () => boolean = () => true): Promise<boolean> {
     const container = await this.#webcontainer;
     const events: RuntimeWatchEvent[] = [];
 
-    // ponytail: reads every file whole, like a restore would write it; stream or cap per file if huge volumes appear.
+    let complete = true;
+
+    // A dev server or build of the holder creates and deletes temp files while we walk.
+    const unlessVanished = async <T>(read: () => Promise<T>): Promise<T | undefined> => {
+      try {
+        return await read();
+      } catch (error) {
+        if ((error as { code?: string }).code !== 'ENOENT') {
+          throw error;
+        }
+
+        complete = false;
+
+        return undefined;
+      }
+    };
+
+    // shortcut: one request per file, in sequence; read with bounded concurrency if large workspaces make opening slow.
     const walk = async (dir: string) => {
-      for (const entry of await container.fs.readdir(dir, { withFileTypes: true })) {
+      for (const entry of (await unlessVanished(() => container.fs.readdir(dir, { withFileTypes: true }))) ?? []) {
         if (TREE_EXCLUDES.has(entry.name)) {
           continue;
         }
@@ -642,16 +664,34 @@ export class FilesStore {
           events.push({ type: 'add_dir', path: fullPath });
           await walk(relative);
         } else if (entry.isFile()) {
-          events.push({ type: 'add_file', path: fullPath, buffer: await container.fs.readFile(relative) });
+          const buffer = await unlessVanished(() => container.fs.readFile(relative));
+
+          if (buffer) {
+            events.push(
+              buffer.byteLength <= MAX_WATCH_CONTENT_BYTES
+                ? { type: 'add_file', path: fullPath, buffer }
+                : { type: 'add_file', path: fullPath, contentOmitted: true },
+            );
+          }
         }
       }
     };
 
-    await walk('.');
+    try {
+      await walk('.');
+    } catch (error) {
+      if (isCurrent()) {
+        toast.error(t('project.workspace.listFailed'));
+      }
+
+      throw error;
+    }
 
     if (isCurrent()) {
       this.#processEventBuffer([[events]]);
     }
+
+    return complete;
   }
 
   async saveFile(filePath: string, content: string) {

@@ -125,6 +125,7 @@ export const id: Record<string, string> = {
   'project.lease.busy': 'Workspace sedang dikerjakan {name}.',
   'project.thread.notAuthor': 'Utas ini milik orang lain. Buat utas baru untuk menulis.',
   'project.readonly.send': 'Workspace hanya-baca. Mulai mengedit dulu untuk membangun.',
+  'project.workspace.listFailed': 'Daftar berkas ruang kerja gagal dimuat. Muat ulang halaman untuk mencoba lagi.',
   'project.thread.opened': 'Utas dibuka. File proyek ada di workspace bersama.',
   'project.forkDisabled': 'Salin dan cabang percakapan tidak tersedia untuk proyek bersama.',
   'project.list.title': 'Proyek',

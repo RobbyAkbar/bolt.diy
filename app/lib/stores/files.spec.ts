@@ -1,8 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { FilesStore } from './files';
+import { t } from '~/lib/i18n';
 import type { Runtime, RuntimeWatchEvent } from '~/lib/runtime-adapter';
 
+const toast = vi.hoisted(() => ({ error: vi.fn() }));
+vi.mock('react-toastify', () => ({ toast }));
+
 afterEach(() => {
+  toast.error.mockReset();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -157,4 +162,81 @@ it('drops a tree listing that is no longer current', async () => {
 
   expect(fs.readFile).toHaveBeenCalledWith('a.txt');
   expect(store.files.get()).toEqual({});
+});
+
+const entry = (name: string, dir = false) => ({ name, isFile: () => !dir, isDirectory: () => dir });
+
+it('skips an entry that vanished during the listing, keeps the rest and reports the listing as incomplete', async () => {
+  vi.stubGlobal('self', globalThis);
+
+  const enoent = () => Promise.reject(Object.assign(new Error('No such file or directory'), { code: 'ENOENT' }));
+
+  const tree: Record<string, ReturnType<typeof entry>[]> = {
+    '.': [entry('a.txt'), entry('tmp-123.js'), entry('gone', true), entry('b.txt')],
+  };
+  const fs = {
+    readdir: vi.fn(async (dir: string) => (dir === 'gone' ? enoent() : tree[dir])),
+    readFile: vi.fn(async (path: string) => (path === 'tmp-123.js' ? enoent() : new TextEncoder().encode(path))),
+  };
+  const store = new FilesStore(
+    Promise.resolve({ workdir: '/home/project', watchPaths: vi.fn(), fs } as unknown as Runtime),
+  );
+
+  await expect(store.loadTree()).resolves.toBe(false);
+
+  expect(store.files.get()).toEqual({
+    '/home/project/a.txt': { type: 'file', content: 'a.txt', isBinary: false },
+    '/home/project/gone': { type: 'folder' },
+    '/home/project/b.txt': { type: 'file', content: 'b.txt', isBinary: false },
+  });
+  expect(toast.error).not.toHaveBeenCalled();
+});
+
+it('a clean listing is reported as complete', async () => {
+  vi.stubGlobal('self', globalThis);
+
+  const fs = {
+    readdir: vi.fn(async () => [entry('a.txt')]),
+    readFile: vi.fn(async () => new TextEncoder().encode('a')),
+  };
+  const store = new FilesStore(
+    Promise.resolve({ workdir: '/home/project', watchPaths: vi.fn(), fs } as unknown as Runtime),
+  );
+
+  await expect(store.loadTree()).resolves.toBe(true);
+});
+
+it('omits the body of a file over 1 MiB, as the watcher does', async () => {
+  vi.stubGlobal('self', globalThis);
+
+  const fs = {
+    readdir: vi.fn(async () => [entry('dump.sql')]),
+    readFile: vi.fn(async () => new Uint8Array(1024 * 1024 + 1).fill(0x61)),
+  };
+  const store = new FilesStore(
+    Promise.resolve({ workdir: '/home/project', watchPaths: vi.fn(), fs } as unknown as Runtime),
+  );
+
+  await store.loadTree();
+
+  expect(store.files.get()).toEqual({ '/home/project/dump.sql': { type: 'file', content: '', isBinary: true } });
+});
+
+it('a failed listing shows a message and leaves the previous tree', async () => {
+  vi.stubGlobal('self', globalThis);
+
+  const fs = {
+    readdir: vi.fn(async () => [entry('a.txt')]),
+    readFile: vi.fn(async () => new TextEncoder().encode('a')),
+  };
+  const store = new FilesStore(
+    Promise.resolve({ workdir: '/home/project', watchPaths: vi.fn(), fs } as unknown as Runtime),
+  );
+  await store.loadTree();
+
+  fs.readdir.mockRejectedValueOnce(new Error('Could not reach the remote runtime'));
+
+  await expect(store.loadTree()).rejects.toThrow('Could not reach the remote runtime');
+  expect(store.files.get()).toEqual({ '/home/project/a.txt': { type: 'file', content: 'a', isBinary: false } });
+  expect(toast.error).toHaveBeenCalledWith(t('project.workspace.listFailed'));
 });

@@ -1126,16 +1126,17 @@ describe('shared project workspace', () => {
    */
   let volume: FileMap;
   let listed: FileMap;
-  let loadTree: ReturnType<typeof vi.fn<() => Promise<void>>>;
+  let loadTree: ReturnType<typeof vi.fn<() => Promise<boolean>>>;
 
   beforeEach(async () => {
     const { workbenchStore } = await import('~/lib/stores/workbench');
-    const workbench = workbenchStore as unknown as { loadTree?: () => Promise<void>; files: { get: () => FileMap } };
+    const workbench = workbenchStore as unknown as { loadTree?: () => Promise<boolean>; files: { get: () => FileMap } };
     const get = workbench.files.get;
     volume = { ...files, '/home/project/src/app.ts': { type: 'file', content: 'app', isBinary: false } };
     listed = {};
     loadTree = vi.fn(async () => {
       listed = { ...volume };
+      return true;
     });
     workbench.loadTree = loadTree;
     workbench.files.get = () => listed;
@@ -1330,10 +1331,10 @@ describe('shared project workspace', () => {
     let release!: () => void;
     loadTree.mockImplementationOnce(
       () =>
-        new Promise<void>((resolve) => {
+        new Promise<boolean>((resolve) => {
           release = () => {
             listed = { ...volume };
-            resolve();
+            resolve(true);
           };
         }),
     );
@@ -1367,6 +1368,21 @@ describe('shared project workspace', () => {
 
     expect(setSnapshot).not.toHaveBeenCalled();
     expect(m.settleWorkspace).not.toHaveBeenCalled();
+  });
+
+  it('a listing that skipped a vanished file leaves the workspace unknown, so nothing is uploaded', async () => {
+    const m = await mocks();
+    m.openThreadWorkspace.mockResolvedValue({ runtimeKind: 'remote', fresh: false, held: true });
+    loadTree.mockImplementationOnce(async () => {
+      listed = { ...volume };
+      return false;
+    });
+
+    const { result } = await open();
+    await saveReply(result, 'after-partial-listing');
+
+    expect(loadTree).toHaveBeenCalledTimes(1);
+    expect(setSnapshot).not.toHaveBeenCalled();
   });
 
   it('a new thread in a project on an existing volume lists the tree, so its first save uploads the whole project', async () => {
@@ -1463,7 +1479,7 @@ describe('shared project workspace', () => {
     m.currentProject.set({ id: 'p1', held: true } as never);
 
     let release!: () => void;
-    loadTree.mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)));
+    loadTree.mockImplementationOnce(() => new Promise<boolean>((resolve) => (release = () => resolve(true))));
 
     const useChatHistory = await importHook();
     const { result, rerender } = renderHook(() => useChatHistory());

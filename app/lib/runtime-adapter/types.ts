@@ -5,6 +5,9 @@
  */
 export type RuntimeKind = 'webcontainer' | 'remote';
 
+/** Above this a file's body is not read into the file map (`contentOmitted`). */
+export const MAX_WATCH_CONTENT_BYTES = 1024 * 1024;
+
 export interface RuntimeDirent {
   name: string;
   isFile(): boolean;

@@ -124,6 +124,7 @@ export const en: Record<string, string> = {
   'project.lease.busy': '{name} is working in this workspace.',
   'project.thread.notAuthor': 'This thread belongs to someone else. Start a new thread to write.',
   'project.readonly.send': 'The workspace is read-only. Start editing before building.',
+  'project.workspace.listFailed': 'The workspace files could not be listed. Reload the page to try again.',
   'project.thread.opened': 'Thread opened. The project files are in the shared workspace.',
   'project.forkDisabled': 'Copying and forking conversations is not available for shared projects.',
   'project.list.title': 'Projects',

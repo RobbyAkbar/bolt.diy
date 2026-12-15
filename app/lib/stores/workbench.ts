@@ -185,7 +185,7 @@ export class WorkbenchStore {
   }
 
   /** Fills the file map from the workspace on disk (a Remote volume opened without a restore). */
-  loadTree(isCurrent?: () => boolean) {
+  loadTree(isCurrent?: () => boolean): Promise<boolean> {
     return this.#filesStore.loadTree(isCurrent);
   }
 

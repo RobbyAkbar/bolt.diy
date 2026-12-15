@@ -502,14 +502,14 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
                 workspaceKnownRef.current = true;
               } else if (!workspace.unsure) {
                 try {
-                  await workbenchStore.loadTree(isCurrentLoad);
+                  const complete = await workbenchStore.loadTree(isCurrentLoad);
 
                   // A listing that finishes after a switch speaks for the thread that was left, not this one.
                   if (!isCurrentLoad()) {
                     return;
                   }
 
-                  workspaceKnownRef.current = true;
+                  workspaceKnownRef.current = complete;
                 } catch (error) {
                   logStore.logError('Failed to list the project workspace', error);
                 }
@@ -692,10 +692,10 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
                   void settleWorkspace();
                 }
               } else if (!workspace.unsure) {
-                await workbenchStore.loadTree(isCurrentLoad);
+                const complete = await workbenchStore.loadTree(isCurrentLoad);
 
                 if (isCurrentLoad()) {
-                  workspaceKnownRef.current = true;
+                  workspaceKnownRef.current = complete;
                 }
               }
             })().catch((error) => logStore.logError('Failed to open the project', error))

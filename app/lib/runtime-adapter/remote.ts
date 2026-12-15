@@ -8,6 +8,7 @@ import type {
   TerminalSize,
   Unsubscribe,
 } from './types';
+import { MAX_WATCH_CONTENT_BYTES } from './types';
 import { NON_WEB_PORTS } from '~/lib/run/types';
 import type { PreviewError } from '~/utils/previewErrors';
 
@@ -16,7 +17,6 @@ export class RuntimeUnavailableError extends Error {}
 
 const WORKDIR = '/home/project';
 const CONTROL = '\u0000';
-const MAX_WATCH_CONTENT_BYTES = 1024 * 1024;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 
 // Below the runtime's idle timeout; a visible tab keeps its sandbox alive.
