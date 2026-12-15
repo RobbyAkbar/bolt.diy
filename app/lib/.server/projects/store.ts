@@ -1,5 +1,6 @@
 import { randomSandboxId, slugify, uniqueSlug, UNTITLED } from './ids';
-import type { Role } from '~/lib/.server/org/auth';
+import { matchesAdminUsers, type Role } from '~/lib/.server/org/auth';
+import { readEnv, type UsageContext } from '~/lib/.server/usage/identity';
 
 export type ProjectRole = 'owner' | 'editor' | 'reviewer' | 'viewer';
 
@@ -63,11 +64,37 @@ const toProject = (r: ProjectRow): Project => ({
 });
 
 export function activeLease(p: Pick<Project, 'leaseUserId' | 'leaseExpiresAt'>, now: number): Lease | null {
-  if (!p.leaseUserId || !p.leaseExpiresAt || Date.parse(p.leaseExpiresAt) <= now) {
+  // A malformed expiry (NaN) counts as expired.
+  if (!p.leaseUserId || !p.leaseExpiresAt || !(Date.parse(p.leaseExpiresAt) > now)) {
     return null;
   }
 
   return { userId: p.leaseUserId, expiresAt: p.leaseExpiresAt };
+}
+
+/**
+ * users.role is the role BEFORE the ADMIN_USERS override (an env var, not a stored fact). Without `admin`
+ * the stored role is returned as is; with it, a user matching ADMIN_USERS is `admin`.
+ */
+export async function effectiveGlobalRole(
+  db: D1Database,
+  userId: string,
+  stored: Role,
+  email: string | null,
+  admin?: UsageContext,
+): Promise<Role> {
+  if (!admin || stored === 'admin') {
+    return stored;
+  }
+
+  const provider = readEnv(admin, 'AUTH_PROVIDER')?.trim().toLowerCase() || 'basic';
+
+  const identity = await db
+    .prepare('SELECT subject FROM user_identities WHERE provider = ? AND user_id = ?')
+    .bind(provider, userId)
+    .first<{ subject: string }>();
+
+  return identity && matchesAdminUsers(admin, identity.subject, email) ? 'admin' : stored;
 }
 
 export async function createProject(
@@ -164,7 +191,7 @@ export async function adoptProjectName(db: D1Database, id: string, name: string)
     .run();
 }
 
-export async function listMembers(db: D1Database, projectId: string): Promise<Member[]> {
+export async function listMembers(db: D1Database, projectId: string, admin?: UsageContext): Promise<Member[]> {
   const { results } = await db
     .prepare(
       `SELECT m.user_id, m.role, m.added_at, COALESCE(u.display_name, u.id) AS name, u.email, u.role AS global_role
@@ -181,14 +208,16 @@ export async function listMembers(db: D1Database, projectId: string): Promise<Me
       global_role: string;
     }>();
 
-  return results.map((r) => ({
-    userId: r.user_id,
-    role: r.role as ProjectRole,
-    name: r.name,
-    email: r.email,
-    globalRole: r.global_role as Role,
-    addedAt: r.added_at,
-  }));
+  return Promise.all(
+    results.map(async (r) => ({
+      userId: r.user_id,
+      role: r.role as ProjectRole,
+      name: r.name,
+      email: r.email,
+      globalRole: await effectiveGlobalRole(db, r.user_id, r.global_role as Role, r.email, admin),
+      addedAt: r.added_at,
+    })),
+  );
 }
 
 const ownerCount = async (db: D1Database, projectId: string) =>
@@ -205,8 +234,9 @@ export async function setMember(
   userId: string,
   role: ProjectRole,
   addedBy: string,
+  admin?: UsageContext,
 ): Promise<'ok' | 'unknown_user' | 'business_reviewer' | 'last_owner'> {
-  const user = await loadUser(db, userId);
+  const user = await loadUser(db, userId, admin);
 
   if (!user) {
     return 'unknown_user';
@@ -263,6 +293,7 @@ export async function searchUsers(
   db: D1Database,
   projectId: string,
   q: string,
+  admin?: UsageContext,
 ): Promise<{ userId: string; name: string; email: string | null; globalRole: Role }[]> {
   const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
 
@@ -278,22 +309,30 @@ export async function searchUsers(
     .bind(like, like, q, projectId)
     .all<{ id: string; name: string; email: string | null; role: string }>();
 
-  return results.map((r) => ({ userId: r.id, name: r.name, email: r.email, globalRole: r.role as Role }));
+  return Promise.all(
+    results.map(async (r) => ({
+      userId: r.id,
+      name: r.name,
+      email: r.email,
+      globalRole: await effectiveGlobalRole(db, r.id, r.role as Role, r.email, admin),
+    })),
+  );
 }
 
 export async function loadUser(
   db: D1Database,
   userId: string,
+  admin?: UsageContext,
 ): Promise<{ userId: string; role: Role; status: 'active' | 'disabled'; name: string } | null> {
   const row = await db
-    .prepare('SELECT id, role, status, COALESCE(display_name, id) AS name FROM users WHERE id = ?')
+    .prepare('SELECT id, role, status, email, COALESCE(display_name, id) AS name FROM users WHERE id = ?')
     .bind(userId)
-    .first<{ id: string; role: string; status: string; name: string }>();
+    .first<{ id: string; role: string; status: string; email: string | null; name: string }>();
 
   return row
     ? {
         userId: row.id,
-        role: row.role as Role,
+        role: await effectiveGlobalRole(db, row.id, row.role as Role, row.email, admin),
         status: row.status === 'disabled' ? 'disabled' : 'active',
         name: row.name,
       }

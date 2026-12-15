@@ -7,6 +7,7 @@ import {
   listMembers,
   removeMember,
   searchUsers,
+  loadUser,
   setMember,
   updateProject,
   activeLease,
@@ -79,5 +80,26 @@ describe('project store', () => {
     await db.prepare("UPDATE users SET status = 'disabled' WHERE id = ?").bind(budi.userId).run();
     expect(await searchUsers(db, p.id, 'budi')).toEqual([]);
     expect(await searchUsers(db, p.id, 'dev-dina')).toMatchObject([{ userId: dina.userId, globalRole: 'developer' }]);
+  });
+
+  it('applies the ADMIN_USERS override when reading global roles', async () => {
+    const kit = await projectsKit();
+    const owner = await kit.user('ani');
+    const root = await kit.user('root');
+    await kit.db.prepare("UPDATE users SET role = 'business' WHERE id = ?").bind(root.userId).run(); // stored pre-override
+
+    const p = await createProject(kit.db, { name: 'Admin', ownerId: owner.userId });
+    expect((await loadUser(kit.db, root.userId))?.role).toBe('business');
+    expect((await loadUser(kit.db, root.userId, kit.context))?.role).toBe('admin');
+    expect((await searchUsers(kit.db, p.id, 'root', kit.context))[0]).toMatchObject({ globalRole: 'admin' });
+    expect(await setMember(kit.db, p.id, root.userId, 'reviewer', owner.userId)).toBe('business_reviewer');
+    expect(await setMember(kit.db, p.id, root.userId, 'reviewer', owner.userId, kit.context)).toBe('ok');
+    expect((await listMembers(kit.db, p.id, kit.context)).find((m) => m.userId === root.userId)?.globalRole).toBe(
+      'admin',
+    );
+  });
+
+  it('activeLease treats a malformed expiry as expired', () => {
+    expect(activeLease({ leaseUserId: 'u', leaseExpiresAt: 'garbage' }, Date.now())).toBeNull();
   });
 });
