@@ -164,9 +164,12 @@ sandboxes, dev environments and deployed apps alike (no per-project policy). Wit
 Copy `services/runtime/host/egress.env.example` to `/etc/rakit/egress.env`:
 
 ```
-RAKIT_EGRESS_ALLOW="10.20.0.0/16, 10.20.5.7:5432"   # CIDR[:port], comma and/or space separated; an IP means /32
-RAKIT_EGRESS_DNS=10.0.0.2                           # IPv4 resolvers, comma separated
-RAKIT_EGRESS_INTERNET=proxy:http://10.0.0.9:3128    # on (default) | off | proxy:http(s)://host:port
+# CIDR[:port], comma and/or space separated; an IP means /32
+RAKIT_EGRESS_ALLOW="10.20.0.0/16, 10.20.5.7:5432"
+# IPv4 resolvers, comma separated
+RAKIT_EGRESS_DNS=10.0.0.2
+# on (default) | off | proxy:http(s)://host:port
+RAKIT_EGRESS_INTERNET=proxy:http://10.0.0.9:3128
 ```
 
 Format of the file (the firewall and Docker Compose read it with different parsers):
@@ -194,7 +197,7 @@ No setting opens these:
 - `on` (default): public internet reachable.
 - `off`: no public internet. **Requires `RAKIT_EGRESS_DNS`.**
 - `proxy:<url>`: only that proxy's `ip:port` is reachable. **Requires `RAKIT_EGRESS_DNS`.** Sandboxes and deployed
-  apps get `HTTP_PROXY`, `HTTPS_PROXY` (and lower case) and `NO_PROXY=localhost,127.0.0.1,<allowlist>`. The port is
+  apps get `HTTP_PROXY`, `HTTPS_PROXY` (and lower case), `npm_config_proxy`, `npm_config_https_proxy` and `NO_PROXY=localhost,127.0.0.1,<allowlist>`. The port is
   required and the URL must not contain credentials (refused). A host name is resolved again every minute by the
   firewall timer; a name that does not resolve is an invalid configuration. A proxy running on the RakIT host
   itself cannot be used, because the host is always blocked.
@@ -211,7 +214,13 @@ through it, so image pulls and builds keep working. It opens no extra network re
 A typo (`10.20.5.7/33`), `proxy:` without a port, `off` without DNS, or an unresolvable proxy host never opens
 anything: sandboxes lose **all** egress, the firewall unit appears in `systemctl --failed`, and `/admin/network`
 shows the error and the entry. Fix the file; the next timer tick (within a minute) or a service restart applies it.
-Check a change before installing it: `egress-rules check` (prints the normalized configuration or the error).
+`egress-rules check` reads the live file, which the timer applies within a minute. To check a draft first, write it
+elsewhere, check it, then move it into place:
+
+```
+RAKIT_EGRESS_FILE=/root/egress.env.draft egress-rules check   # normalized configuration, or the error
+sudo mv /root/egress.env.draft /etc/rakit/egress.env
+```
 
 ### Apply a change
 
@@ -235,13 +244,16 @@ cd ../../.. && docker compose --profile production up -d app-prod runtime
 ### Prove it works
 
 ```
+cd services/runtime/host
 sudo ./verify-sandbox-host.sh bolt-sandbox
 sudo ./verify-sandbox-host.sh bolt-deploy
 sudo ./kata/verify-kata-host.sh       # Kata host
 ```
 
-They check that the host, other private addresses and metadata are blocked, and that the internet follows the
-mode. To prove an allowlisted destination connects, pass it in the caller's environment (it is not read from the
+The runc check probes cloud metadata, the Azure wireserver, the host's own IP, `10.0.2.2`, `172.17.0.1` and
+Tailscale addresses, and that the internet follows the mode. It does not probe other private ranges; use
+`RAKIT_EGRESS_VERIFY` below for an allowlisted address, and test any other range you care about yourself. The
+Kata check probes metadata, the wireserver, its daemon namespace and the host's addresses. To prove an allowlisted destination connects, pass it in the caller's environment (it is not read from the
 file): `sudo RAKIT_EGRESS_VERIFY=10.20.5.7:5432 ./verify-sandbox-host.sh bolt-sandbox`.
 
 ### One-time checks on Linux
@@ -252,8 +264,9 @@ The generator tests that need `nft` and `getent` only run on Linux with privileg
 cd services/runtime && sudo npx vitest --run test/egress-rules.spec.ts
 ```
 
-On a Kata host, run `sudo systemctl start bolt-vm-firewall` twice: the second run must not reload firewalld.
-Then the firewalld rules must match the generator exactly (empty output):
+On a Kata host, run `sudo systemctl start bolt-vm-firewall` twice, then
+`sudo journalctl -u firewalld --since -2min`: it may show one reload from the first run and none from the
+second. Then, in bash as root, the firewalld rules must match the generator exactly (empty output):
 
 ```
 diff <(egress-rules firewalld | grep ^rule | sort) <(firewall-cmd --permanent --policy=bolt-vm-egress --list-rich-rules | sort)
