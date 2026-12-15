@@ -33,7 +33,7 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
     runtimeMode: ['', 'hybrid'].includes(readEnv(ctx, 'RAKIT_RUNTIME_MODE')?.trim().toLowerCase() ?? '')
       ? 'hybrid'
       : 'remote-only',
-    features: { projects: false, orgModels: (await getLlmPolicy(env.db)).mode === 'org' },
+    features: { projects: true, orgModels: (await getLlmPolicy(env.db)).mode === 'org' },
     logoutUrl: safeLogoutUrl(readEnv(ctx, 'AUTH_LOGOUT_URL')),
   };
 

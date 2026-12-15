@@ -48,7 +48,7 @@ describe('GET /api/me', () => {
       email: 'erik@corp.example',
       role: 'business',
       runtimeMode: 'remote-only',
-      features: { projects: false, orgModels: false },
+      features: { projects: true, orgModels: false },
       logoutUrl: '/oauth2/sign_out',
     });
   });

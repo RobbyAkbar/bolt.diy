@@ -17,6 +17,10 @@ headers Caddy sets: `X-Auth-User`, `X-Auth-Email`, `X-Auth-Name`, `X-Auth-Groups
 - `.env.local` exists in the repository root (the base `docker-compose.yaml` loads it; it may be empty).
 - `.env.runtime` in the repository root holds `RUNTIME_PROXY_SECRET=<at least 32 characters>`
   (`openssl rand -hex 32`). Without it the runtime refuses to start and Caddy forwards an empty secret.
+- Shared projects need `RAKIT_INTERNAL_SECRET=<at least 32 characters>` (`openssl rand -hex 32`), the **same value** in
+  the app's `.env.local` and in `.env.runtime` (the runtime sends it as `X-Rakit-Internal` to
+  `http://app-prod:5173/api/internal/authorize`; override with `RAKIT_APP_URL`). `ALLOWED_HOSTS` must include
+  `app-prod`. Caddy answers 404 for `/api/internal/*` from outside.
 - `--profile production` also starts the runtime, which needs the sandbox host set up first
   (`services/runtime/host/setup-sandbox-host.sh`).
 - The example gets public ACME certificates. On-prem with a corporate CA: add `tls <cert.pem> <key.pem>`
