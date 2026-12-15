@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,14 +15,22 @@ const cases = JSON.parse(readFileSync(join(HOST, 'egress-cases.json'), 'utf8')) 
 const RESOLV = join(mkdtempSync(join(tmpdir(), 'egress-')), 'resolv.conf');
 writeFileSync(RESOLV, '# upstream\nnameserver 168.63.129.16\nnameserver fe80::1\nsearch internal\n');
 
-// Host bridges are always given, so results never depend on this machine's interfaces.
-const run = (cmd: string[], env: Record<string, string>) =>
-  spawnSync('sh', [SCRIPT, ...cmd], {
-    env: { PATH: process.env.PATH!, RAKIT_EGRESS_RESOLV: RESOLV, RAKIT_EGRESS_HOST_BRIDGES: '', ...env },
+/*
+ * Host bridges are always given (undefined only in the discovery tests, which fake /sys and `ip`), so results never
+ * depend on this machine's interfaces.
+ */
+type Env = Record<string, string | undefined>;
+
+const run = (cmd: string[], env: Env) => {
+  const merged: Env = { PATH: process.env.PATH, RAKIT_EGRESS_RESOLV: RESOLV, RAKIT_EGRESS_HOST_BRIDGES: '', ...env };
+
+  return spawnSync('sh', [SCRIPT, ...cmd], {
+    env: Object.fromEntries(Object.entries(merged).filter(([, v]) => v !== undefined)),
     encoding: 'utf8',
   });
+};
 
-const lines = (cmd: string[], env: Record<string, string>) => {
+const lines = (cmd: string[], env: Env) => {
   const r = run(cmd, env);
   expect(r.stderr).toBe('');
   expect(r.status).toBe(0);
@@ -67,7 +75,7 @@ describe('egress-rules.sh', () => {
     ).toEqual([
       'meta skuid 990 ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept',
       'meta skuid 990 fib daddr type local reject',
-      'meta skuid 990 ip daddr { 10.0.0.2 } meta l4proto { tcp, udp } th dport 53 accept',
+      'meta skuid 990 ip daddr { 10.0.0.2, 168.63.129.16 } meta l4proto { tcp, udp } th dport 53 accept',
       'meta skuid 990 ip daddr 10.20.5.7/32 meta l4proto { tcp, udp } th dport 5432 accept',
       `meta skuid 990 ip daddr { ${BLOCKED4} } reject`,
       'meta skuid 990 ip6 daddr { ::1, fc00::/7, fe80::/10 } reject',
@@ -160,6 +168,49 @@ describe('egress-rules.sh', () => {
       'rule priority="-20" family="ipv4" destination address="172.18.0.0/16" reject',
       'rule priority="-10" family="ipv4" destination address="172.16.0.0/12" accept',
     ]);
+  });
+
+  it('nft-runc: RAKIT_EGRESS_DNS and the upstream resolvers are one set without duplicates', () => {
+    expect(lines(['nft-runc', '990'], { RAKIT_EGRESS_DNS: '168.63.129.16,10.0.0.2,10.0.0.2' })[2]).toBe(
+      'meta skuid 990 ip daddr { 168.63.129.16, 10.0.0.2 } meta l4proto { tcp, udp } th dport 53 accept',
+    );
+    expect(lines(['nft-kata', SPACE], { RAKIT_EGRESS_DNS: '10.0.0.2' })[0]).toBe(
+      `ip saddr ${SPACE} ip daddr { 10.0.0.2 } meta l4proto { tcp, udp } th dport 53 accept`,
+    );
+  });
+
+  describe('host bridge discovery (RAKIT_EGRESS_HOST_BRIDGES unset)', () => {
+    const fake = (ipScript: string) => {
+      const root = mkdtempSync(join(tmpdir(), 'egress-sys-'));
+      mkdirSync(join(root, 'net', 'br0', 'bridge'), { recursive: true });
+      mkdirSync(join(root, 'net', 'eth0'), { recursive: true });
+      mkdirSync(join(root, 'bin'));
+      writeFileSync(join(root, 'bin', 'ip'), `#!/bin/sh\n${ipScript}\n`);
+      chmodSync(join(root, 'bin', 'ip'), 0o755);
+
+      return {
+        RAKIT_EGRESS_HOST_BRIDGES: undefined,
+        RAKIT_EGRESS_SYSFS: join(root, 'net'),
+        PATH: `${join(root, 'bin')}:${process.env.PATH}`,
+      };
+    };
+
+    it('rejects the IPv4 subnets of every bridge interface in step 1', () => {
+      const env = fake(
+        '[ "$*" = "-4 -o addr show dev br0" ] || exit 9\necho "5: br0    inet 172.18.0.1/16 brd 172.18.255.255 scope global br0"',
+      );
+      expect(lines(['nft-runc', '990'], env)[2]).toBe('meta skuid 990 ip daddr { 172.18.0.0/16 } reject');
+      expect(lines(['nft-kata', SPACE], env)[0]).toBe(`ip saddr ${SPACE} ip daddr { 172.18.0.0/16 } reject`);
+    });
+
+    it('fails closed when a bridge exists but `ip` fails', () => {
+      for (const cmd of [['check'], ['nft-runc', '990'], ['nft-kata', SPACE], ['firewalld']]) {
+        const r = run(cmd, fake('exit 1'));
+        expect(r.status).toBe(2);
+        expect(r.stdout).toBe('');
+        expect(r.stderr).toContain('br0');
+      }
+    });
   });
 
   it('invalid configuration: every command exits 2 with empty stdout', () => {
