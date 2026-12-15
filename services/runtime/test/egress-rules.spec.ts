@@ -22,7 +22,13 @@ writeFileSync(RESOLV, '# upstream\nnameserver 168.63.129.16\nnameserver fe80::1\
 type Env = Record<string, string | undefined>;
 
 const run = (cmd: string[], env: Env) => {
-  const merged: Env = { PATH: process.env.PATH, RAKIT_EGRESS_RESOLV: RESOLV, RAKIT_EGRESS_HOST_BRIDGES: '', RAKIT_EGRESS_FILE: '', ...env };
+  const merged: Env = {
+    PATH: process.env.PATH,
+    RAKIT_EGRESS_RESOLV: RESOLV,
+    RAKIT_EGRESS_HOST_BRIDGES: '',
+    RAKIT_EGRESS_FILE: '',
+    ...env,
+  };
 
   return spawnSync('sh', [SCRIPT, ...cmd], {
     env: Object.fromEntries(Object.entries(merged).filter(([, v]) => v !== undefined)),
@@ -359,6 +365,7 @@ describe('bolt-sandbox-firewall.sh', () => {
 
 describe('egress.env file (RAKIT_EGRESS_FILE)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'egress-file-'));
+
   const conf = (text: string, name = 'egress.env') => {
     const f = join(dir, name);
     writeFileSync(f, text);
@@ -396,6 +403,7 @@ describe('egress.env file (RAKIT_EGRESS_FILE)', () => {
   it.skipIf(process.getuid?.() === 0)('an unreadable file is invalid configuration', () => {
     const f = conf('RAKIT_EGRESS_INTERNET=on\n', 'locked.env');
     chmodSync(f, 0o000);
+
     const r = run(['nft-runc', '990'], { RAKIT_EGRESS_FILE: f });
 
     expect(r.status).toBe(2);
@@ -408,5 +416,246 @@ describe('egress.env file (RAKIT_EGRESS_FILE)', () => {
 
     expect(unit).not.toMatch(/^EnvironmentFile=/m);
     expect(unit).toMatch(/^ExecStart=\/usr\/bin\/env -i /m);
+  });
+});
+
+describe('kata', () => {
+  const FIREWALL = join(HOST, 'kata', 'bolt-vm-firewall.sh');
+  const SYNC = join(HOST, 'kata', 'firewalld-sync.sh');
+
+  const RUN_SYNC = (desired: string, args: string[], env: Env = {}) =>
+    spawnSync('sh', [SYNC, ...args], {
+      input: desired,
+      env: Object.fromEntries(
+        Object.entries({ PATH: process.env.PATH, BOLT_FIREWALL_DRY_RUN: '1', ...env }).filter(
+          ([, v]) => v !== undefined,
+        ),
+      ),
+      encoding: 'utf8',
+    });
+
+  const firewall = (env: Env) =>
+    spawnSync('sh', [FIREWALL], {
+      env: Object.fromEntries(
+        Object.entries({
+          PATH: process.env.PATH,
+          EGRESS_RULES: SCRIPT,
+          FIREWALLD_SYNC: SYNC,
+          BOLT_FIREWALL_DRY_RUN: '1',
+          RAKIT_EGRESS_RESOLV: RESOLV,
+          RAKIT_EGRESS_HOST_BRIDGES: '',
+          RAKIT_EGRESS_FILE: '',
+          ...env,
+        }).filter(([, v]) => v !== undefined),
+      ),
+      encoding: 'utf8',
+    });
+
+  const chain = (out: string, name: string) =>
+    out
+      .split(new RegExp(`^  chain ${name} \\{\\n`, 'm'))[1]
+      .split('\n  }')[0]
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('type '));
+
+  const IPV6_DROP = 'iifname "bvm-host" meta nfproto ipv6 drop';
+  const NO_CROSS = `ip saddr ${SPACE} ip daddr ${SPACE} drop`;
+  const TAIL = [`ip daddr ${SPACE} ct state established,related accept`, `ip daddr ${SPACE} drop`];
+
+  it('bolt-vm-firewall: forward chain = ipv6 drop, no sandbox-to-sandbox, nft-kata lines, then established/drop', () => {
+    const env = { RAKIT_EGRESS_ALLOW: '10.20.5.7:5432' };
+    const r = firewall(env);
+
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('table inet bolt_vm\ndelete table inet bolt_vm\ntable inet bolt_vm {');
+    expect(chain(r.stdout, 'forward')).toEqual([IPV6_DROP, NO_CROSS, ...lines(['nft-kata', SPACE], env), ...TAIL]);
+    expect(r.stdout).not.toMatch(/ip saddr \S+ meta nfproto ipv6/);
+    expect(chain(r.stdout, 'input')).toEqual([
+      `ip saddr ${SPACE} ct state established,related accept`,
+      `ip saddr ${SPACE} reject with icmpx admin-prohibited`,
+    ]);
+    expect(chain(r.stdout, 'postrouting')).toEqual([`ip saddr ${SPACE} ip daddr != ${SPACE} masquerade`]);
+  });
+
+  it('an allowlist covering the sandbox space cannot open sandbox-to-sandbox', () => {
+    const r = firewall({ RAKIT_EGRESS_ALLOW: '10.0.0.0/8' });
+    const forward = chain(r.stdout, 'forward');
+
+    expect(r.status).toBe(0);
+    expect(forward.indexOf(NO_CROSS)).toBeGreaterThanOrEqual(0);
+    expect(forward.indexOf(NO_CROSS)).toBeLessThan(forward.findIndex((l) => l.includes('ip daddr 10.0.0.0/8 accept')));
+  });
+
+  it('invalid configuration: forward rejects everything from the sandbox space, exit 1, other chains kept', () => {
+    const r = firewall({ RAKIT_EGRESS_INTERNET: 'gopher' });
+
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('gopher');
+    expect(chain(r.stdout, 'forward')).toEqual([
+      IPV6_DROP,
+      NO_CROSS,
+      `ip saddr ${SPACE} reject with icmpx admin-prohibited`,
+      ...TAIL,
+    ]);
+    expect(chain(r.stdout, 'input')).toHaveLength(2);
+    expect(chain(r.stdout, 'postrouting')).toHaveLength(1);
+  });
+
+  // Fake nft/iptables/systemctl/firewall-cmd on PATH. nft fails on call 1 with NFT_FAIL_FIRST; firewalld is "active".
+  const fakeBin = (failFirst: boolean) => {
+    const dir = mkdtempSync(join(tmpdir(), 'vm-fake-'));
+    const nftLog = join(dir, 'nft.log');
+    const fwLog = join(dir, 'fw.log');
+    const sh = (body: string) => `#!/bin/sh\n${body}\n`;
+    writeFileSync(join(dir, 'iptables'), sh('exit 0'));
+    writeFileSync(join(dir, 'systemctl'), sh('exit 0'));
+    writeFileSync(
+      join(dir, 'firewall-cmd'),
+      sh(`echo "$*" >> "${fwLog}"; case "$*" in *--list-rich-rules*) ;; *--get-target*) echo ACCEPT ;; esac; exit 0`),
+    );
+    writeFileSync(
+      join(dir, 'nft'),
+      sh(
+        `n=$(grep -c '^=== call' "${nftLog}" 2>/dev/null || true); n=\${n:-0}; echo "=== call $((n + 1))" >> "${nftLog}"; cat >> "${nftLog}"; ${failFirst ? '[ "$n" != 0 ]' : 'true'}`,
+      ),
+    );
+
+    for (const f of ['iptables', 'systemctl', 'firewall-cmd', 'nft']) {
+      chmodSync(join(dir, f), 0o755);
+    }
+
+    return { dir, nftLog, fwLog };
+  };
+
+  it('nft rejects the generated rules: reject-all forward is installed, exit 1', () => {
+    const { dir, nftLog } = fakeBin(true);
+
+    const r = firewall({
+      PATH: `${dir}:${process.env.PATH}`,
+      BOLT_FIREWALL_DRY_RUN: undefined,
+      RAKIT_EGRESS_ALLOW: '10.20.5.7:5432',
+    });
+
+    const [, first, second] = readFileSync(nftLog, 'utf8').split(/^=== call \d+\n/m);
+
+    expect(r.status).toBe(1);
+    expect(first).toContain('10.20.5.7');
+    expect(second).toContain(`ip saddr ${SPACE} reject with icmpx admin-prohibited`);
+    expect(second).not.toContain('10.20.5.7');
+    expect(second).toContain(IPV6_DROP);
+  });
+
+  it('firewalld layer: synced from the generator when firewalld is active', () => {
+    const { dir, fwLog } = fakeBin(false);
+
+    const r = firewall({
+      PATH: `${dir}:${process.env.PATH}`,
+      BOLT_FIREWALL_DRY_RUN: undefined,
+      RAKIT_EGRESS_INTERNET: 'off',
+      RAKIT_EGRESS_DNS: '10.0.0.2',
+    });
+
+    const calls = readFileSync(fwLog, 'utf8');
+
+    expect(r.status).toBe(0);
+    expect(calls).toContain('--set-target=REJECT');
+    expect(calls).toContain(
+      '--add-rich-rule=rule priority="-10" family="ipv4" destination address="10.0.0.2" port port="53" protocol="udp" accept',
+    );
+    expect(calls.trim().split('\n').pop()).toBe('--reload');
+  });
+
+  it('invalid configuration: firewalld is synced to reject-all, never skipped, never opened', () => {
+    const { dir, fwLog } = fakeBin(false);
+
+    const r = firewall({
+      PATH: `${dir}:${process.env.PATH}`,
+      BOLT_FIREWALL_DRY_RUN: undefined,
+      RAKIT_EGRESS_INTERNET: 'gopher',
+    });
+
+    const calls = readFileSync(fwLog, 'utf8');
+
+    expect(r.status).toBe(1);
+    expect(calls).toContain('--set-target=REJECT');
+    expect(calls).not.toContain('--add-rich-rule');
+    expect(calls).not.toContain('accept');
+  });
+
+  it('firewalld inactive: no firewall-cmd call', () => {
+    const { dir, fwLog } = fakeBin(false);
+    writeFileSync(join(dir, 'systemctl'), '#!/bin/sh\nexit 3\n');
+
+    const r = firewall({ PATH: `${dir}:${process.env.PATH}`, BOLT_FIREWALL_DRY_RUN: undefined });
+
+    expect(r.status).toBe(0);
+    expect(() => readFileSync(fwLog, 'utf8')).toThrow();
+  });
+
+  describe('firewalld-sync.sh', () => {
+    const OLD = FIREWALLD_REJECTS;
+    const stale = 'rule priority="-10" family="ipv4" destination address="10.99.0.1" accept';
+    const fresh = 'rule priority="-10" family="ipv4" destination address="10.20.5.7" accept';
+
+    const sync = (desired: string[], current: string[], currentTarget: string) => {
+      const file = join(mkdtempSync(join(tmpdir(), 'sync-')), 'current');
+      writeFileSync(file, current.length ? `${current.join('\n')}\n` : '');
+
+      return RUN_SYNC(`${desired.join('\n')}\n`, ['--current', file, '--current-target', currentTarget]);
+    };
+
+    it('only the difference is sent, then one reload', () => {
+      const r = sync([fresh, ...OLD, 'target ACCEPT'], [stale, ...OLD], 'ACCEPT');
+
+      expect(r.status).toBe(0);
+      expect(r.stdout).toBe(`remove ${stale}\nadd ${fresh}\nreload\n`);
+    });
+
+    it('nothing to do: empty output and no reload', () => {
+      const r = sync([fresh, ...OLD, 'target ACCEPT'], [...OLD, fresh], 'ACCEPT');
+
+      expect(r.status).toBe(0);
+      expect(r.stdout).toBe('');
+    });
+
+    it('target change alone reloads once; empty current list is handled', () => {
+      expect(sync([...OLD, 'target REJECT'], OLD, 'ACCEPT').stdout).toBe('target REJECT\nreload\n');
+      expect(sync([...OLD.slice(0, 1), 'target ACCEPT'], [], 'ACCEPT').stdout).toBe(`add ${OLD[0]}\nreload\n`);
+    });
+
+    it('reject-all desired state removes accepts and opens nothing', () => {
+      const r = sync(['target REJECT'], [stale, ...OLD], 'ACCEPT');
+
+      expect(r.stdout).toBe([stale, ...OLD].map((x) => `remove ${x}\n`).join('') + 'target REJECT\nreload\n');
+      expect(r.stdout).not.toContain('add ');
+    });
+
+    it('rejects input without a target line', () => {
+      expect(sync([fresh], [], 'ACCEPT').status).not.toBe(0);
+    });
+  });
+
+  it('the firewall unit has no EnvironmentFile, no RemainAfterExit and starts through env -i', () => {
+    const unit = readFileSync(join(HOST, 'kata', 'bolt-vm-firewall.service'), 'utf8');
+
+    expect(unit).not.toMatch(/^EnvironmentFile=/m);
+    expect(unit).not.toMatch(/^RemainAfterExit=/m);
+    expect(unit).toMatch(
+      /^ExecStart=\/usr\/bin\/env -i PATH=\/usr\/sbin:\/usr\/bin:\/sbin:\/bin \/usr\/local\/sbin\/bolt-vm-firewall$/m,
+    );
+  });
+
+  it('verify-kata-host reads one key as data and never sources egress.env', () => {
+    const script = readFileSync(join(HOST, 'kata', 'verify-kata-host.sh'), 'utf8');
+
+    expect(script).toContain("grep '^RAKIT_EGRESS_INTERNET=' /etc/rakit/egress.env");
+    expect(script).not.toMatch(/^\s*(\.|source)\s+\S*egress\.env/m);
+  });
+
+  it('every touched host script is valid sh', () => {
+    for (const f of ['bolt-vm-firewall.sh', 'firewalld-sync.sh']) {
+      expect(spawnSync('sh', ['-n', join(HOST, 'kata', f)]).status).toBe(0);
+    }
   });
 });

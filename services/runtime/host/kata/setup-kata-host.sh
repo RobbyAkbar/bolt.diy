@@ -27,6 +27,8 @@ getent group bolt-vm-docker >/dev/null || groupadd --system bolt-vm-docker
 
 install -m 0755 "$HERE/bolt-vm-netns.sh" /usr/local/sbin/bolt-vm-netns
 install -m 0755 "$HERE/bolt-vm-firewall.sh" /usr/local/sbin/bolt-vm-firewall
+install -m 0755 "$HERE/firewalld-sync.sh" /usr/local/sbin/firewalld-sync
+install -m 0755 "$HERE/../egress-rules.sh" /usr/local/sbin/egress-rules
 install -d /etc/bolt-vm-docker
 install -m 0644 "$HERE/daemon.json" /etc/bolt-vm-docker/daemon.json
 install -m 0644 "$HERE/containerd.toml" /etc/bolt-vm-docker/containerd.toml
@@ -35,7 +37,7 @@ for unit in bolt-vm-netns.service bolt-vm-firewall.service bolt-vm-firewall.time
 done
 
 # Second layer next to bolt-vm-firewall: firewalld forwards the sandbox range only through a policy that
-# rejects the same destinations. Zones and policies can only be created permanently, hence the one reload.
+# rejects the same destinations (filled by firewalld-sync). Zones and policies can only be created permanently, hence the one reload.
 if systemctl is-active --quiet firewalld; then
   fw() { firewall-cmd --permanent "$@" >/dev/null; }
   changed=0
@@ -48,11 +50,8 @@ if systemctl is-active --quiet firewalld; then
   firewall-cmd --permanent --get-policies | grep -qw bolt-vm-egress || { fw --new-policy=bolt-vm-egress; changed=1; }
   firewall-cmd --permanent --policy=bolt-vm-egress --query-ingress-zone=bolt-vm >/dev/null || { fw --policy=bolt-vm-egress --add-ingress-zone=bolt-vm; changed=1; }
   firewall-cmd --permanent --policy=bolt-vm-egress --query-egress-zone=ANY >/dev/null || { fw --policy=bolt-vm-egress --add-egress-zone=ANY; changed=1; }
-  [ "$(firewall-cmd --permanent --policy=bolt-vm-egress --get-target)" = ACCEPT ] || { fw --policy=bolt-vm-egress --set-target=ACCEPT; changed=1; }
-  for net in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 168.63.129.16 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4; do
-    rule="rule family=\"ipv4\" destination address=\"$net\" reject"
-    firewall-cmd --permanent --policy=bolt-vm-egress --query-rich-rule="$rule" >/dev/null || { fw --policy=bolt-vm-egress --add-rich-rule="$rule"; changed=1; }
-  done
+  # Target and rich rules (the reject list, DNS, allowlist) are not set here: bolt-vm-firewall syncs them from
+  # /etc/rakit/egress.env through firewalld-sync, on every timer tick.
   # The main daemon (iptables+firewalld backend) re-adds its own rules on reload.
   [ "$changed" = 0 ] || firewall-cmd --reload >/dev/null
 fi
