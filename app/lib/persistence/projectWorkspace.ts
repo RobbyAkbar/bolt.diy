@@ -11,7 +11,14 @@ import { enterProject } from '~/lib/stores/project';
 
 export type ThreadPlan = { materialize: boolean; restore: boolean; replay: boolean };
 
-export type ThreadWorkspace = { runtimeKind: 'webcontainer' | 'remote'; fresh: boolean; held: boolean };
+export type ThreadWorkspace = {
+  runtimeKind: 'webcontainer' | 'remote';
+  fresh: boolean;
+  held: boolean;
+
+  /** The sandbox could not say whether it is fresh: `fresh` reads false, and its contents are not to be uploaded. */
+  unsure?: true;
+};
 
 export function planThreadOpen(i: {
   runtimeKind: 'webcontainer' | 'remote';
@@ -36,9 +43,15 @@ export function planThreadOpen(i: {
 export async function openThreadWorkspace(chat: { projectId?: string; authorId?: string }): Promise<ThreadWorkspace> {
   const project = chat.projectId ? await enterProject(chat.projectId, chat.authorId) : undefined;
   const container = await runtime;
-  const fresh = (await container.remote?.fresh().catch(() => false)) ?? false;
+  const fresh = await container.remote?.fresh().catch(() => undefined);
 
-  return { runtimeKind: container.kind, fresh, held: project?.held ?? false };
+  const workspace: ThreadWorkspace = {
+    runtimeKind: container.kind,
+    fresh: fresh ?? false,
+    held: project?.held ?? false,
+  };
+
+  return container.remote && fresh === undefined ? { ...workspace, unsure: true } : workspace;
 }
 
 /** The last chatSummary annotation in the thread. */

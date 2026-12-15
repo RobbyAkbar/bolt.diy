@@ -85,7 +85,7 @@ describe('openThreadWorkspace', () => {
   it('treats a sandbox that cannot be opened as not fresh (in doubt, write nothing)', async () => {
     remote.fresh.mockRejectedValueOnce(new Error('unreachable'));
 
-    expect((await openThreadWorkspace({ projectId: 'p1' })).fresh).toBe(false);
+    expect(await openThreadWorkspace({ projectId: 'p1' })).toMatchObject({ fresh: false, unsure: true });
   });
 
   it('settleWorkspace swallows a failed settle', async () => {

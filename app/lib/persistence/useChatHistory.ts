@@ -197,6 +197,12 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
   // Last stored message and summary of the open chat, for autosaves made outside an AI response.
   const lastStoredRef = useRef<{ chatId: string; messageId: string; summary?: string } | undefined>(undefined);
+
+  /*
+   * Whether the file map mirrors the whole workspace (restored, replayed or listed from disk). A shared project's
+   * snapshot is only uploaded while it does: a partial map would replace the project's files with that part.
+   */
+  const workspaceKnownRef = useRef(true);
   const openChatId = useStore(chatId);
 
   useLayoutEffect(() => {
@@ -307,9 +313,14 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
             let snapshot = cachedSnapshot;
             let plan: ThreadPlan | undefined;
+            let workspace: ThreadWorkspace | undefined;
 
             if (shared && storedMessages.projectId) {
-              const workspace = await openThreadWorkspace(storedMessages);
+              if (switchedChat) {
+                workspaceKnownRef.current = false;
+              }
+
+              workspace = await openThreadWorkspace(storedMessages);
 
               if (!isCurrentLoad()) {
                 return;
@@ -478,6 +489,23 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
               );
             }
 
+            if (plan && workspace && switchedChat) {
+              if (plan.restore) {
+                workspaceKnownRef.current = true;
+              } else if (!workspace.unsure) {
+                try {
+                  await workbenchStore.loadTree();
+                  workspaceKnownRef.current = true;
+                } catch (error) {
+                  logStore.logError('Failed to list the project workspace', error);
+                }
+
+                if (!isCurrentLoad()) {
+                  return;
+                }
+              }
+            }
+
             if ((plan ? plan.restore : startingIdx >= 0) && switchedChat) {
               // Existing import setup actions are already handled by the message parser.
               const hasSetupActions = filteredMessages.some(
@@ -526,7 +554,13 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
             const lastLoaded = storedMessages.messages[storedMessages.messages.length - 1];
             lastStoredRef.current = lastLoaded
-              ? { chatId: storedMessages.id, messageId: lastLoaded.id, summary }
+              ? {
+                  chatId: storedMessages.id,
+                  messageId: lastLoaded.id,
+
+                  // Without a downloaded snapshot, the thread's own summary keeps the next upload from dropping it.
+                  summary: plan && !plan.restore ? threadSummary(storedMessages.messages) : summary,
+                }
               : undefined;
             chatMetadata.set(storedMessages.metadata);
           } else {
@@ -593,6 +627,8 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
         leaveProject();
       }
 
+      workspaceKnownRef.current = !(shared && projectParam);
+
       // Clean reset when switching to a fresh chat (e.g., /)
       const leftChat = loadedChatIdRef.current !== undefined;
 
@@ -629,11 +665,22 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
                 async () => (await listThreads(projectParam))[0]?.id,
               );
 
-              if (plan.restore && isCurrentLoad()) {
+              if (!isCurrentLoad()) {
+                return;
+              }
+
+              if (plan.restore) {
                 await restoreSnapshot(snapshot, isCurrentLoad, snapshotChatId);
 
                 if (isCurrentLoad()) {
+                  workspaceKnownRef.current = true;
                   void settleWorkspace();
+                }
+              } else if (!workspace.unsure) {
+                await workbenchStore.loadTree();
+
+                if (isCurrentLoad()) {
+                  workspaceKnownRef.current = true;
                 }
               }
             })().catch((error) => logStore.logError('Failed to open the project', error))
@@ -679,8 +726,8 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
       const serverMode = isServerHistory(db);
 
-      // A shared project's snapshot is the workspace of its lease holder; nobody else overwrites it.
-      if (serverMode && currentProject.get()?.held === false) {
+      // A shared project's snapshot is the workspace of its lease holder, and only once the map mirrors all of it.
+      if (serverMode && (currentProject.get()?.held === false || !workspaceKnownRef.current)) {
         return;
       }
 

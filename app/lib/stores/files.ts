@@ -34,6 +34,9 @@ const logger = createScopedLogger('FilesStore');
 
 const utf8TextDecoder = new TextDecoder('utf8', { fatal: true });
 
+// Names the watcher excludes (see #init), skipped when the tree is listed.
+const TREE_EXCLUDES = new Set(['node_modules', '.git', 'package-lock.json']);
+
 export interface File {
   type: 'file';
   content: string;
@@ -614,6 +617,38 @@ export class FilesStore {
     } catch (error) {
       logger.error('Failed to empty the working directory', error);
     }
+  }
+
+  /**
+   * Lists the working directory into the map as the watcher would have reported it. A Remote volume has no initial
+   * listing (its watcher reports changes only), so a workspace opened without a restore starts empty. Marks nothing
+   * as modified; throws when the listing fails.
+   */
+  async loadTree() {
+    const container = await this.#webcontainer;
+    const events: RuntimeWatchEvent[] = [];
+
+    // ponytail: reads every file whole, like a restore would write it; stream or cap per file if huge volumes appear.
+    const walk = async (dir: string) => {
+      for (const entry of await container.fs.readdir(dir, { withFileTypes: true })) {
+        if (TREE_EXCLUDES.has(entry.name)) {
+          continue;
+        }
+
+        const relative = dir === '.' ? entry.name : `${dir}/${entry.name}`;
+        const fullPath = `${container.workdir}/${relative}`;
+
+        if (entry.isDirectory()) {
+          events.push({ type: 'add_dir', path: fullPath });
+          await walk(relative);
+        } else if (entry.isFile()) {
+          events.push({ type: 'add_file', path: fullPath, buffer: await container.fs.readFile(relative) });
+        }
+      }
+    };
+
+    await walk('.');
+    this.#processEventBuffer([[events]]);
   }
 
   async saveFile(filePath: string, content: string) {

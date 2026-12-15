@@ -184,6 +184,11 @@ export class WorkbenchStore {
     return this.#filesStore.files;
   }
 
+  /** Fills the file map from the workspace on disk (a Remote volume opened without a restore). */
+  loadTree() {
+    return this.#filesStore.loadTree();
+  }
+
   get currentDocument(): ReadableAtom<EditorDocument | undefined> {
     return this.#editorStore.currentDocument;
   }

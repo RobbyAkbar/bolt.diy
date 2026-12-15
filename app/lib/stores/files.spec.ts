@@ -94,3 +94,49 @@ it('watches the workdir with the same include/exclude rules', async () => {
     ),
   );
 });
+
+it('loads the workspace tree the way the watcher reports it, skipping its excludes and marking nothing modified', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('self', globalThis);
+
+  const dirent = (name: string, dir = false) => ({ name, isFile: () => !dir, isDirectory: () => dir });
+
+  const tree: Record<string, ReturnType<typeof dirent>[]> = {
+    '.': [dirent('src', true), dirent('node_modules', true), dirent('.git', true), dirent('package-lock.json')],
+    src: [dirent('index.ts'), dirent('logo.png')],
+  };
+  const bytes: Record<string, Uint8Array> = {
+    'src/index.ts': new TextEncoder().encode('export {};'),
+    'src/logo.png': new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0, 0xff, 0xfe]),
+  };
+
+  const readFile = vi.fn(async (path: string) => bytes[path]);
+  const fs = { readdir: vi.fn(async (dir: string) => tree[dir] ?? []), readFile };
+  const container = { workdir: '/home/project', watchPaths: vi.fn(), fs } as unknown as Runtime;
+  const store = new FilesStore(Promise.resolve(container));
+
+  await store.loadTree();
+
+  expect(store.files.get()).toEqual({
+    '/home/project/src': { type: 'folder' },
+    '/home/project/src/index.ts': { type: 'file', content: 'export {};', isBinary: false },
+    '/home/project/src/logo.png': { type: 'file', content: '', isBinary: true },
+  });
+  expect(fs.readdir).not.toHaveBeenCalledWith('node_modules', expect.anything());
+  expect(fs.readdir).not.toHaveBeenCalledWith('.git', expect.anything());
+  expect(readFile).not.toHaveBeenCalledWith('package-lock.json');
+  expect(store.getModifiedFiles()).toBeUndefined();
+});
+
+it('lets a failed tree listing reach the caller', async () => {
+  vi.stubGlobal('self', globalThis);
+
+  const fs = { readdir: vi.fn(async () => Promise.reject(new Error('gone'))) };
+
+  const store = new FilesStore(
+    Promise.resolve({ workdir: '/home/project', watchPaths: vi.fn(), fs } as unknown as Runtime),
+  );
+
+  await expect(store.loadTree()).rejects.toThrow('gone');
+  expect(store.files.get()).toEqual({});
+});

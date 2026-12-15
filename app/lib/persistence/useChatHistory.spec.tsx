@@ -5,6 +5,7 @@ import { getCachedSnapshot, invalidateChatCache } from './chatCache';
 import { getGitArchive, isServerHistory, setGitArchive } from './db';
 import { getMessageText } from './messageMigration';
 import { captureGitArchive, fillBinaryContents, gitStateHash } from './projectArchive';
+import type { FileMap } from '~/lib/stores/files';
 
 const { resetWorkbench, waitForExecutionQueue, setMessages, setSnapshot, mkdir, writeFile, setFiles, fileListeners } =
   vi.hoisted(() => ({
@@ -1119,6 +1120,44 @@ describe('shared project workspace', () => {
     };
   });
 
+  /*
+   * The workbench mock gains a tree listing: `volume` is what the workspace holds on disk, and the file map serves
+   * whatever the listing put there (the real listing is covered in stores/files.spec.ts).
+   */
+  let volume: FileMap;
+  let listed: FileMap;
+  let loadTree: ReturnType<typeof vi.fn<() => Promise<void>>>;
+
+  beforeEach(async () => {
+    const { workbenchStore } = await import('~/lib/stores/workbench');
+    const workbench = workbenchStore as unknown as { loadTree?: () => Promise<void>; files: { get: () => FileMap } };
+    const get = workbench.files.get;
+    volume = { ...files, '/home/project/src/app.ts': { type: 'file', content: 'app', isBinary: false } };
+    listed = {};
+    loadTree = vi.fn(async () => {
+      listed = { ...volume };
+    });
+    workbench.loadTree = loadTree;
+    workbench.files.get = () => listed;
+    vi.mocked(fillBinaryContents).mockImplementation(async (map) => ({ files: map, skipped: [] }));
+    vi.mocked(gitStateHash).mockResolvedValue(null);
+
+    return () => {
+      delete workbench.loadTree;
+      workbench.files.get = get;
+    };
+  });
+
+  const saveReply = (
+    result: { current: { storeMessageHistory: (messages: UIMessage[]) => Promise<void> } },
+    id: string,
+  ) =>
+    act(async () => {
+      await result.current.storeMessageHistory([
+        { id, role: 'assistant', content: 'x', parts: [{ type: 'text', text: 'x' }] } as any,
+      ]);
+    });
+
   it('opens a thread on an existing volume: no reset, no snapshot download, no file writes, all messages archived', async () => {
     const m = await mocks();
     m.openThreadWorkspace.mockResolvedValue({ runtimeKind: 'remote', fresh: false, held: true });
@@ -1281,5 +1320,138 @@ describe('shared project workspace', () => {
     await save('holder-save');
     expect(setSnapshot).toHaveBeenCalledTimes(1);
     expect(m.settleWorkspace).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists an existing volume into the file map before the thread is ready, and the next save uploads all of it', async () => {
+    const m = await mocks();
+    m.openThreadWorkspace.mockResolvedValue({ runtimeKind: 'remote', fresh: false, held: true });
+    m.currentProject.set({ id: 'p1', held: true } as never);
+
+    let release!: () => void;
+    loadTree.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            listed = { ...volume };
+            resolve();
+          };
+        }),
+    );
+
+    const useChatHistory = await importHook();
+    const { result } = renderHook(() => useChatHistory());
+    await waitFor(() => expect(loadTree).toHaveBeenCalledTimes(1));
+    expect(result.current.ready).toBe(false);
+
+    release();
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    await saveReply(result, 'listed-save');
+    expect(setSnapshot).toHaveBeenCalledTimes(1);
+    expect(setSnapshot).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ files: volume }),
+    );
+    expect(m.settleWorkspace).toHaveBeenCalledTimes(1);
+  });
+
+  it('uploads nothing and settles nothing when the workspace tree cannot be listed', async () => {
+    const m = await mocks();
+    m.openThreadWorkspace.mockResolvedValue({ runtimeKind: 'remote', fresh: false, held: true });
+    m.currentProject.set({ id: 'p1', held: true } as never);
+    loadTree.mockRejectedValueOnce(new Error('listing failed'));
+
+    const { result } = await open();
+    await saveReply(result, 'unlisted-save');
+
+    expect(setSnapshot).not.toHaveBeenCalled();
+    expect(m.settleWorkspace).not.toHaveBeenCalled();
+  });
+
+  it('a new thread in a project on an existing volume lists the tree, so its first save uploads the whole project', async () => {
+    const m = await mocks();
+    m.openThreadWorkspace.mockResolvedValue({ runtimeKind: 'remote', fresh: false, held: true });
+    m.currentProject.set({ id: 'p1', held: true } as never);
+    routeId = undefined;
+    routeSearch = 'project=p1';
+
+    const { result } = await open();
+    expect(loadTree).toHaveBeenCalledTimes(1);
+
+    // The new thread writes one file of its own; the project's other files must still be in the snapshot.
+    listed = { ...listed, '/home/project/new.ts': { type: 'file', content: 'new', isBinary: false } };
+    await saveReply(result, 'new-thread-save');
+
+    expect(setSnapshot).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        files: { ...volume, '/home/project/new.ts': { type: 'file', content: 'new', isBinary: false } },
+      }),
+    );
+  });
+
+  it('uploads nothing when the sandbox could not say whether it is fresh', async () => {
+    const m = await mocks();
+    m.openThreadWorkspace.mockResolvedValue({ runtimeKind: 'remote', fresh: false, held: true, unsure: true });
+    m.currentProject.set({ id: 'p1', held: true } as never);
+
+    const { result } = await open();
+    await saveReply(result, 'unsure-save');
+
+    expect(loadTree).not.toHaveBeenCalled();
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(setSnapshot).not.toHaveBeenCalled();
+    expect(m.settleWorkspace).not.toHaveBeenCalled();
+  });
+
+  it('keeps the thread summary in the next upload when no snapshot was downloaded', async () => {
+    const m = await mocks();
+    m.openThreadWorkspace.mockResolvedValue({ runtimeKind: 'remote', fresh: false, held: true });
+    m.currentProject.set({ id: 'p1', held: true } as never);
+
+    const withSummary = m.getCachedMessages.getMockImplementation()!;
+    m.getCachedMessages.mockImplementation(async (database, id) => {
+      const chat = await withSummary(database, id);
+
+      return {
+        ...chat,
+        messages: chat.messages.map((message) =>
+          message.role === 'assistant'
+            ? {
+                ...message,
+                parts: [
+                  ...message.parts,
+                  { type: 'data-chatSummary', data: { chatId: message.id, summary: 'so far' } },
+                ],
+              }
+            : message,
+        ) as UIMessage[],
+      };
+    });
+
+    await open();
+    await waitFor(() => expect(fileListeners.size).toBeGreaterThan(0));
+
+    // An autosave (a file changed, then the tab was hidden) re-uploads the snapshot at the last stored message.
+    try {
+      fileListeners.forEach((cb) => cb());
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await waitFor(() => expect(setSnapshot).toHaveBeenCalledTimes(1));
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    }
+
+    expect(setSnapshot).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        chatIndex: 'chat-a-assistant',
+        files: volume,
+        summary: 'so far',
+      }),
+    );
   });
 });
