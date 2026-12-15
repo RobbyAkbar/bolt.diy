@@ -15,6 +15,7 @@ const RAKIT_ORIGIN = 'https://rakit.microo.dev';
 const W: Grant = { access: 'write', quotaOwner: 'u-robby', retain: true };
 const R: Grant = { access: 'read', quotaOwner: null, retain: true };
 const NONE: Grant = { access: 'none', quotaOwner: null, retain: true };
+const UNAVAILABLE: Grant = { access: 'none', quotaOwner: null, retain: true, unavailable: true };
 // "Only robby may write; vera may read" mirrors the old owner rule, so the ownership tests stay as they were.
 const grantOf = async ({ subject }: { subject?: string }) => (subject === 'robby' ? W : subject === 'vera' ? R : NONE);
 
@@ -618,6 +619,73 @@ describe('runtime server', () => {
 
     authorize.mockResolvedValue(NONE);
     expect(await new Promise((r) => socket.on('close', (code) => r(code)))).toBe(1008);
+  });
+
+  describe('app unavailable', () => {
+    // Answers queued with mockResolvedValueOnce must not leak into the next test.
+    afterEach(() => {
+      authorize.mockReset();
+      authorize.mockImplementation(grantOf as any);
+    });
+
+    const rechecks = () => authorize.mock.calls.filter((call) => (call as unknown[])[2]).length;
+
+    const until = async (done: () => boolean) => {
+      for (let waited = 0; !done() && waited < 2_000; waited += 5) {
+        await new Promise((r) => setTimeout(r, 5));
+      }
+    };
+
+    it('new HTTP requests answer 503, not 404', async () => {
+      authorize.mockResolvedValue(UNAVAILABLE);
+
+      expect((await http(`/runtime/sandboxes/${HEX}/fs/dir?path=.`)).status).toBe(503);
+
+      const opened = await http('/runtime/sandboxes', {
+        method: 'POST',
+        body: JSON.stringify({ sandboxId: HEX }),
+        headers: { ...as('robby'), 'content-type': 'application/json' },
+      });
+      expect(opened.status).toBe(503);
+      expect(manager.openById).not.toHaveBeenCalled();
+    });
+
+    it('an open socket survives 4 failed rechecks, and a success resets the count', async () => {
+      const socket = ws(`/runtime/sandboxes/${HEX}/events`, 'vera');
+      await new Promise((r) => socket.on('open', r));
+
+      for (let i = 0; i < 4; i++) {
+        authorize.mockResolvedValueOnce(UNAVAILABLE);
+      }
+
+      authorize.mockResolvedValueOnce(R);
+
+      for (let i = 0; i < 4; i++) {
+        authorize.mockResolvedValueOnce(UNAVAILABLE);
+      }
+
+      await until(() => rechecks() >= 11);
+      expect(socket.readyState).toBe(socket.OPEN);
+      socket.close();
+    });
+
+    it('closes an open socket after 5 failed rechecks in a row', async () => {
+      const socket = ws(`/runtime/sandboxes/${HEX}/exec?argv=${EXEC}`);
+      await new Promise((r) => socket.on('open', r));
+      authorize.mockResolvedValue(UNAVAILABLE);
+
+      expect(await new Promise((r) => socket.on('close', (code) => r(code)))).toBe(1013);
+      expect(rechecks()).toBe(5);
+    });
+
+    it('an explicit denial still closes at the first recheck', async () => {
+      const socket = ws(`/runtime/sandboxes/${HEX}/events`, 'vera');
+      await new Promise((r) => socket.on('open', r));
+      authorize.mockResolvedValue(NONE);
+
+      expect(await new Promise((r) => socket.on('close', (code) => r(code)))).toBe(1008);
+      expect(rechecks()).toBe(1);
+    });
   });
 
   it('POST /restored marks the sandbox as restored', async () => {

@@ -1,5 +1,6 @@
 export type Access = 'none' | 'read' | 'write';
-export type Grant = { access: Access; quotaOwner: string | null; retain: boolean };
+/** `unavailable`: the app could not be asked (down, timed out, 5xx, not JSON). Not a denial: callers may retry. */
+export type Grant = { access: Access; quotaOwner: string | null; retain: boolean; unavailable?: true };
 export type Query = { subject?: string; sandboxId?: string; host?: string };
 /** `fresh` skips the cache for this call (the answer still refreshes it); sockets use it to see revocations. */
 export type Authorize = (query: Query, need?: 'read' | 'write', opts?: { fresh?: boolean }) => Promise<Grant>;
@@ -7,8 +8,12 @@ export type Authorize = (query: Query, need?: 'read' | 'write', opts?: { fresh?:
 const RANK: Record<Access, number> = { none: 0, read: 1, write: 2 };
 const MAX_ENTRIES = 10_000;
 
-// App unreachable or confused: deny access, but ask the app to keep volumes (never delete on a failed lookup).
+// App confused (4xx, malformed grant): deny access, but keep volumes (never delete on a failed lookup).
 const DENIED: Grant = { access: 'none', quotaOwner: null, retain: true };
+const UNAVAILABLE: Grant = { ...DENIED, unavailable: true };
+
+/** Consecutive unanswered socket rechecks after which an open socket is closed anyway (about 5 minutes at 60 s). */
+export const MAX_RECHECK_FAILURES = 5;
 
 export function allows(access: Access, need: 'read' | 'write') {
   return RANK[access] >= RANK[need];
@@ -31,12 +36,25 @@ export function createAuthorize(opts: {
   now?: () => number;
   ttlMs?: number;
   denyTtlMs?: number;
+  timeoutMs?: number;
 }): Authorize {
   const doFetch = opts.fetch ?? fetch;
   const now = opts.now ?? Date.now;
   const ttlMs = opts.ttlMs ?? 60_000;
   const denyTtlMs = opts.denyTtlMs ?? 5_000;
+  const timeoutMs = opts.timeoutMs ?? 5_000;
   const cache = new Map<string, { grant: Grant; at: number }>();
+  let loggedAt = -Infinity;
+
+  // One line a minute at most: a wrong secret or host check would otherwise flood the log. Never logs the secret.
+  const fail = (grant: Grant, cause: string) => {
+    if (now() - loggedAt >= 60_000) {
+      loggedAt = now();
+      console.error(`[runtime] authorize: ${grant.unavailable ? 'app unavailable' : 'denied'} (${cause})`);
+    }
+
+    return grant;
+  };
 
   return async (query, need, call) => {
     const key = `${query.subject ?? ''}\0${query.sandboxId ?? query.host ?? ''}`;
@@ -51,27 +69,41 @@ export function createAuthorize(opts: {
       }
     }
 
+    let body: unknown;
+
     try {
       const response = await doFetch(opts.url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-rakit-internal': opts.secret },
         body: JSON.stringify(query),
+        signal: AbortSignal.timeout(timeoutMs),
       });
-      const grant = response.ok ? parse(await response.json()) : undefined;
 
-      if (!grant) {
-        return DENIED;
+      if (response.status >= 500) {
+        return fail(UNAVAILABLE, `HTTP ${response.status}`);
       }
 
-      if (cache.size >= MAX_ENTRIES) {
-        cache.clear();
+      if (!response.ok) {
+        return fail(DENIED, `HTTP ${response.status}`);
       }
 
-      cache.set(key, { grant, at: now() });
-
-      return grant;
-    } catch {
-      return DENIED;
+      body = await response.json();
+    } catch (error) {
+      return fail(UNAVAILABLE, (error as Error)?.name ?? 'Error');
     }
+
+    const grant = parse(body);
+
+    if (!grant) {
+      return fail(DENIED, 'malformed grant');
+    }
+
+    if (cache.size >= MAX_ENTRIES) {
+      cache.clear();
+    }
+
+    cache.set(key, { grant, at: now() });
+
+    return grant;
   };
 }

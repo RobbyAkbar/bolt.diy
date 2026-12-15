@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { allows, createAuthorize } from '../src/authorize.js';
 
 const SECRET = 's3cret';
@@ -61,18 +61,70 @@ describe('authorize client', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('app unreachable: access denied, volume retained, not cached', async () => {
-    fetchMock.mockRejectedValueOnce(new Error('ECONNREFUSED'));
-    expect(await ask(q)).toEqual({ access: 'none', quotaOwner: null, retain: true });
+  afterEach(() => vi.restoreAllMocks());
+
+  const UNAVAILABLE = { access: 'none', quotaOwner: null, retain: true, unavailable: true };
+  const DENIED = { access: 'none', quotaOwner: null, retain: true };
+
+  it('app unreachable, a 5xx or a non-JSON answer: unavailable (not a denial), volume retained, not cached', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
+    expect(await ask(q)).toEqual(UNAVAILABLE);
+    fetchMock.mockResolvedValueOnce(new Response('bad gateway', { status: 502 }));
+    expect(await ask(q)).toEqual(UNAVAILABLE);
+    fetchMock.mockResolvedValueOnce(new Response('<html>', { status: 200 }));
+    expect(await ask(q)).toEqual(UNAVAILABLE);
+    expect(await ask(q)).toMatchObject({ access: 'read' });
+    expect(log).toHaveBeenCalled();
+  });
+
+  it('a 4xx or a malformed grant is a denial, and is not cached', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    fetchMock.mockResolvedValueOnce(new Response('nope', { status: 404 }));
+    expect(await ask(q)).toEqual(DENIED);
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ access: 'admin' }), { status: 200 }));
+    expect(await ask(q)).toEqual(DENIED);
     expect(await ask(q)).toMatchObject({ access: 'read' });
   });
 
-  it('non-2xx and malformed bodies fail closed and are not cached', async () => {
-    fetchMock.mockResolvedValueOnce(new Response('nope', { status: 404 }));
-    expect(await ask(q)).toEqual({ access: 'none', quotaOwner: null, retain: true });
-    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ access: 'admin' }), { status: 200 }));
-    expect(await ask(q)).toEqual({ access: 'none', quotaOwner: null, retain: true });
-    expect(await ask(q)).toMatchObject({ access: 'read' });
+  it('logs a failed lookup at most once a minute, naming the cause but never the secret', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+
+    await ask(q);
+    await ask(q);
+    clock += 59_000;
+    await ask(q);
+    expect(log).toHaveBeenCalledTimes(1);
+
+    clock += 2_000;
+    fetchMock.mockResolvedValue(new Response('down', { status: 503 }));
+    await ask(q);
+    expect(log).toHaveBeenCalledTimes(2);
+
+    const lines = log.mock.calls.map((args) => args.join(' '));
+    expect(lines[0]).toContain('TypeError');
+    expect(lines[1]).toContain('503');
+    expect(lines.join('\n')).not.toContain(SECRET);
+  });
+
+  it('aborts a hung lookup after the timeout and reports the app as unavailable', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const hung = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) =>
+          init.signal!.addEventListener('abort', () => reject(init.signal!.reason)),
+        ),
+    );
+    const slow = createAuthorize({
+      url: 'http://app/api/internal/authorize',
+      secret: SECRET,
+      fetch: hung as unknown as typeof fetch,
+      timeoutMs: 20,
+    });
+
+    expect(await slow(q)).toEqual(UNAVAILABLE);
   });
 
   it('orders access levels', () => {

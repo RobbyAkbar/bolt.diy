@@ -8,7 +8,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { DeployRequestError, createDeployService, type DeployService } from './deploy-service.js';
 import { DeployTarget } from './deploy-target.js';
 import { DockerProvider } from './docker-provider.js';
-import { allows, createAuthorize, type Authorize } from './authorize.js';
+import { allows, createAuthorize, MAX_RECHECK_FAILURES, type Authorize, type Grant } from './authorize.js';
 import { CapacityError, NotFoundError, SandboxManager } from './manager.js';
 import { installRunner } from './runner-install.js';
 import { resolveProjectPath } from './parse.js';
@@ -156,6 +156,43 @@ async function body(req: http.IncomingMessage, max: number): Promise<Buffer> {
 }
 
 /** Parses a client control frame; anything malformed is ignored rather than allowed to throw. */
+/** The app could not be asked: retryable, unlike a denial. */
+function assertAnswered(grant: Grant) {
+  if (grant.unavailable) {
+    throw new HttpError(503, 'Access could not be checked right now; try again shortly');
+  }
+}
+
+/**
+ * Re-asks on an interval for an open socket. A denial closes it at once; an unanswered ask (app restarting) keeps it
+ * open until MAX_RECHECK_FAILURES of them in a row.
+ */
+function recheckEvery(ms: number, ask: () => Promise<Grant>, need: 'read' | 'write', close: (denied: boolean) => void) {
+  let failures = 0;
+
+  return setInterval(() => {
+    ask()
+      .then((grant) => {
+        if (grant.unavailable) {
+          failures += 1;
+
+          if (failures >= MAX_RECHECK_FAILURES) {
+            close(false);
+          }
+
+          return;
+        }
+
+        failures = 0;
+
+        if (!allows(grant.access, need)) {
+          close(true);
+        }
+      })
+      .catch(() => close(true));
+  }, ms);
+}
+
 function parseControl(text: string): { type: 'resize'; cols: number; rows: number } | { type: 'kill' } | undefined {
   try {
     const control = JSON.parse(text);
@@ -302,6 +339,7 @@ export function createServer(
   /** Valid claims are not enough: the owner must still be allowed to read this host. */
   const admit = async (claims: PreviewClaims, host: string | undefined) => {
     const grant = await options.authorize({ subject: claims.owner, host }, 'read');
+    assertAnswered(grant);
 
     if (!allows(grant.access, 'read')) {
       throw new HttpError(404, 'Not found');
@@ -515,15 +553,15 @@ export function createServer(
     tunnelUpgrade(req, socket, head, upstream, forwardedHeaders(req, target));
 
     // A member removed from the project must not keep an open HMR/app socket.
-    const recheck = setInterval(() => {
-      options
-        .authorize({ subject: claims.owner, host: req.headers.host }, 'read', { fresh: true })
-        .then((grant) => allows(grant.access, 'read') || Promise.reject(new Error('revoked')))
-        .catch(() => {
-          socket.destroy();
-          upstream.destroy();
-        });
-    }, options.recheckMs ?? 60_000);
+    const recheck = recheckEvery(
+      options.recheckMs ?? 60_000,
+      () => options.authorize({ subject: claims.owner, host: req.headers.host }, 'read', { fresh: true }),
+      'read',
+      () => {
+        socket.destroy();
+        upstream.destroy();
+      },
+    );
     const stop = () => clearInterval(recheck);
     socket.on('close', stop);
     upstream.on('close', stop);
@@ -557,6 +595,7 @@ export function createServer(
   /** Asks the app; the quota follows the lease holder, and the sandbox counts as used. */
   const grantFor = async (user: string, id: string, need: 'read' | 'write') => {
     const grant = await options.authorize({ subject: user, sandboxId: id }, need);
+    assertAnswered(grant);
 
     if (grant.access === 'none') {
       throw new HttpError(404, 'Sandbox not found');
@@ -630,6 +669,7 @@ export function createServer(
       }
 
       const grant = await options.authorize({ subject: user, sandboxId }, 'read');
+      assertAnswered(grant);
 
       if (grant.access === 'none') {
         throw new HttpError(404, 'Sandbox not found');
@@ -905,12 +945,12 @@ export function createServer(
       sockets.set(id, (sockets.get(id) ?? 0) + 1);
 
       // Access can be taken away while a socket is open; ask again and hang up when it no longer suffices.
-      const recheck = setInterval(() => {
-        options
-          .authorize({ subject, sandboxId: id }, need, { fresh: true })
-          .then((grant) => allows(grant.access, need) || ws.close(1008, 'access revoked'))
-          .catch(() => ws.close(1008, 'access revoked'));
-      }, options.recheckMs ?? 60_000);
+      const recheck = recheckEvery(
+        options.recheckMs ?? 60_000,
+        () => options.authorize({ subject, sandboxId: id }, need, { fresh: true }),
+        need,
+        (denied) => (denied ? ws.close(1008, 'access revoked') : ws.close(1013, 'access could not be checked')),
+      );
       ws.on('close', () => {
         clearInterval(recheck);
         sockets.set(id, (sockets.get(id) ?? 1) - 1);
