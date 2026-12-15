@@ -15,15 +15,18 @@ T=$(printf '%s' "$USER_NAME" | tr - _)
 rc=0
 body=$("${EGRESS_RULES:-/usr/local/sbin/egress-rules}" nft-runc "$U") || { rc=1; body="meta skuid $U reject"; }
 
-ruleset=$(printf 'table inet %s\ndelete table inet %s\ntable inet %s {\n  chain output {\n    type filter hook output priority -10; policy accept;\n%s\n  }\n}\n' \
-  "$T" "$T" "$T" "$(printf '%s\n' "$body" | sed 's/^/    /')")
+table_for() {
+  printf 'table inet %s\ndelete table inet %s\ntable inet %s {\n  chain output {\n    type filter hook output priority -10; policy accept;\n%s\n  }\n}\n' \
+    "$T" "$T" "$T" "$(printf '%s\n' "$1" | sed 's/^/    /')"
+}
 
-if [ -n "${BOLT_FIREWALL_DRY_RUN:-}" ]; then
-  printf '%s\n' "$ruleset"
+if [ "${BOLT_FIREWALL_DRY_RUN:-}" = 1 ]; then
+  table_for "$body"
   exit "$rc"
 fi
 
-printf '%s\n' "$ruleset" | nft -f -
+# If nft rejects the generated rules (at boot there is no old table), still never run without a filter.
+table_for "$body" | nft -f - || { rc=1; table_for "meta skuid $U reject" | nft -f -; }
 
 # Older installs used iptables OUTPUT rules; drop them so there is one source of truth.
 while iptables -S OUTPUT 2>/dev/null | grep -q -- "--uid-owner $U"; do

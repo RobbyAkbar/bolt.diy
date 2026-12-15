@@ -314,4 +314,44 @@ describe('bolt-sandbox-firewall.sh', () => {
     expect(chain.split('\n').filter((l) => l.trim() && l.trim() !== '}')).toEqual(['    meta skuid 990 reject']);
     expect(r.stderr).toContain('gopher');
   });
+
+  // Fake nft/iptables on PATH: record stdin of each nft call; nft fails on call 1 when NFT_FAIL_FIRST is set.
+  const fakeBin = (failFirst: boolean) => {
+    const dir = mkdtempSync(join(tmpdir(), 'fw-fake-'));
+    const log = join(dir, 'nft.log');
+    const sh = (body: string) => `#!/bin/sh\n${body}\n`;
+    writeFileSync(join(dir, 'id'), sh('echo 990'));
+    writeFileSync(join(dir, 'iptables'), sh('exit 0'));
+    writeFileSync(
+      join(dir, 'nft'),
+      sh(
+        `n=$(grep -c '^=== call' "${log}" 2>/dev/null || true); n=\${n:-0}; echo "=== call $((n + 1))" >> "${log}"; cat >> "${log}"; ${failFirst ? '[ "$n" != 0 ]' : 'true'}`,
+      ),
+    );
+
+    for (const f of ['id', 'iptables', 'nft']) {
+      chmodSync(join(dir, f), 0o755);
+    }
+
+    return { dir, log };
+  };
+
+  it('nft rejects the generated rules: reject-all table is installed, exit 1', () => {
+    const { dir, log } = fakeBin(true);
+    const r = firewall({ PATH: `${dir}:${process.env.PATH}`, BOLT_FIREWALL_DRY_RUN: undefined });
+    const [, first, second] = readFileSync(log, 'utf8').split(/^=== call \d+\n/m);
+
+    expect(r.status).toBe(1);
+    expect(first).toContain('127.0.0.53');
+    expect(second).toContain('    meta skuid 990 reject\n  }');
+    expect(second).not.toContain('127.0.0.53');
+  });
+
+  it('BOLT_FIREWALL_DRY_RUN=0 is not a dry run: nft is called once', () => {
+    const { dir, log } = fakeBin(false);
+    const r = firewall({ PATH: `${dir}:${process.env.PATH}`, BOLT_FIREWALL_DRY_RUN: '0' });
+
+    expect(r.status).toBe(0);
+    expect(readFileSync(log, 'utf8').match(/^=== call/gm)).toHaveLength(1);
+  });
 });
