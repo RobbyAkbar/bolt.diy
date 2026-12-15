@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { proxyEnv, sandboxDns } from '../src/egress-env.js';
+import { NEVER, NEVER_DNS, proxyEnv, sandboxDns } from '../src/egress-env.js';
 
 type Case = { name: string; env: Record<string, string>; valid: boolean; check?: string[] };
 
@@ -60,6 +60,24 @@ describe('proxyEnv against the shared fixture', () => {
         RAKIT_EGRESS_ALLOW: '169.254.169.254',
       }),
     ).toEqual({});
+  });
+});
+
+describe('sandboxDns against the shared fixture', () => {
+  it.each(cases)('$name', ({ env, valid, check }) => {
+    const dns = check?.find((line) => line.startsWith('dns '));
+
+    expect(sandboxDns(env)).toEqual(valid && dns ? dns.split(' ').slice(1) : undefined);
+  });
+});
+
+describe('ranges locked to host/egress-rules.sh', () => {
+  const script = readFileSync(fileURLToPath(new URL('../host/egress-rules.sh', import.meta.url)), 'utf8');
+  const shList = (name: string) => new RegExp(`^${name}='([^']*)'$`, 'm').exec(script)![1].split(' ');
+
+  it('NEVER and NEVER_DNS equal the generator', () => {
+    expect(NEVER).toEqual(shList('NEVER'));
+    expect(NEVER_DNS).toEqual(shList('NEVER_DNS'));
   });
 });
 

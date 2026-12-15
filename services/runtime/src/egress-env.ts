@@ -3,9 +3,9 @@
  * host/egress-cases.json. Invalid configuration yields nothing: the host firewall already rejects everything then.
  */
 
-// Same ranges as NEVER and NEVER_DNS in egress-rules.sh.
-const NEVER = ['0.0.0.0/8', '127.0.0.0/8', '169.254.0.0/16', '168.63.129.16/32', '224.0.0.0/4', '240.0.0.0/4'];
-const NEVER_DNS = ['0.0.0.0/8', '127.0.0.0/8', '224.0.0.0/4', '240.0.0.0/4'];
+// Same ranges as NEVER and NEVER_DNS in egress-rules.sh (locked by test/egress-env.spec.ts).
+export const NEVER = ['0.0.0.0/8', '127.0.0.0/8', '169.254.0.0/16', '168.63.129.16/32', '224.0.0.0/4', '240.0.0.0/4'];
+export const NEVER_DNS = ['0.0.0.0/8', '127.0.0.0/8', '224.0.0.0/4', '240.0.0.0/4'];
 
 type Cidr = { net: number; prefix: number };
 

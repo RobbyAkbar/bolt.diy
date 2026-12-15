@@ -13,11 +13,11 @@ export type EgressConfig = {
 export type EgressRule = { step: 1 | 2 | 3 | 4 | 5; action: 'accept' | 'reject'; what: string };
 export type EgressEnv = Partial<Record<'RAKIT_EGRESS_ALLOW' | 'RAKIT_EGRESS_DNS' | 'RAKIT_EGRESS_INTERNET', string>>;
 
-// Same ranges as NEVER and NEVER_DNS in egress-rules.sh.
-const NEVER = ['0.0.0.0/8', '127.0.0.0/8', '169.254.0.0/16', '168.63.129.16/32', '224.0.0.0/4', '240.0.0.0/4'];
-const NEVER_DNS = ['0.0.0.0/8', '127.0.0.0/8', '224.0.0.0/4', '240.0.0.0/4'];
+// Same ranges as NEVER and NEVER_DNS in egress-rules.sh (locked by egress.spec.ts).
+export const NEVER = ['0.0.0.0/8', '127.0.0.0/8', '169.254.0.0/16', '168.63.129.16/32', '224.0.0.0/4', '240.0.0.0/4'];
+export const NEVER_DNS = ['0.0.0.0/8', '127.0.0.0/8', '224.0.0.0/4', '240.0.0.0/4'];
 
-// Step 4 (BLOCKED4 in the generator).
+// Step 4 (BLOCKED4 in the generator; locked by egress.spec.ts).
 const PRIVATE = [
   '0.0.0.0/8',
   '10.0.0.0/8',
@@ -188,7 +188,7 @@ export function describeEgress(config: EgressConfig): EgressRule[] {
 
   return [
     { step: 1, action: 'reject', what: 'host addresses and host container networks, always' },
-    { step: 2, action: 'accept', what: config.dns.join(', ') || 'host resolver' },
+    { step: 2, action: 'accept', what: config.dns.join(', ') || 'host default resolvers (runc only)' },
     { step: 3, action: 'accept', what: allowed.join(', ') || '-' },
     { step: 4, action: 'reject', what: PRIVATE.join(', ') },
     {

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { describeEgress, parseEgress, type EgressConfig } from './egress';
+import { describeEgress, NEVER, NEVER_DNS, parseEgress, type EgressConfig } from './egress';
 
 type Case = {
   name: string;
@@ -9,7 +9,6 @@ type Case = {
   valid: boolean;
   check?: string[];
   error?: string;
-  hasGetent?: boolean;
 };
 
 // The shared fixture locks this parser to host/egress-rules.sh and the runtime parser.
@@ -33,7 +32,7 @@ function toCheck(config: EgressConfig): string[] {
 describe('parseEgress against the shared fixture', () => {
   it('has the fixture', () => expect(cases.length).toBeGreaterThanOrEqual(21));
 
-  it.each(cases.filter((c) => !c.hasGetent))('$name', (c) => {
+  it.each(cases)('$name', (c) => {
     const result = parseEgress(c.env);
 
     if (c.valid) {
@@ -44,7 +43,25 @@ describe('parseEgress against the shared fixture', () => {
   });
 });
 
+describe('ranges locked to services/runtime/host/egress-rules.sh', () => {
+  const script = readFileSync(resolve(process.cwd(), 'services/runtime/host/egress-rules.sh'), 'utf8');
+  const sh = (name: string) => new RegExp(`^${name}='([^']*)'$`, 'm').exec(script)![1];
+
+  it('step 4 (PRIVATE) is the generator BLOCKED4 list', () => {
+    expect(describeEgress({ internet: 'on', dns: [], allow: [] })[3].what).toBe(sh('BLOCKED4'));
+  });
+
+  it('NEVER and NEVER_DNS equal the generator', () => {
+    expect(NEVER).toEqual(sh('NEVER').split(' '));
+    expect(NEVER_DNS).toEqual(sh('NEVER_DNS').split(' '));
+  });
+});
+
 describe('describeEgress', () => {
+  it('step 2 without RAKIT_EGRESS_DNS names the host default resolvers, runc only (Kata has none)', () => {
+    expect(describeEgress({ internet: 'on', dns: [], allow: [] })[1].what).toBe('host default resolvers (runc only)');
+  });
+
   const steps = (config: EgressConfig) => describeEgress(config).map((r) => r.step);
 
   it('lists steps 1 to 5 in order and opens the internet in mode on', () => {
