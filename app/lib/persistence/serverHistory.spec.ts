@@ -292,17 +292,6 @@ describe('server messages blob', () => {
     expect(init.method).toBe('PUT');
     expect(JSON.parse(init.body)).toEqual({ description: 'renamed', baseRevision: 3 });
   });
-
-  it('copyChat with messages sends multipart with the copy in meta', async () => {
-    const s = await fresh();
-    fetchMock.mockResolvedValueOnce(json({ ...summary(1), urlId: 'c2' }));
-
-    expect(await s.copyChat('c1', { description: 'fork', messages: msgs('a') as any, metadata: {} })).toBe('c2');
-    expect(await decode('/api/history/c1', fetchMock.mock.calls[0][1])).toEqual({
-      meta: { copy: { description: 'fork', metadata: {} } },
-      messages: msgs('a'),
-    });
-  });
 });
 
 describe('server create', () => {

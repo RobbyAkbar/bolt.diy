@@ -1032,3 +1032,254 @@ describe('useChatHistory chat switching', () => {
     expect(result.current.initialMessages).toEqual([]);
   });
 });
+
+/*
+ * The decision itself (planThreadOpen) stays real; only what reaches the project store and the sandbox is faked.
+ * Default: a WebContainer workspace, which keeps the chats above on the path they always took.
+ */
+vi.mock('./projectWorkspace', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./projectWorkspace')>()),
+  openThreadWorkspace: vi.fn(async () => ({ runtimeKind: 'webcontainer', fresh: false, held: false })),
+  settleWorkspace: vi.fn(async () => undefined),
+}));
+
+vi.mock('./serverProjects', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./serverProjects')>()),
+  listThreads: vi.fn(async () => []),
+}));
+
+describe('shared project workspace', () => {
+  const files = { '/home/project/a.txt': { type: 'file' as const, content: 'x', isBinary: false } };
+
+  async function mocks() {
+    const workspace = await import('./projectWorkspace');
+    const cache = await import('./chatCache');
+    const { currentProject } = await import('~/lib/stores/project');
+    const { listThreads } = await import('./serverProjects');
+    const container = (await (await import('~/lib/runtime-adapter')).runtime) as unknown as { kind?: string };
+
+    return {
+      openThreadWorkspace: vi.mocked(workspace.openThreadWorkspace),
+      settleWorkspace: vi.mocked(workspace.settleWorkspace),
+      getCachedMessages: vi.mocked(cache.getCachedMessages),
+      listThreads: vi.mocked(listThreads),
+      currentProject,
+      container,
+    };
+  }
+
+  async function open() {
+    const useChatHistory = await importHook();
+    const hook = renderHook(() => useChatHistory());
+    await waitFor(() => expect(hook.result.current.ready).toBe(true));
+
+    return hook;
+  }
+
+  beforeEach(async () => {
+    const m = await mocks();
+    vi.mocked(isServerHistory).mockReturnValue(true);
+    m.openThreadWorkspace.mockClear();
+    m.settleWorkspace.mockClear();
+    m.listThreads.mockClear();
+    resetWorkbench.mockClear();
+    waitForExecutionQueue.mockClear();
+    setSnapshot.mockClear();
+    mkdir.mockClear();
+    writeFile.mockClear();
+    vi.mocked(getCachedSnapshot).mockClear();
+    vi.mocked(invalidateChatCache).mockClear();
+    routeId = 'chat-a';
+    routeSearch = '';
+
+    // Every server chat belongs to a project; its stored actions must only run when the workspace is rebuilt.
+    const stored = m.getCachedMessages.getMockImplementation()!;
+    m.getCachedMessages.mockImplementation(async (database, id) => {
+      const chat = await stored(database, id);
+
+      return {
+        ...chat,
+        projectId: 'p1',
+        authorId: 'u1',
+        messages: chat.messages.map((message) =>
+          message.role === 'assistant'
+            ? { ...message, parts: [{ type: 'text', text: '<boltAction type="file" filePath="b.txt">y</boltAction>' }] }
+            : message,
+        ),
+      };
+    });
+
+    // Teardown (vitest runs the function beforeEach returns after each test).
+    return () => {
+      m.getCachedMessages.mockImplementation(stored);
+      vi.mocked(isServerHistory).mockReturnValue(false);
+      m.openThreadWorkspace.mockResolvedValue({ runtimeKind: 'webcontainer', fresh: false, held: false });
+      m.currentProject.set(undefined);
+      delete m.container.kind;
+    };
+  });
+
+  it('opens a thread on an existing volume: no reset, no snapshot download, no file writes, all messages archived', async () => {
+    const m = await mocks();
+    m.openThreadWorkspace.mockResolvedValue({ runtimeKind: 'remote', fresh: false, held: true });
+
+    const { result } = await open();
+
+    expect(m.openThreadWorkspace).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p1', authorId: 'u1' }));
+    expect(resetWorkbench).not.toHaveBeenCalled();
+    expect(getCachedSnapshot).not.toHaveBeenCalled();
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(mkdir).not.toHaveBeenCalled();
+    expect(result.current.archivedMessages.map((m) => m.id)).toEqual(['chat-a-user', 'chat-a-assistant']);
+    expect(result.current.initialMessages.map(getMessageText).join()).not.toContain('<boltAction');
+    expect(result.current.initialMessages.map((m) => m.id).at(-1)).toBe('chat-a-assistant');
+    expect(getMessageText(result.current.initialMessages[1])).toBe(
+      (await import('~/lib/i18n')).t('project.thread.opened'),
+    );
+    expect(result.current.restoredProject).toBeUndefined();
+    expect(m.settleWorkspace).not.toHaveBeenCalled();
+  });
+
+  it('fresh volume and holder: the project snapshot is written once, then the sandbox is marked restored', async () => {
+    const m = await mocks();
+    m.openThreadWorkspace.mockResolvedValue({ runtimeKind: 'remote', fresh: true, held: true });
+    vi.mocked(getCachedSnapshot).mockResolvedValueOnce({ chatIndex: 'zz', files });
+
+    const { result } = await open();
+
+    expect(writeFile).toHaveBeenCalledTimes(1);
+    expect(writeFile).toHaveBeenCalledWith('a.txt', 'x', { encoding: 'utf8' });
+    expect(m.settleWorkspace).toHaveBeenCalledTimes(1);
+    expect(writeFile.mock.invocationCallOrder[0]).toBeLessThan(m.settleWorkspace.mock.invocationCallOrder[0]);
+    expect(result.current.archivedMessages.map((m) => m.id)).toEqual(['chat-a-user', 'chat-a-assistant']);
+    expect(result.current.initialMessages.map(getMessageText).join()).not.toContain('<boltAction');
+  });
+
+  it('reads the project snapshot past the per-chat cache (another thread may have replaced it)', async () => {
+    const m = await mocks();
+    m.openThreadWorkspace.mockResolvedValue({ runtimeKind: 'remote', fresh: true, held: true });
+    vi.mocked(getCachedSnapshot).mockResolvedValueOnce({ chatIndex: 'zz', files });
+
+    await open();
+
+    expect(getCachedSnapshot).toHaveBeenCalledTimes(1);
+    expect(getCachedSnapshot).toHaveBeenCalledWith({}, '1');
+    expect(invalidateChatCache).toHaveBeenCalledWith('1');
+    expect(vi.mocked(invalidateChatCache).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(getCachedSnapshot).mock.invocationCallOrder[0],
+    );
+  });
+
+  it('fresh volume but not the holder: nothing is written', async () => {
+    const m = await mocks();
+    m.openThreadWorkspace.mockResolvedValue({ runtimeKind: 'remote', fresh: true, held: false });
+
+    const { result } = await open();
+
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(mkdir).not.toHaveBeenCalled();
+    expect(resetWorkbench).not.toHaveBeenCalled();
+    expect(getCachedSnapshot).not.toHaveBeenCalled();
+    expect(m.settleWorkspace).not.toHaveBeenCalled();
+    expect(result.current.archivedMessages).toHaveLength(2);
+  });
+
+  it('a new thread in a project (/?project=<id>) restores the project snapshot for a holder on a fresh volume', async () => {
+    const m = await mocks();
+    m.openThreadWorkspace.mockResolvedValue({ runtimeKind: 'remote', fresh: true, held: true });
+    m.listThreads.mockResolvedValueOnce([{ id: 't9' } as never]);
+    vi.mocked(getCachedSnapshot).mockResolvedValueOnce({ chatIndex: 'zz', files });
+    routeId = undefined;
+    routeSearch = 'project=p1';
+
+    const { result } = await open();
+
+    expect(m.openThreadWorkspace).toHaveBeenCalledWith({ projectId: 'p1' });
+    expect(m.listThreads).toHaveBeenCalledWith('p1');
+    expect(invalidateChatCache).toHaveBeenCalledWith('t9');
+    expect(getCachedSnapshot).toHaveBeenCalledWith({}, 't9');
+    expect(writeFile).toHaveBeenCalledWith('a.txt', 'x', { encoding: 'utf8' });
+    expect(m.settleWorkspace).toHaveBeenCalledTimes(1);
+    expect(result.current.initialMessages).toEqual([]);
+    expect(result.current.archivedMessages).toEqual([]);
+  });
+
+  it('a new thread in a project on an existing volume downloads and writes nothing', async () => {
+    const m = await mocks();
+    m.openThreadWorkspace.mockResolvedValue({ runtimeKind: 'remote', fresh: false, held: true });
+    routeId = undefined;
+    routeSearch = 'project=p1';
+
+    await open();
+
+    expect(m.openThreadWorkspace).toHaveBeenCalledWith({ projectId: 'p1' });
+    expect(m.listThreads).not.toHaveBeenCalled();
+    expect(getCachedSnapshot).not.toHaveBeenCalled();
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it('failing to load a thread does not reset a shared remote workspace', async () => {
+    const m = await mocks();
+    m.container.kind = 'remote';
+    m.getCachedMessages.mockRejectedValueOnce(new Error('network'));
+
+    const { result } = await open();
+
+    expect(resetWorkbench).not.toHaveBeenCalled();
+    expect(result.current.initialMessages).toEqual([]);
+
+    // The WebContainer is this browser's own: a failed load still empties it.
+    m.container.kind = 'webcontainer';
+    m.getCachedMessages.mockRejectedValueOnce(new Error('network'));
+    routeId = 'chat-b';
+    await open();
+
+    expect(resetWorkbench).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores ?rewindTo for projects', async () => {
+    const m = await mocks();
+    m.openThreadWorkspace.mockResolvedValue({ runtimeKind: 'remote', fresh: false, held: true });
+    routeSearch = '?rewindTo=chat-a-user';
+
+    const first = await open();
+
+    expect(first.result.current.archivedMessages.map((m) => m.id)).toEqual(['chat-a-user', 'chat-a-assistant']);
+    expect(writeFile).not.toHaveBeenCalled();
+    first.unmount();
+
+    // Replayed thread (WebContainer, no snapshot yet): the rewind would have cut the transcript after the user message.
+    m.openThreadWorkspace.mockResolvedValue({ runtimeKind: 'webcontainer', fresh: false, held: true });
+
+    const second = await open();
+
+    expect(second.result.current.initialMessages.map((m) => m.id)).toEqual(['chat-a-user', 'chat-a-assistant']);
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it('does not upload the snapshot unless this browser holds the workspace', async () => {
+    const m = await mocks();
+    vi.mocked(fillBinaryContents).mockResolvedValue({ files: {}, skipped: [] });
+    vi.mocked(gitStateHash).mockResolvedValue(null);
+    routeId = undefined;
+
+    const { result } = await open();
+
+    const save = (id: string) =>
+      act(async () => {
+        await result.current.storeMessageHistory([
+          { id, role: 'assistant', content: 'x', parts: [{ type: 'text', text: 'x' }] } as any,
+        ]);
+      });
+
+    m.currentProject.set({ id: 'p1', held: false } as never);
+    await save('viewer-save');
+    expect(setSnapshot).not.toHaveBeenCalled();
+    expect(m.settleWorkspace).not.toHaveBeenCalled();
+
+    m.currentProject.set({ id: 'p1', held: true } as never);
+    await save('holder-save');
+    expect(setSnapshot).toHaveBeenCalledTimes(1);
+    expect(m.settleWorkspace).toHaveBeenCalledTimes(1);
+  });
+});

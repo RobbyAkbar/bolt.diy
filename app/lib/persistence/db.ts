@@ -4,6 +4,7 @@ import { migrateLegacyMessages } from './messageMigration';
 import * as server from './serverHistory';
 import type { Snapshot } from './types'; // Import Snapshot type
 import type { ChatHistoryItem } from './useChatHistory';
+import { t } from '~/lib/i18n';
 import { currentProject, enterProject } from '~/lib/stores/project';
 import { createScopedLogger } from '~/utils/logger';
 
@@ -466,8 +467,7 @@ export async function forkChat(db: HistoryDb, chatId: string, messageId: string)
   const description = chat.description ? `${chat.description} (fork)` : 'Forked chat';
 
   if (isServerHistory(db)) {
-    // `{}` rather than undefined: the server would otherwise copy the source's metadata (git url, Netlify site).
-    return server.copyChat(chat.id, { description, messages, metadata: copyRuntime(chat.metadata) ?? {} });
+    throw new Error(t('project.forkDisabled'));
   }
 
   return createChatFromMessages(db, description, messages, copyRuntime(chat.metadata));
@@ -488,7 +488,7 @@ export async function duplicateChat(db: HistoryDb, id: string): Promise<string> 
   const description = `${chat.description || 'Chat'} (copy)`;
 
   if (isServerHistory(db)) {
-    return server.copyChat(chat.id, { description, metadata: copyRuntime(chat.metadata) ?? {} });
+    throw new Error(t('project.forkDisabled'));
   }
 
   return createChatFromMessages(db, description, chat.messages, copyRuntime(chat.metadata));

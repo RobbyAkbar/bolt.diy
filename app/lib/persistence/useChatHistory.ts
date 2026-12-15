@@ -24,12 +24,22 @@ import {
 import { createMessage, getMessageAnnotations, getMessageText, hasMessageFlag, type AnyPart } from './messageMigration';
 import { migrateBrowserHistory } from './migrateToServer';
 import { captureGitArchive, fillBinaryContents, gitStateHash, restoreGitArchive } from './projectArchive';
+import {
+  openThreadWorkspace,
+  planThreadOpen,
+  settleWorkspace,
+  threadSummary,
+  type ThreadPlan,
+  type ThreadWorkspace,
+} from './projectWorkspace';
+import { listThreads } from './serverProjects';
 import type { Snapshot } from './types';
+import { t } from '~/lib/i18n';
 import { runtime } from '~/lib/runtime-adapter';
 import { needsFreshPage, page, runtimeKind, withActiveRuntime } from '~/lib/runtime-adapter/choice';
 import type { FileMap } from '~/lib/stores/files';
 import { logStore } from '~/lib/stores/logs'; // Import logStore
-import { enterProject, leaveProject } from '~/lib/stores/project';
+import { currentProject, leaveProject } from '~/lib/stores/project';
 import { workbenchStore } from '~/lib/stores/workbench';
 import type { ContextAnnotation } from '~/types/context';
 import { WORK_DIR } from '~/utils/constants';
@@ -95,6 +105,58 @@ function serializeFilesystemTransition<T>(operation: () => Promise<T>): Promise<
   );
 
   return transition;
+}
+
+/*
+ * A shared project's snapshot is downloaded only when the workspace is going to be written, and read past the
+ * per-chat cache: it belongs to the project, and another thread may have replaced it since it was cached.
+ */
+async function planSharedWorkspace(
+  database: NonNullable<typeof db>,
+  workspace: ThreadWorkspace,
+  messageIds: string[],
+  snapshotChatId: () => Promise<string | undefined> | string,
+): Promise<{ plan: ThreadPlan; snapshot?: Snapshot; snapshotChatId?: string }> {
+  if (!planThreadOpen({ ...workspace, snapshotChatIndex: undefined, messageIds }).materialize) {
+    return { plan: { materialize: false, restore: false, replay: false } };
+  }
+
+  const id = await snapshotChatId();
+
+  let snapshot: Snapshot | undefined;
+
+  if (id) {
+    invalidateChatCache(id);
+    snapshot = await getCachedSnapshot(database, id);
+  }
+
+  return {
+    plan: planThreadOpen({ ...workspace, snapshotChatIndex: snapshot?.chatIndex, messageIds }),
+    snapshot,
+    snapshotChatId: id,
+  };
+}
+
+/** Stand-ins for a thread whose messages stay archived because its files are already in the workspace. */
+function threadOpenedMessages(messageId: string, summary: string | undefined): UIMessage[] {
+  const text = t('project.thread.opened');
+
+  return [
+    createMessage({
+      id: generateId(),
+      role: 'user',
+      text: `Restore project from snapshot`,
+      flags: ['no-store', 'hidden'],
+    }) as UIMessage,
+    {
+      ...(createMessage({ id: messageId, role: 'assistant', text, flags: ['no-store'] }) as UIMessage),
+      parts: [
+        { type: 'text', text },
+        ...(summary ? [{ type: 'data-chatSummary', data: { chatId: messageId, summary } }] : []),
+      ] as unknown as UIMessage['parts'],
+      annotations: ['no-store', ...(summary ? [{ chatId: messageId, type: 'chatSummary', summary }] : [])],
+    } as unknown as UIMessage,
+  ];
 }
 
 export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean } = {}) {
@@ -189,6 +251,8 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       return cleanup;
     }
 
+    const shared = db && isServerHistory(db);
+
     if (mixedId) {
       if (!routeHandoffChatIdRef.current) {
         setReady(false);
@@ -196,11 +260,14 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
       getCachedMessages(db, mixedId)
         .then(async (storedMessages) => {
-          const snapshot = storedMessages ? await getCachedSnapshot(db, storedMessages.id) : undefined;
+          const snapshot =
+            storedMessages && !(shared && storedMessages.projectId)
+              ? await getCachedSnapshot(db, storedMessages.id)
+              : undefined;
 
           return [storedMessages, snapshot] as const;
         })
-        .then(async ([storedMessages, snapshot]) => {
+        .then(async ([storedMessages, cachedSnapshot]) => {
           if (!isCurrentLoad()) {
             return;
           }
@@ -238,8 +305,26 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
             // Before any files are restored: the Remote runtime finds this project's sandbox through its metadata.
             chatMetadata.set(storedMessages.metadata);
 
-            if (isServerHistory(db) && storedMessages.projectId) {
-              await enterProject(storedMessages.projectId, storedMessages.authorId);
+            let snapshot = cachedSnapshot;
+            let plan: ThreadPlan | undefined;
+
+            if (shared && storedMessages.projectId) {
+              const workspace = await openThreadWorkspace(storedMessages);
+
+              if (!isCurrentLoad()) {
+                return;
+              }
+
+              ({ plan, snapshot } = await planSharedWorkspace(
+                db,
+                workspace,
+                storedMessages.messages.map((message) => message.id),
+                () => storedMessages.id,
+              ));
+
+              if (!isCurrentLoad()) {
+                return;
+              }
             }
 
             /*
@@ -256,7 +341,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
               workdirHandoff = undefined;
             }
 
-            if (switchedChat && !keepWorkdir) {
+            if (switchedChat && !keepWorkdir && (plan?.materialize ?? true)) {
               await serializeFilesystemTransition(async () => {
                 if (isCurrentLoad()) {
                   await workbenchStore.resetWorkbench(isCurrentLoad);
@@ -275,7 +360,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
             const validSnapshot: Snapshot = snapshot || { chatIndex: '', files: {} }; // Ensure snapshot is not undefined
             const summary = validSnapshot.summary;
 
-            const rewindId = searchParams.get('rewindTo');
+            const rewindId = plan ? null : searchParams.get('rewindTo');
 
             let startingIdx = -1;
 
@@ -375,7 +460,25 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
               ];
             }
 
-            if (startingIdx >= 0 && switchedChat) {
+            if (plan && !plan.replay) {
+              if (plan.restore && switchedChat) {
+                await restoreSnapshot(validSnapshot, isCurrentLoad, storedMessages.id);
+
+                if (!isCurrentLoad()) {
+                  return;
+                }
+
+                void settleWorkspace();
+              }
+
+              archivedMessages = storedMessages.messages;
+              filteredMessages = threadOpenedMessages(
+                storedMessages.messages[storedMessages.messages.length - 1].id,
+                threadSummary(storedMessages.messages),
+              );
+            }
+
+            if ((plan ? plan.restore : startingIdx >= 0) && switchedChat) {
               // Existing import setup actions are already handled by the message parser.
               const hasSetupActions = filteredMessages.some(
                 (message) =>
@@ -443,11 +546,14 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
           toast.error('Failed to load chat: ' + (error instanceof Error ? error.message : 'Unknown error'));
 
           try {
-            await serializeFilesystemTransition(async () => {
-              if (isCurrentLoad()) {
-                await workbenchStore.resetWorkbench(isCurrentLoad);
-              }
-            });
+            // A shared Remote workspace is the project's files, not this browser's: a failed load leaves it alone.
+            if (!shared || (await runtime).kind === 'webcontainer') {
+              await serializeFilesystemTransition(async () => {
+                if (isCurrentLoad()) {
+                  await workbenchStore.resetWorkbench(isCurrentLoad);
+                }
+              });
+            }
           } catch (resetError) {
             logStore.logError('Failed to reset the workbench after a chat load error', resetError);
           }
@@ -483,9 +589,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
       const projectParam = searchParams.get('project');
 
-      if (db && isServerHistory(db) && projectParam) {
-        void enterProject(projectParam).catch((error) => logStore.logError('Failed to open the project', error));
-      } else {
+      if (!(shared && projectParam)) {
         leaveProject();
       }
 
@@ -503,11 +607,44 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
       setReady(false);
 
+      /*
+       * A new thread in an existing project takes the same decision as any thread, with no messages of its own: a
+       * holder on a fresh volume gets the project snapshot back instead of an empty workdir that its first save would
+       * upload over the project's. Its writes queue behind the reset below (serializeFilesystemTransition).
+       */
+      const openingProject =
+        shared && projectParam
+          ? (async () => {
+              const workspace = await openThreadWorkspace({ projectId: projectParam });
+
+              if (!isCurrentLoad()) {
+                return;
+              }
+
+              // Any thread serves the project's snapshot; a new thread has none of its own yet.
+              const { plan, snapshot, snapshotChatId } = await planSharedWorkspace(
+                db,
+                workspace,
+                [],
+                async () => (await listThreads(projectParam))[0]?.id,
+              );
+
+              if (plan.restore && isCurrentLoad()) {
+                await restoreSnapshot(snapshot, isCurrentLoad, snapshotChatId);
+
+                if (isCurrentLoad()) {
+                  void settleWorkspace();
+                }
+              }
+            })().catch((error) => logStore.logError('Failed to open the project', error))
+          : undefined;
+
       void serializeFilesystemTransition(async () => {
         if (leftChat && isCurrentLoad()) {
           await workbenchStore.resetWorkbench(isCurrentLoad);
         }
       })
+        .then(() => openingProject)
         .then(() => {
           if (isCurrentLoad()) {
             setReady(true);
@@ -541,6 +678,12 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       }
 
       const serverMode = isServerHistory(db);
+
+      // A shared project's snapshot is the workspace of its lease holder; nobody else overwrites it.
+      if (serverMode && currentProject.get()?.held === false) {
+        return;
+      }
+
       const container = serverMode ? await runtime : undefined;
 
       let snapshotFiles = files;
@@ -572,6 +715,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
           if (payloadHash) {
             uploadedSnapshotHash.set(chatRecordId, payloadHash);
+            void settleWorkspace();
           }
         }
       } catch (error) {
@@ -624,6 +768,9 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
     return startAutoSnapshot({
       save: async () => {
+        // Never mid-replay: the snapshot would hold half-applied actions.
+        await workbenchStore.waitForExecutionQueue();
+
         const last = lastStoredRef.current;
 
         if (last?.chatId === openChatId && chatId.get() === openChatId && loadedChatIdRef.current === openChatId) {

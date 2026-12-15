@@ -5,7 +5,7 @@ import { toast } from 'react-toastify';
 import { AssistantMessage } from './AssistantMessage';
 import { isModelThinking, ThinkingIndicator } from './Thinking';
 import { UserMessage } from './UserMessage';
-import { forkChat } from '~/lib/persistence/db';
+import { forkChat, isServerHistory } from '~/lib/persistence/db';
 import { getMessageText, hasMessageFlag } from '~/lib/persistence/messageMigration';
 import { db, chatId } from '~/lib/persistence/useChatHistory';
 import { EnhancedStreamingMessageParser } from '~/lib/runtime/enhanced-message-parser';
@@ -19,6 +19,9 @@ import { classNames } from '~/utils/classNames';
  * so it travels on this side channel instead of overwriting `content`.
  */
 export type DisplayMessage = UIMessage & { parsedContent?: string };
+
+// Shared projects have no rewind or fork: their files live in the project's workspace, not at a point in one thread.
+const sharedHistory = Boolean(db && isServerHistory(db));
 
 interface MessagesProps {
   id?: string;
@@ -118,8 +121,8 @@ const MessagesWithRef = forwardRef<HTMLDivElement, MessagesProps>(
                         content={parsedContent ?? getMessageText(message)}
                         messageId={messageId}
                         isStreaming={isStreaming && index === transcript.length - 1}
-                        onRewind={handleRewind}
-                        onFork={handleFork}
+                        onRewind={sharedHistory ? undefined : handleRewind}
+                        onFork={sharedHistory ? undefined : handleFork}
                         append={props.append}
                         chatMode={props.chatMode}
                         setChatMode={props.setChatMode}

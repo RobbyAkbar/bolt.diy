@@ -169,21 +169,6 @@ export async function deleteChat(id: string): Promise<void> {
   revisions.delete(id);
 }
 
-/** Server-side copy of a chat (and its snapshot/git blobs). Returns the new chat's urlId. */
-export async function copyChat(
-  id: string,
-  copy: { description: string; messages?: UIMessage[]; metadata?: IChatMetadata },
-): Promise<string> {
-  const { messages, ...meta } = copy;
-
-  const response = await send(
-    chatPath(id),
-    messages ? await multipartInit('POST', { copy: meta }, messages) : jsonInit('POST', { copy: meta }),
-  );
-
-  return remember((await response!.json()) as ServerChatSummary).urlId;
-}
-
 export async function getBlob(chatId: string, kind: BlobKind): Promise<Uint8Array | undefined> {
   const response = await send(`${chatPath(chatId)}/${kind}`, undefined, true);
   return response ? new Uint8Array(await response.arrayBuffer()) : undefined;
