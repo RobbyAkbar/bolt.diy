@@ -37,6 +37,8 @@ const DOM_TESTS = [
   // React rendering
   'app/routes.spec.tsx',
   'app/components/chat/Artifact.spec.tsx',
+  'app/components/chat/BaseChat.spec.tsx',
+  'app/components/chat/Chat.spec.tsx',
   'app/components/admin/llm/LlmPolicyPage.spec.tsx',
   'app/components/chat/ImportZipButton.spec.tsx',
   'app/components/chat/APIKeyManager.spec.tsx',

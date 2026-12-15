@@ -1061,7 +1061,7 @@ export const ChatImpl = memo(
 
       runAnimation();
 
-      if (!chatStarted) {
+      if (!chatStarted && !currentProject.get()) {
         setFakeLoading(true);
 
         if (autoSelectTemplate && !llmPolicy?.noEgress) {

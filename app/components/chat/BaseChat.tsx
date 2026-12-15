@@ -28,6 +28,7 @@ const LazyWorkbench = lazy(() =>
 );
 import { StickToBottom, useStickToBottomContext } from '~/lib/hooks';
 import type { ModelInfo } from '~/lib/modules/llm/types';
+import { currentProject } from '~/lib/stores/project';
 import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
 import { keysEnabled, serverKeysActive, userSettingsMode } from '~/lib/stores/userSettings';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -157,6 +158,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const expoUrl = useStore(expoUrlAtom);
     const showWorkbench = useStore(workbenchStore.showWorkbench);
+
+    const project = useStore(currentProject);
+
+    // Inside an existing project the workspace is shared: no clone, import or starter template over it.
+    const offerNewProject = !chatStarted && !project;
     const [qrModalOpen, setQrModalOpen] = useState(false);
 
     useEffect(() => {
@@ -509,7 +515,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               </div>
             </StickToBottom>
             <div className="flex flex-col justify-center">
-              {!chatStarted && (
+              {offerNewProject && (
                 <div className="flex flex-wrap justify-center gap-2">
                   <ImportFolderButton
                     importChat={importChat}
@@ -546,7 +552,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
                     handleSendMessage?.(event, messageInput);
                   })}
-                {!chatStarted && <StarterTemplates />}
+                {offerNewProject && <StarterTemplates />}
               </div>
             </div>
           </div>
