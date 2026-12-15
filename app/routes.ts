@@ -64,6 +64,7 @@ export default [
   { file: 'routes/api.models.$provider.ts', path: '/api/models/:provider' },
   { file: 'routes/api.netlify-deploy.ts', path: '/api/netlify-deploy' },
   { file: 'routes/api.netlify-user.ts', path: '/api/netlify-user' },
+  { file: 'routes/api.projects.$id.lease.ts', path: '/api/projects/:id/lease' },
   { file: 'routes/api.supabase.ts', path: '/api/supabase' },
   { file: 'routes/api.supabase.query.ts', path: '/api/supabase/query' },
   { file: 'routes/api.supabase.variables.ts', path: '/api/supabase/variables' },
