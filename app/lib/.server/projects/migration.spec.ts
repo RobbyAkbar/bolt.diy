@@ -112,6 +112,24 @@ describe('migrateProjects', () => {
     ]);
   });
 
+  it('skips a chat without an owner or whose owner has no user row; the others still migrate', async () => {
+    await db
+      .prepare(
+        "INSERT INTO chats (id, user_id, url_id, description, metadata, messages, timestamp, updated_at) VALUES ('c-null', NULL, 'n', NULL, NULL, '[]', 't', 't'), ('c-ghost', 'ghost', 'g', NULL, NULL, '[]', 't', 't')",
+      )
+      .run();
+
+    await migrateProjects(db);
+
+    expect(await rows('SELECT id, project_id FROM chats ORDER BY id')).toEqual([
+      { id: 'c-ghost', project_id: null },
+      { id: 'c-null', project_id: null },
+      { id: 'c1', project_id: 'c1' },
+      { id: 'c2', project_id: 'c2' },
+    ]);
+    expect(await rows("SELECT id FROM projects WHERE id IN ('c-null', 'c-ghost')")).toEqual([]);
+  });
+
   it('is idempotent and resumes after stopping midway', async () => {
     await migrateProjects(db);
 

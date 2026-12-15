@@ -538,4 +538,16 @@ describe('history scoped by project membership', () => {
     expect((await call('ani', 'DELETE', `/api/history/${budis.id}`)).status).toBe(200); // owner
     expect((await call('budi', 'DELETE', `/api/history/${chat.id}`)).status).toBe(403);
   });
+
+  it("writes by urlId reach only the caller's own thread, never another member's", async () => {
+    const budis = await create('budi', { projectId, urlId: 'laporan' });
+
+    expect((await call('ani', 'DELETE', '/api/history/laporan')).status).toBe(404);
+    expect((await call('ani', 'PUT', '/api/history/laporan', { description: 'x', baseRevision: 1 })).status).toBe(404);
+    expect(await db.prepare('SELECT id FROM chats WHERE id = ?').bind(budis.id).first()).toEqual({ id: budis.id });
+
+    // By its real id the owner still may, and the author may by urlId.
+    expect((await call('budi', 'PUT', '/api/history/laporan', { description: 'x', baseRevision: 1 })).status).toBe(200);
+    expect((await call('ani', 'DELETE', `/api/history/${budis.id}`)).status).toBe(200);
+  });
 });

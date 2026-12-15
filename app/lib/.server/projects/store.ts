@@ -221,19 +221,19 @@ export async function listMembers(db: D1Database, projectId: string, admin?: Usa
   );
 }
 
-const ownerCount = async (db: D1Database, projectId: string) =>
-  (
-    await db
-      .prepare("SELECT COUNT(*) AS n FROM project_members WHERE project_id = ? AND role = 'owner'")
-      .bind(projectId)
-      .first<{ n: number }>()
-  )?.n ?? 0;
+// Checked inside the changing statement itself, so two owners demoting or removing each other cannot both succeed.
+const ANOTHER_OWNER = "(SELECT COUNT(*) FROM project_members WHERE project_id = ?1 AND role = 'owner') > 1";
 
-/** A member who may no longer hold the workspace loses it at once, instead of blocking others until expiry. */
+/** A member left without a role that may hold the workspace loses it at once, instead of blocking others until expiry. */
 const dropLease = (db: D1Database, projectId: string, userId: string) =>
   db
-    .prepare('UPDATE projects SET lease_user_id = NULL, lease_expires_at = NULL WHERE id = ? AND lease_user_id = ?')
-    .bind(projectId, userId);
+    .prepare(
+      `UPDATE projects SET lease_user_id = NULL, lease_expires_at = NULL
+       WHERE id = ?1 AND lease_user_id = ?2 AND NOT EXISTS (
+         SELECT 1 FROM project_members WHERE project_id = ?1 AND user_id = ?2
+           AND role IN (${CAN.lease.map((_, index) => `?${index + 3}`).join(', ')}))`,
+    )
+    .bind(projectId, userId, ...CAN.lease);
 
 export async function setMember(
   db: D1Database,
@@ -253,25 +253,18 @@ export async function setMember(
     return 'business_reviewer';
   }
 
-  const current = await db
-    .prepare('SELECT role FROM project_members WHERE project_id = ? AND user_id = ?')
-    .bind(projectId, userId)
-    .first<{ role: string }>();
+  const [changed] = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO project_members (project_id, user_id, role, added_by, added_at) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (project_id, user_id) DO UPDATE SET role = excluded.role
+         WHERE project_members.role <> 'owner' OR excluded.role = 'owner' OR ${ANOTHER_OWNER}`,
+      )
+      .bind(projectId, userId, role, addedBy, new Date().toISOString()),
+    dropLease(db, projectId, userId),
+  ]);
 
-  if (current?.role === 'owner' && role !== 'owner' && (await ownerCount(db, projectId)) <= 1) {
-    return 'last_owner';
-  }
-
-  const upsert = db
-    .prepare(
-      `INSERT INTO project_members (project_id, user_id, role, added_by, added_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (project_id, user_id) DO UPDATE SET role = excluded.role`,
-    )
-    .bind(projectId, userId, role, addedBy, new Date().toISOString());
-
-  await db.batch(CAN.lease.includes(role) ? [upsert] : [upsert, dropLease(db, projectId, userId)]);
-
-  return 'ok';
+  return changed.meta.changes > 0 ? 'ok' : 'last_owner';
 }
 
 export async function removeMember(
@@ -288,16 +281,20 @@ export async function removeMember(
     return 'not_member';
   }
 
-  if (current.role === 'owner' && (await ownerCount(db, projectId)) <= 1) {
-    return 'last_owner';
-  }
-
-  await db.batch([
-    db.prepare('DELETE FROM project_members WHERE project_id = ? AND user_id = ?').bind(projectId, userId),
+  const [deleted] = await db.batch([
+    db
+      .prepare(
+        `DELETE FROM project_members WHERE project_id = ?1 AND user_id = ?2 AND (role <> 'owner' OR ${ANOTHER_OWNER})`,
+      )
+      .bind(projectId, userId),
     dropLease(db, projectId, userId),
   ]);
 
-  return 'ok';
+  if (deleted.meta.changes > 0) {
+    return 'ok';
+  }
+
+  return current.role === 'owner' ? 'last_owner' : 'not_member';
 }
 
 export async function searchUsers(

@@ -47,9 +47,11 @@ export async function migrateProjects(db: D1Database): Promise<void> {
 
   const now = new Date().toISOString();
 
+  // A chat with no owner (NULL or no users row) cannot own a project: it stays without one instead of aborting the run.
   const { results: chats } = await db
     .prepare(
-      'SELECT id, user_id, description, metadata, timestamp, updated_at FROM chats WHERE project_id IS NULL ORDER BY timestamp, id',
+      `SELECT id, user_id, description, metadata, timestamp, updated_at FROM chats
+       WHERE project_id IS NULL AND user_id IN (SELECT id FROM users) ORDER BY timestamp, id`,
     )
     .all<LegacyChat>();
 

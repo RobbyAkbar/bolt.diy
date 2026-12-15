@@ -1,4 +1,5 @@
 import type { ActionFunctionArgs } from 'react-router';
+import { readJson } from '~/lib/.server/history/http';
 import { audit } from '~/lib/.server/org/audit';
 import { CAN, withProject, toView, type Need } from '~/lib/.server/projects/access';
 import { acquireLease, heartbeatLease, releaseLease, takeoverLease } from '~/lib/.server/projects/leases';
@@ -7,7 +8,8 @@ import { getProject } from '~/lib/.server/projects/store';
 const NEED: Record<string, Need> = { acquire: 'lease', heartbeat: 'read', release: 'lease', takeover: 'takeover' };
 
 export async function action(args: ActionFunctionArgs) {
-  const body = (await args.request.json().catch(() => null)) as { action?: unknown } | null;
+  // Read before the project check (the need depends on it), so a missing or oversized body is just an invalid action.
+  const body = await readJson<{ action?: unknown }>(args.request).catch(() => null);
   const act = typeof body?.action === 'string' && Object.hasOwn(NEED, body.action) ? body.action : null;
 
   // An invalid action is checked against `read` first so non-members still get 404, not a body-dependent answer.

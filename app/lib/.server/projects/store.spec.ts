@@ -50,6 +50,28 @@ describe('project store', () => {
     expect(await removeMember(db, p.id, dina.userId)).toBe('ok');
   });
 
+  it('two owners demoting or removing each other at once leave one owner', async () => {
+    const owners = async (id: string) =>
+      (await listMembers(db, id)).filter((member) => member.role === 'owner').map((member) => member.userId);
+
+    const p = await createProject(db, { name: 'Stok', ownerId: ani.userId });
+    await setMember(db, p.id, dina.userId, 'owner', ani.userId);
+
+    const demoted = await Promise.all([
+      setMember(db, p.id, ani.userId, 'editor', dina.userId),
+      setMember(db, p.id, dina.userId, 'editor', ani.userId),
+    ]);
+    expect(demoted.sort()).toEqual(['last_owner', 'ok']);
+    expect(await owners(p.id)).toHaveLength(1);
+
+    const q = await createProject(db, { name: 'Kas', ownerId: ani.userId });
+    await setMember(db, q.id, dina.userId, 'owner', ani.userId);
+
+    const removed = await Promise.all([removeMember(db, q.id, ani.userId), removeMember(db, q.id, dina.userId)]);
+    expect(removed.sort()).toEqual(['last_owner', 'ok']);
+    expect(await owners(q.id)).toHaveLength(1);
+  });
+
   it('archiving clears the lease; adoptProjectName only replaces the default name', async () => {
     const p = await createProject(db, { name: UNTITLED, ownerId: ani.userId });
     await db

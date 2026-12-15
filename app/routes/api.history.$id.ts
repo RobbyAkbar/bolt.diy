@@ -19,10 +19,10 @@ export const action = (args: ActionFunctionArgs) =>
       return new Response('Method not allowed', { status: 405 });
     }
 
-    // Writes take the real id; a urlId is accepted and resolved first.
+    // Writes take the real id; a urlId (unique only per author) is accepted for the caller's own thread.
     const thread = await getThread(env, args.params.id!);
 
-    if (!thread) {
+    if (!thread || (thread.chat.id !== args.params.id && thread.chat.authorId !== env.userId)) {
       return notFound();
     }
 

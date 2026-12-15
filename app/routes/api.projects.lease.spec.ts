@@ -62,6 +62,15 @@ describe('POST /api/projects/:id/lease', () => {
     expect(await res.json()).toEqual({ error: 'invalid action' });
   });
 
+  it('a body over the shared JSON limit is not read, and is an invalid action', async () => {
+    const res = await call('budi', 'POST', lease, { action: 'acquire', pad: 'x'.repeat(4 * 1024 * 1024) });
+
+    expect(res.status).toBe(400);
+    expect(await db.prepare('SELECT lease_user_id FROM projects WHERE id = ?').bind(projectId).first()).toEqual({
+      lease_user_id: null,
+    });
+  });
+
   it('release frees the lease', async () => {
     await call('budi', 'POST', lease, { action: 'acquire' });
     expect(await (await call('budi', 'POST', lease, { action: 'release' })).json()).toEqual({
