@@ -140,3 +140,21 @@ it('lets a failed tree listing reach the caller', async () => {
   await expect(store.loadTree()).rejects.toThrow('gone');
   expect(store.files.get()).toEqual({});
 });
+
+it('drops a tree listing that is no longer current', async () => {
+  vi.stubGlobal('self', globalThis);
+
+  const fs = {
+    readdir: vi.fn(async () => [{ name: 'a.txt', isFile: () => true, isDirectory: () => false }]),
+    readFile: vi.fn(async () => new TextEncoder().encode('a')),
+  };
+
+  const store = new FilesStore(
+    Promise.resolve({ workdir: '/home/project', watchPaths: vi.fn(), fs } as unknown as Runtime),
+  );
+
+  await store.loadTree(() => false);
+
+  expect(fs.readFile).toHaveBeenCalledWith('a.txt');
+  expect(store.files.get()).toEqual({});
+});

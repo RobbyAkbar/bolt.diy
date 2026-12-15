@@ -1454,4 +1454,65 @@ describe('shared project workspace', () => {
       }),
     );
   });
+
+  it('a listing that finishes after a switch does not vouch for the next thread', async () => {
+    const m = await mocks();
+    m.openThreadWorkspace
+      .mockResolvedValueOnce({ runtimeKind: 'remote', fresh: false, held: true })
+      .mockResolvedValueOnce({ runtimeKind: 'remote', fresh: false, held: true, unsure: true });
+    m.currentProject.set({ id: 'p1', held: true } as never);
+
+    let release!: () => void;
+    loadTree.mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)));
+
+    const useChatHistory = await importHook();
+    const { result, rerender } = renderHook(() => useChatHistory());
+    await waitFor(() => expect(loadTree).toHaveBeenCalledTimes(1));
+
+    // Thread A is still listing when the user opens thread B, whose sandbox cannot say whether it is fresh.
+    routeId = 'chat-b';
+    rerender();
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    expect(result.current.archivedMessages.map((message) => message.id)).toEqual(['chat-b-user', 'chat-b-assistant']);
+
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await saveReply(result, 'after-stale-listing');
+
+    expect(loadTree).toHaveBeenCalledTimes(1);
+    expect(setSnapshot).not.toHaveBeenCalled();
+    expect(m.settleWorkspace).not.toHaveBeenCalled();
+  });
+
+  it('a chat without a project uploads again after a project thread whose workspace stayed unknown', async () => {
+    const m = await mocks();
+    m.openThreadWorkspace.mockResolvedValue({ runtimeKind: 'remote', fresh: false, held: true });
+    loadTree.mockRejectedValueOnce(new Error('listing failed'));
+
+    const inProject = m.getCachedMessages.getMockImplementation()!;
+    m.getCachedMessages.mockImplementation(async (database, id) => {
+      const chat = await inProject(database, id);
+
+      return id === 'chat-b' ? { ...chat, projectId: undefined, authorId: undefined } : chat;
+    });
+
+    const useChatHistory = await importHook();
+    const { result, rerender } = renderHook(() => useChatHistory());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    await saveReply(result, 'unknown-project-save');
+    expect(setSnapshot).not.toHaveBeenCalled();
+
+    routeId = 'chat-b';
+    rerender();
+    await waitFor(() => expect(result.current.initialMessages.map((message) => message.id)).toContain('chat-b-user'));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    await saveReply(result, 'personal-save');
+
+    expect(setSnapshot).toHaveBeenCalledTimes(1);
+    expect(setSnapshot).toHaveBeenCalledWith(
+      expect.anything(),
+      '2',
+      expect.objectContaining({ chatIndex: 'personal-save' }),
+    );
+  });
 });

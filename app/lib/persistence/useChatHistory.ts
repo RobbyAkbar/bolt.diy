@@ -315,11 +315,12 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
             let plan: ThreadPlan | undefined;
             let workspace: ThreadWorkspace | undefined;
 
-            if (shared && storedMessages.projectId) {
-              if (switchedChat) {
-                workspaceKnownRef.current = false;
-              }
+            // Per thread open: a project's workspace is unknown until restored, replayed or listed below.
+            if (switchedChat) {
+              workspaceKnownRef.current = !(shared && storedMessages.projectId);
+            }
 
+            if (shared && storedMessages.projectId) {
               workspace = await openThreadWorkspace(storedMessages);
 
               if (!isCurrentLoad()) {
@@ -494,7 +495,13 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
                 workspaceKnownRef.current = true;
               } else if (!workspace.unsure) {
                 try {
-                  await workbenchStore.loadTree();
+                  await workbenchStore.loadTree(isCurrentLoad);
+
+                  // A listing that finishes after a switch speaks for the thread that was left, not this one.
+                  if (!isCurrentLoad()) {
+                    return;
+                  }
+
                   workspaceKnownRef.current = true;
                 } catch (error) {
                   logStore.logError('Failed to list the project workspace', error);
@@ -677,7 +684,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
                   void settleWorkspace();
                 }
               } else if (!workspace.unsure) {
-                await workbenchStore.loadTree();
+                await workbenchStore.loadTree(isCurrentLoad);
 
                 if (isCurrentLoad()) {
                   workspaceKnownRef.current = true;

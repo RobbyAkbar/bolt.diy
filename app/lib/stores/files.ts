@@ -622,9 +622,9 @@ export class FilesStore {
   /**
    * Lists the working directory into the map as the watcher would have reported it. A Remote volume has no initial
    * listing (its watcher reports changes only), so a workspace opened without a restore starts empty. Marks nothing
-   * as modified; throws when the listing fails.
+   * as modified; throws when the listing fails. A listing that is no longer current is dropped, never applied.
    */
-  async loadTree() {
+  async loadTree(isCurrent: () => boolean = () => true) {
     const container = await this.#webcontainer;
     const events: RuntimeWatchEvent[] = [];
 
@@ -648,7 +648,10 @@ export class FilesStore {
     };
 
     await walk('.');
-    this.#processEventBuffer([[events]]);
+
+    if (isCurrent()) {
+      this.#processEventBuffer([[events]]);
+    }
   }
 
   async saveFile(filePath: string, content: string) {
