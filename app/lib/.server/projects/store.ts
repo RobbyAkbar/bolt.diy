@@ -1,0 +1,301 @@
+import { randomSandboxId, slugify, uniqueSlug, UNTITLED } from './ids';
+import type { Role } from '~/lib/.server/org/auth';
+
+export type ProjectRole = 'owner' | 'editor' | 'reviewer' | 'viewer';
+
+export type Project = {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  kind: 'new' | 'existing';
+  ownerId: string;
+  sandboxId: string;
+  blobPrefix: string;
+  leaseUserId: string | null;
+  leaseExpiresAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  archivedAt: string | null;
+};
+
+export type Member = {
+  userId: string;
+  role: ProjectRole;
+  name: string;
+  email: string | null;
+  globalRole: Role;
+  addedAt: string;
+};
+
+export type Lease = { userId: string; expiresAt: string };
+
+type ProjectRow = {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  kind: string;
+  owner_id: string;
+  sandbox_id: string;
+  blob_prefix: string;
+  lease_user_id: string | null;
+  lease_expires_at: string | null;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
+};
+
+const toProject = (r: ProjectRow): Project => ({
+  id: r.id,
+  slug: r.slug,
+  name: r.name,
+  description: r.description,
+  kind: r.kind === 'existing' ? 'existing' : 'new',
+  ownerId: r.owner_id,
+  sandboxId: r.sandbox_id,
+  blobPrefix: r.blob_prefix,
+  leaseUserId: r.lease_user_id,
+  leaseExpiresAt: r.lease_expires_at,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+  archivedAt: r.archived_at,
+});
+
+export function activeLease(p: Pick<Project, 'leaseUserId' | 'leaseExpiresAt'>, now: number): Lease | null {
+  if (!p.leaseUserId || !p.leaseExpiresAt || Date.parse(p.leaseExpiresAt) <= now) {
+    return null;
+  }
+
+  return { userId: p.leaseUserId, expiresAt: p.leaseExpiresAt };
+}
+
+export async function createProject(
+  db: D1Database,
+  input: { name: string; ownerId: string; description?: string; kind?: 'new' | 'existing' },
+): Promise<Project> {
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const slug = await uniqueSlug(db, slugify(input.name, id.slice(0, 6)));
+
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO projects (id, slug, name, description, kind, owner_id, sandbox_id, blob_prefix, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        id,
+        slug,
+        input.name,
+        input.description ?? null,
+        input.kind ?? 'new',
+        input.ownerId,
+        randomSandboxId(),
+        `p/${id}`,
+        now,
+        now,
+      ),
+    db
+      .prepare(
+        "INSERT INTO project_members (project_id, user_id, role, added_by, added_at) VALUES (?, ?, 'owner', ?, ?)",
+      )
+      .bind(id, input.ownerId, input.ownerId, now),
+  ]);
+
+  return (await getProject(db, id))!;
+}
+
+export async function getProject(db: D1Database, id: string): Promise<Project | null> {
+  const row = await db.prepare('SELECT * FROM projects WHERE id = ?').bind(id).first<ProjectRow>();
+
+  return row ? toProject(row) : null;
+}
+
+export async function getProjectBySandbox(db: D1Database, sandboxId: string): Promise<Project | null> {
+  const row = await db.prepare('SELECT * FROM projects WHERE sandbox_id = ?').bind(sandboxId).first<ProjectRow>();
+
+  return row ? toProject(row) : null;
+}
+
+export async function updateProject(
+  db: D1Database,
+  id: string,
+  patch: { name?: string; description?: string; archived?: boolean },
+): Promise<Project | null> {
+  const now = new Date().toISOString();
+  const sets: string[] = ['updated_at = ?'];
+  const values: (string | null)[] = [now];
+
+  if (patch.name !== undefined) {
+    sets.push('name = ?');
+    values.push(patch.name);
+  }
+
+  if (patch.description !== undefined) {
+    sets.push('description = ?');
+    values.push(patch.description);
+  }
+
+  if (patch.archived !== undefined) {
+    sets.push('archived_at = ?');
+    values.push(patch.archived ? now : null);
+
+    if (patch.archived) {
+      sets.push('lease_user_id = NULL', 'lease_expires_at = NULL');
+    }
+  }
+
+  await db
+    .prepare(`UPDATE projects SET ${sets.join(', ')} WHERE id = ?`)
+    .bind(...values, id)
+    .run();
+
+  return getProject(db, id);
+}
+
+/** Replaces the default name once (first chat title); the slug follows. Later calls are no-ops. */
+export async function adoptProjectName(db: D1Database, id: string, name: string): Promise<void> {
+  const slug = await uniqueSlug(db, slugify(name, id.slice(0, 6)));
+
+  await db
+    .prepare('UPDATE projects SET name = ?, slug = ?, updated_at = ? WHERE id = ? AND name = ?')
+    .bind(name, slug, new Date().toISOString(), id, UNTITLED)
+    .run();
+}
+
+export async function listMembers(db: D1Database, projectId: string): Promise<Member[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT m.user_id, m.role, m.added_at, COALESCE(u.display_name, u.id) AS name, u.email, u.role AS global_role
+       FROM project_members m JOIN users u ON u.id = m.user_id
+       WHERE m.project_id = ? ORDER BY m.added_at, m.user_id`,
+    )
+    .bind(projectId)
+    .all<{
+      user_id: string;
+      role: string;
+      added_at: string;
+      name: string;
+      email: string | null;
+      global_role: string;
+    }>();
+
+  return results.map((r) => ({
+    userId: r.user_id,
+    role: r.role as ProjectRole,
+    name: r.name,
+    email: r.email,
+    globalRole: r.global_role as Role,
+    addedAt: r.added_at,
+  }));
+}
+
+const ownerCount = async (db: D1Database, projectId: string) =>
+  (
+    await db
+      .prepare("SELECT COUNT(*) AS n FROM project_members WHERE project_id = ? AND role = 'owner'")
+      .bind(projectId)
+      .first<{ n: number }>()
+  )?.n ?? 0;
+
+export async function setMember(
+  db: D1Database,
+  projectId: string,
+  userId: string,
+  role: ProjectRole,
+  addedBy: string,
+): Promise<'ok' | 'unknown_user' | 'business_reviewer' | 'last_owner'> {
+  const user = await loadUser(db, userId);
+
+  if (!user) {
+    return 'unknown_user';
+  }
+
+  if (role === 'reviewer' && user.role === 'business') {
+    return 'business_reviewer';
+  }
+
+  const current = await db
+    .prepare('SELECT role FROM project_members WHERE project_id = ? AND user_id = ?')
+    .bind(projectId, userId)
+    .first<{ role: string }>();
+
+  if (current?.role === 'owner' && role !== 'owner' && (await ownerCount(db, projectId)) <= 1) {
+    return 'last_owner';
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO project_members (project_id, user_id, role, added_by, added_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (project_id, user_id) DO UPDATE SET role = excluded.role`,
+    )
+    .bind(projectId, userId, role, addedBy, new Date().toISOString())
+    .run();
+
+  return 'ok';
+}
+
+export async function removeMember(
+  db: D1Database,
+  projectId: string,
+  userId: string,
+): Promise<'ok' | 'not_member' | 'last_owner'> {
+  const current = await db
+    .prepare('SELECT role FROM project_members WHERE project_id = ? AND user_id = ?')
+    .bind(projectId, userId)
+    .first<{ role: string }>();
+
+  if (!current) {
+    return 'not_member';
+  }
+
+  if (current.role === 'owner' && (await ownerCount(db, projectId)) <= 1) {
+    return 'last_owner';
+  }
+
+  await db.prepare('DELETE FROM project_members WHERE project_id = ? AND user_id = ?').bind(projectId, userId).run();
+
+  return 'ok';
+}
+
+export async function searchUsers(
+  db: D1Database,
+  projectId: string,
+  q: string,
+): Promise<{ userId: string; name: string; email: string | null; globalRole: Role }[]> {
+  const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+
+  const { results } = await db
+    .prepare(
+      `SELECT u.id, COALESCE(u.display_name, u.id) AS name, u.email, u.role
+       FROM users u
+       WHERE u.status = 'active'
+         AND (u.display_name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\' OR u.id = ?)
+         AND u.id NOT IN (SELECT user_id FROM project_members WHERE project_id = ?)
+       ORDER BY name LIMIT 10`,
+    )
+    .bind(like, like, q, projectId)
+    .all<{ id: string; name: string; email: string | null; role: string }>();
+
+  return results.map((r) => ({ userId: r.id, name: r.name, email: r.email, globalRole: r.role as Role }));
+}
+
+export async function loadUser(
+  db: D1Database,
+  userId: string,
+): Promise<{ userId: string; role: Role; status: 'active' | 'disabled'; name: string } | null> {
+  const row = await db
+    .prepare('SELECT id, role, status, COALESCE(display_name, id) AS name FROM users WHERE id = ?')
+    .bind(userId)
+    .first<{ id: string; role: string; status: string; name: string }>();
+
+  return row
+    ? {
+        userId: row.id,
+        role: row.role as Role,
+        status: row.status === 'disabled' ? 'disabled' : 'active',
+        name: row.name,
+      }
+    : null;
+}
