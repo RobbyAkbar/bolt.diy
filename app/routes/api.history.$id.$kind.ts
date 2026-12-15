@@ -1,7 +1,8 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { getBlob, putBlob, type BlobKind } from '~/lib/.server/history/blobs';
-import { getChat, readMessages } from '~/lib/.server/history/chats';
+import { getThread, readMessages } from '~/lib/.server/history/chats';
 import { notFound, readBody, withHistory } from '~/lib/.server/history/http';
+import { requireWorkspaceLease } from '~/lib/.server/projects/access';
 
 const MAX_BYTES: Record<BlobKind, number> = { snapshot: 160 * 1024 * 1024, git: 55 * 1024 * 1024 };
 
@@ -25,8 +26,8 @@ export const loader = (args: LoaderFunctionArgs) =>
         : notFound();
     }
 
-    const chat = isKind(kind) ? await getChat(env, id!) : null;
-    const blob = chat && (await getBlob(env, chat.id, kind as BlobKind));
+    const thread = isKind(kind) ? await getThread(env, id!) : null;
+    const blob = thread && (await getBlob(env, thread.project.blobPrefix, kind as BlobKind));
 
     return blob
       ? new Response(await blob.arrayBuffer(), {
@@ -43,14 +44,21 @@ export const action = (args: ActionFunctionArgs) =>
       return new Response('Method not allowed', { status: 405 });
     }
 
-    const chat = isKind(kind) ? await getChat(env, id!) : null;
+    const thread = isKind(kind) ? await getThread(env, id!) : null;
 
-    if (!chat) {
+    if (!thread) {
       return notFound();
     }
 
+    // The project's snapshot/git archive is the shared workspace: only its lease holder writes it.
+    const denied = await requireWorkspaceLease({ ...env, project: thread.project, role: thread.role });
+
+    if (denied) {
+      return denied;
+    }
+
     const body = await readBody(args.request, MAX_BYTES[kind as BlobKind]);
-    await putBlob(env, chat.id, kind as BlobKind, body);
+    await putBlob(env, thread.project.blobPrefix, kind as BlobKind, body);
 
     return Response.json({ ok: true });
   });

@@ -1,6 +1,6 @@
 import { gzipText } from './blobs';
 import { PayloadTooLargeError } from './chats';
-import { requireHistoryUser, type HistoryEnv } from './users';
+import { requireUser, type OrgEnv } from '~/lib/.server/org/auth';
 import type { UsageContext } from '~/lib/.server/usage/identity';
 
 export const notFound = () => Response.json({ error: 'Not found' }, { status: 404 });
@@ -8,9 +8,9 @@ export const notFound = () => Response.json({ error: 'Not found' }, { status: 40
 /* Auth + uniform error mapping for the history routes. */
 export async function withHistory(
   args: { request: Request; context: unknown },
-  handler: (env: HistoryEnv) => Promise<Response>,
+  handler: (env: OrgEnv) => Promise<Response>,
 ): Promise<Response> {
-  const env = await requireHistoryUser(args.request, args.context as UsageContext);
+  const env = await requireUser(args.request, args.context as UsageContext);
 
   if (env instanceof Response) {
     return env;
@@ -142,6 +142,7 @@ const fieldChecks: Record<string, (value: unknown) => boolean> = {
   description: isString,
   urlId: isString,
   importKey: isString,
+  projectId: isString,
   metadata: isPlainObject,
   timestamp: (value) => isString(value) && !Number.isNaN(Date.parse(value as string)),
   baseRevision: Number.isFinite,

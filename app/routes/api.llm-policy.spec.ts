@@ -16,6 +16,7 @@ import {
   userIdOf,
 } from '~/lib/.server/org/llm-test-kit';
 import { POLICY_MESSAGES } from '~/lib/.server/org/model-policy';
+import { createProject, setMember } from '~/lib/.server/projects/store';
 import { loadMasterKey } from '~/lib/.server/settings/crypto';
 import { putSecret } from '~/lib/.server/settings/store';
 import { recordUsage } from '~/lib/.server/usage/store';
@@ -262,6 +263,57 @@ describe('LLM routes enforce the org model policy', () => {
       for (const p of [openAILike, anthropic, openAI]) {
         expect(p.spy).not.toHaveBeenCalled();
       }
+    });
+  });
+
+  describe('project scope (S2): only a checked projectId reaches the usage row', () => {
+    beforeEach(() => seedOrgLlm(kit.db));
+
+    const projectOf = async (owner: string) =>
+      (await createProject(kit.db, { name: 'Gudang', ownerId: await userIdOf(kit.db, owner) })).id;
+
+    it('a member chatting with projectId writes it to usage.project_id', async () => {
+      const projectId = await projectOf('biz1');
+      const res = await post('/api/chat', { ...chat('hi'), projectId }, asRole('business'));
+      await res.text();
+      await Promise.all(kit.pending);
+      expect(res.status).toBe(200);
+      expect(await kit.db.prepare('SELECT project_id, task_class FROM usage').first()).toEqual({
+        project_id: projectId,
+        task_class: 'chat',
+      });
+    });
+
+    it.each([
+      ['/api/chat', (projectId: string) => ({ ...chat('hi'), projectId })],
+      ['/api/chat', (projectId: string) => ({ ...chat('hi'), chatMode: 'build', projectId })],
+      [
+        '/api/llmcall',
+        (projectId: string) => ({ message: 'hi', model: 'corp-small', provider: { name: 'OpenAILike' }, projectId }),
+      ],
+      [
+        '/api/enhancer',
+        (projectId: string) => ({ message: 'hi', model: 'corp-small', provider: { name: 'OpenAILike' }, projectId }),
+      ],
+    ])("a non-member's projectId on %s → 404, no model call, no usage row", async (path, body) => {
+      const res = await post(path, body(await projectOf('someone-else')), asRole('business'));
+      expect(res.status).toBe(404);
+      await Promise.all(kit.pending);
+
+      for (const p of [openAILike, anthropic, openAI]) {
+        expect(p.spy).not.toHaveBeenCalled();
+      }
+
+      expect(await kit.db.prepare('SELECT COUNT(*) AS n FROM usage').first()).toEqual({ n: 0 });
+    });
+
+    it('a build chat needs the workspace lease: a viewer → 403, no model call', async () => {
+      const projectId = await projectOf('someone-else');
+      await setMember(kit.db, projectId, await userIdOf(kit.db, 'biz1'), 'viewer', 'x');
+
+      const res = await post('/api/chat', { ...chat('hi'), chatMode: 'build', projectId }, asRole('business'));
+      expect(res.status).toBe(403);
+      expect(openAILike.spy).not.toHaveBeenCalled();
     });
   });
 

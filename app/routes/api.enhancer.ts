@@ -5,6 +5,7 @@ import { readJsonBody } from '~/lib/.server/api/read-body';
 import { REQUEST_LIMITS, enhancerRequestSchema, parseBody } from '~/lib/.server/api/schemas';
 import { streamText } from '~/lib/.server/llm/stream-text';
 import { authorizeLlm } from '~/lib/.server/org/model-policy';
+import { checkedProjectId } from '~/lib/.server/projects/access';
 import { requireLlmUser } from '~/lib/.server/usage/identity';
 import { trackUsage } from '~/lib/.server/usage/store';
 import { createMessage } from '~/lib/persistence/messageMigration';
@@ -38,9 +39,16 @@ async function enhancerAction({ context, request }: ActionFunctionArgs) {
   const { message, model } = body;
   const providerName = body.provider.name;
 
+  const projectId = await checkedProjectId(request, context, body.projectId, false);
+
+  if (projectId instanceof Response) {
+    return projectId;
+  }
+
   const grant = await authorizeLlm(request, context, {
     requested: { provider: providerName, model },
     taskClass: 'utility',
+    projectId,
   });
 
   if (grant instanceof Response) {

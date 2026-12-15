@@ -22,6 +22,7 @@ import { getFilePaths, selectContext } from '~/lib/.server/llm/select-context';
 import { streamText, type StreamingOptions } from '~/lib/.server/llm/stream-text';
 import { extractPropertiesFromMessage, hasModelMarker } from '~/lib/.server/llm/utils';
 import { authorizeLlm } from '~/lib/.server/org/model-policy';
+import { checkedProjectId } from '~/lib/.server/projects/access';
 import { requireLlmUser } from '~/lib/.server/usage/identity';
 import { isFinalChatSegment, trackUsage } from '~/lib/.server/usage/store';
 import { getAgentLoopProgress } from '~/lib/common/agentLoop';
@@ -87,10 +88,17 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   const files = asFileMap(body.files);
   const designScheme = asDesignScheme(body.designScheme);
 
+  // S2: build needs the project's workspace lease, discuss a role in it; only a checked id reaches the usage row.
+  const projectId = await checkedProjectId(request, context, body.projectId, chatMode === 'build');
+
+  if (projectId instanceof Response) {
+    return projectId;
+  }
+
   const grant = await authorizeLlm(request, context, {
     requested: lastUserMessage && hasModelMarker(lastUserMessage) ? usageTarget : null,
     taskClass: chatMode === 'build' ? 'agent' : 'chat',
-    projectId: null,
+    projectId,
   });
 
   if (grant instanceof Response) {

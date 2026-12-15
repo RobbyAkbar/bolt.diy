@@ -2,37 +2,26 @@ import type { HistoryEnv } from './users';
 
 export type BlobKind = 'snapshot' | 'git';
 
+type Blobs = { blobs: R2Bucket };
+
 const FILE_NAMES: Record<BlobKind, string> = { snapshot: 'snapshot.json.gz', git: 'git.zip' };
 
-export function blobKey(userId: string, chatId: string, kind: BlobKind): string {
-  return `u/${userId}/${chatId}/${FILE_NAMES[kind]}`;
+/** Snapshot and git archive belong to the project (`project.blobPrefix`); messages stay under the author's chat. */
+export function blobKey(prefix: string, kind: BlobKind): string {
+  return `${prefix}/${FILE_NAMES[kind]}`;
 }
 
 export async function putBlob(
-  env: HistoryEnv,
-  chatId: string,
+  env: Blobs,
+  prefix: string,
   kind: BlobKind,
   body: ReadableStream | ArrayBuffer,
 ): Promise<void> {
-  await env.blobs.put(blobKey(env.userId, chatId, kind), body);
+  await env.blobs.put(blobKey(prefix, kind), body);
 }
 
-export function getBlob(env: HistoryEnv, chatId: string, kind: BlobKind): Promise<R2ObjectBody | null> {
-  return env.blobs.get(blobKey(env.userId, chatId, kind));
-}
-
-export async function deleteBlobs(env: HistoryEnv, chatId: string): Promise<void> {
-  await env.blobs.delete([blobKey(env.userId, chatId, 'snapshot'), blobKey(env.userId, chatId, 'git')]);
-}
-
-export async function copyBlobs(env: HistoryEnv, fromId: string, toId: string): Promise<void> {
-  for (const kind of Object.keys(FILE_NAMES) as BlobKind[]) {
-    const source = await getBlob(env, fromId, kind);
-
-    if (source) {
-      await putBlob(env, toId, kind, await source.arrayBuffer());
-    }
-  }
+export function getBlob(env: Blobs, prefix: string, kind: BlobKind): Promise<R2ObjectBody | null> {
+  return env.blobs.get(blobKey(prefix, kind));
 }
 
 export function messagesPrefix(userId: string, chatId: string): string {
@@ -51,11 +40,11 @@ export async function putMessages(env: HistoryEnv, chatId: string, gz: ArrayBuff
   return key;
 }
 
-export function getMessagesObject(env: HistoryEnv, key: string): Promise<R2ObjectBody | null> {
+export function getMessagesObject(env: Blobs, key: string): Promise<R2ObjectBody | null> {
   return env.blobs.get(key);
 }
 
-async function deleteByPrefix(env: HistoryEnv, prefix: string, doomed: (key: string) => boolean): Promise<void> {
+async function deleteByPrefix(env: Blobs, prefix: string, doomed: (key: string) => boolean): Promise<void> {
   let cursor: string | undefined;
 
   do {
@@ -79,8 +68,9 @@ export async function pruneMessages(env: HistoryEnv, chatId: string, currentKey:
   }
 }
 
-export function deleteChatObjects(env: HistoryEnv, chatId: string): Promise<void> {
-  return deleteByPrefix(env, `u/${env.userId}/${chatId}/`, () => true);
+/* Messages only: a migrated project's blobPrefix is `u/{authorId}/{chatId}`, so its snapshot/git sit beside them. */
+export function deleteMessageObjects(env: Blobs, authorId: string, chatId: string): Promise<void> {
+  return deleteByPrefix(env, messagesPrefix(authorId, chatId), () => true);
 }
 
 export async function gzipText(text: string): Promise<ArrayBuffer> {

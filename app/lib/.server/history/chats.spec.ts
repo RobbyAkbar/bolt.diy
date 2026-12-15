@@ -1,31 +1,44 @@
 import type { UIMessage } from 'ai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getBlob, gzipText, messagesPrefix, putBlob, putMessages, pruneMessages } from './blobs';
-import { copyChat, createChat, deleteChat, getChat, readMessages, updateChat } from './chats';
-import { createTestR2 } from './test-r2';
-import type { HistoryEnv } from './users';
-import { createTestD1 } from '~/lib/.server/usage/test-d1';
+import { createChat, deleteChat, getChat, getThread, listThreads, readMessages, updateChat } from './chats';
+import type { OrgEnv } from '~/lib/.server/org/auth';
+import { createProject, setMember } from '~/lib/.server/projects/store';
+import { projectsKit } from '~/lib/.server/projects/test-kit';
 
 const msgs = (text = 'hi'): UIMessage[] => [{ id: 'm1', role: 'user', parts: [{ type: 'text', text }] }];
 const gz = (m: UIMessage[]) => gzipText(JSON.stringify(m));
 
 // Blob keys sort by write time; a strictly increasing clock keeps same-millisecond writes ordered.
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
-function setup() {
+async function setup() {
+  const kit = await projectsKit();
+  const [alice, bob] = await Promise.all([kit.user('alice'), kit.user('bob')]);
+
   let t = Date.now();
   vi.spyOn(Date, 'now').mockImplementation(() => ++t);
 
-  const db = createTestD1();
-  const blobs = createTestR2();
-  const as = (userId: string): HistoryEnv => ({ db, blobs, userId });
+  // A pre-messages_key row ("legacy"), attached to a project of alice so it is readable.
+  const legacyRow = async (id: string, messages: string | null) => {
+    const project = await createProject(kit.db, { name: id, ownerId: alice.userId });
+    await kit.db
+      .prepare(
+        "INSERT INTO chats (id, user_id, url_id, messages, timestamp, revision, updated_at, project_id) VALUES (?, ?, ?, ?, 't', 1, 't', ?)",
+      )
+      .bind(id, alice.userId, id, messages, project.id)
+      .run();
+  };
 
-  return { db, blobs, alice: as('alice'), bob: as('bob') };
+  return { db: kit.db, blobs: kit.blobs, alice, bob, legacyRow };
 }
 
 const bytes = (n: number) => new TextEncoder().encode('x'.repeat(n)).buffer as ArrayBuffer;
 
-async function read(env: HistoryEnv, id: string): Promise<UIMessage[] | null> {
+async function read(env: OrgEnv, id: string): Promise<UIMessage[] | null> {
   const res = await readMessages(env, id);
 
   if (!res) {
@@ -37,33 +50,45 @@ async function read(env: HistoryEnv, id: string): Promise<UIMessage[] | null> {
   return JSON.parse(await new Response(stream).text());
 }
 
-const keysUnder = async (env: HistoryEnv, chatId: string) =>
+const keysUnder = async (env: OrgEnv, chatId: string) =>
   (await env.blobs.list({ prefix: messagesPrefix(env.userId, chatId) })).objects.map((o) => o.key);
 
-const mk = async (env: HistoryEnv, m = msgs(), extra: { urlId?: string; importKey?: string } = {}) =>
+const mk = async (env: OrgEnv, m = msgs(), extra: { urlId?: string; importKey?: string } = {}) =>
   createChat(env, { messagesGz: await gz(m), ...extra });
 
 describe('server chat store', () => {
   it('createChat suffixes colliding urlIds per user', async () => {
-    const { alice, bob } = setup();
+    const { alice, bob } = await setup();
     expect((await mk(alice, msgs(), { urlId: 'app' })).urlId).toBe('app');
     expect((await mk(alice, msgs(), { urlId: 'app' })).urlId).toBe('app-2');
     expect((await mk(bob, msgs(), { urlId: 'app' })).urlId).toBe('app');
   });
 
-  it("bob cannot get, update, delete, copy or read alice's chat", async () => {
-    const { alice, bob } = setup();
+  it("bob cannot get, update or read alice's chat", async () => {
+    const { alice, bob } = await setup();
     const chat = await mk(alice);
     expect(await getChat(bob, chat.id)).toBeNull();
+    expect(await getThread(bob, chat.urlId)).toBeNull();
     expect(await updateChat(bob, chat.id, { baseRevision: 1, description: 'x' })).toBeNull();
-    expect(await deleteChat(bob, chat.id)).toBe(false);
-    expect(await copyChat(bob, chat.id, { description: 'x' })).toBeNull();
     expect(await readMessages(bob, chat.id)).toBeNull();
-    expect(await getChat(alice, chat.id)).not.toBeNull();
+    expect(await getThread(alice, chat.id)).toMatchObject({ role: 'owner', chat: { authorId: alice.userId } });
+  });
+
+  it('listThreads returns every thread of the project, newest first', async () => {
+    const { db, alice, bob } = await setup();
+    const a = await mk(alice);
+    await setMember(db, a.projectId, bob.userId, 'editor', alice.userId);
+    await db.prepare("UPDATE chats SET updated_at = '2000-01-01T00:00:00.000Z' WHERE id = ?").bind(a.id).run();
+
+    const b = await createChat(bob, { messagesGz: await gz(msgs()), projectId: a.projectId });
+    expect((await listThreads(alice, a.projectId)).map((c) => [c.id, c.authorName])).toEqual([
+      [b.id, 'bob'],
+      [a.id, 'alice'],
+    ]);
   });
 
   it('create stores messages as a blob and leaves the column NULL', async () => {
-    const { db, alice } = setup();
+    const { db, alice } = await setup();
     const chat = await mk(alice, msgs('blob'));
     const row = await db.prepare('SELECT messages, messages_key FROM chats WHERE id = ?').bind(chat.id).first<any>();
     expect(row.messages).toBeNull();
@@ -73,7 +98,7 @@ describe('server chat store', () => {
   });
 
   it('update swaps the pointer and prunes the old blob', async () => {
-    const { alice } = setup();
+    const { alice } = await setup();
     const chat = await mk(alice);
     await updateChat(alice, chat.id, { baseRevision: 1, messagesGz: await gz(msgs('two')) });
     expect(await keysUnder(alice, chat.id)).toHaveLength(1);
@@ -81,24 +106,27 @@ describe('server chat store', () => {
   });
 
   it('an orphan from a lost race is pruned on the next save', async () => {
-    const { alice } = setup();
+    const { alice } = await setup();
     const chat = await mk(alice);
-    await alice.blobs.put(`${messagesPrefix('alice', chat.id)}0000000000001-orphan.json.gz`, await gz(msgs('lost')));
+    await alice.blobs.put(
+      `${messagesPrefix(alice.userId, chat.id)}0000000000001-orphan.json.gz`,
+      await gz(msgs('lost')),
+    );
     await updateChat(alice, chat.id, { baseRevision: 1, messagesGz: await gz(msgs('two')) });
     expect(await keysUnder(alice, chat.id)).toHaveLength(1);
     expect(await read(alice, chat.id)).toEqual(msgs('two'));
   });
 
   it('update on a deleted chat returns null and leaves no blob', async () => {
-    const { alice } = setup();
+    const { alice } = await setup();
     const chat = await mk(alice);
-    await deleteChat(alice, chat.id);
+    await deleteChat(alice, (await getThread(alice, chat.id))!);
     expect(await updateChat(alice, chat.id, { baseRevision: 1, messagesGz: await gz(msgs('x')) })).toBeNull();
     expect((await alice.blobs.list()).objects).toHaveLength(0);
   });
 
   it('metadata-only update keeps messages and never reports conflict', async () => {
-    const { alice } = setup();
+    const { alice } = await setup();
     const chat = await mk(alice, msgs('keep'));
     await updateChat(alice, chat.id, { baseRevision: 1, description: 'a' });
 
@@ -108,7 +136,7 @@ describe('server chat store', () => {
   });
 
   it('update with messages and stale baseRevision reports conflict', async () => {
-    const { alice } = setup();
+    const { alice } = await setup();
     const chat = await mk(alice);
     expect(await updateChat(alice, chat.id, { baseRevision: 1, messagesGz: await gz(msgs('2')) })).toMatchObject({
       conflict: false,
@@ -121,14 +149,8 @@ describe('server chat store', () => {
   });
 
   it('legacy row reads through readMessages and moves on its next save', async () => {
-    const { db, alice } = setup();
-    await getChat(alice, 'warm');
-    await db
-      .prepare(
-        "INSERT INTO chats (id, user_id, url_id, messages, timestamp, revision, updated_at) VALUES ('L', 'alice', 'L', ?, 't', 1, 't')",
-      )
-      .bind(JSON.stringify(msgs('old')))
-      .run();
+    const { db, alice, legacyRow } = await setup();
+    await legacyRow('L', JSON.stringify(msgs('old')));
     expect(await read(alice, 'L')).toEqual(msgs('old'));
 
     await updateChat(alice, 'L', { baseRevision: 1, messagesGz: await gz(msgs('new')) });
@@ -140,13 +162,8 @@ describe('server chat store', () => {
   });
 
   it('chat with no messages reads as []; empty array round-trips', async () => {
-    const { db, alice } = setup();
-    await getChat(alice, 'warm');
-    await db
-      .prepare(
-        "INSERT INTO chats (id, user_id, url_id, timestamp, revision, updated_at) VALUES ('E', 'alice', 'E', 't', 1, 't')",
-      )
-      .run();
+    const { alice, legacyRow } = await setup();
+    await legacyRow('E', null);
     expect(await read(alice, 'E')).toEqual([]);
 
     const chat = await mk(alice, []);
@@ -154,7 +171,7 @@ describe('server chat store', () => {
   });
 
   it('readMessages retries once when the pointed object vanished', async () => {
-    const { alice } = setup();
+    const { alice } = await setup();
     const chat = await mk(alice, msgs('old'));
     const realGet = alice.blobs.get.bind(alice.blobs);
 
@@ -173,76 +190,43 @@ describe('server chat store', () => {
   });
 
   it('readMessages returns null when the object is gone for good', async () => {
-    const { alice } = setup();
+    const { alice } = await setup();
     const chat = await mk(alice);
     await alice.blobs.delete(await keysUnder(alice, chat.id));
     expect(await readMessages(alice, chat.id)).toBeNull();
   });
 
-  it('copy without messages copies the blob bytes; copy of a legacy chat gzips the column', async () => {
-    const { db, alice } = setup();
-    const chat = await mk(alice, msgs('src'));
-    const copy = (await copyChat(alice, chat.id, { description: 'c' }))!;
-    expect(await read(alice, copy.id)).toEqual(msgs('src'));
-    expect(await keysUnder(alice, copy.id)).toHaveLength(1);
-    expect(await keysUnder(alice, chat.id)).toHaveLength(1);
-
-    await db
-      .prepare(
-        "INSERT INTO chats (id, user_id, url_id, messages, timestamp, revision, updated_at) VALUES ('L', 'alice', 'L', ?, 't', 1, 't')",
-      )
-      .bind(JSON.stringify(msgs('legacy')))
-      .run();
-
-    const legacyCopy = (await copyChat(alice, 'L', { description: 'c' }))!;
-    expect(await read(alice, legacyCopy.id)).toEqual(msgs('legacy'));
-  });
-
-  it('copy with messages uses them', async () => {
-    const { alice } = setup();
-    const chat = await mk(alice);
-    const copy = (await copyChat(alice, chat.id, { description: 'c', messagesGz: await gz(msgs('fork')) }))!;
-    expect(await read(alice, copy.id)).toEqual(msgs('fork'));
-  });
-
-  it('delete removes every object of the chat and nothing of other chats', async () => {
-    const { alice } = setup();
+  it('delete removes the row and messages of that chat only; project blobs stay', async () => {
+    const { db, alice } = await setup();
     const chat = await mk(alice);
     const other = await mk(alice);
-    await putBlob(alice, chat.id, 'snapshot', bytes(3));
-    await putBlob(alice, chat.id, 'git', bytes(3));
-    expect(await deleteChat(alice, chat.id)).toBe(true);
-    expect(await getBlob(alice, chat.id, 'snapshot')).toBeNull();
-    expect(await getBlob(alice, chat.id, 'git')).toBeNull();
+    const thread = (await getThread(alice, chat.id))!;
+    await putBlob(alice, thread.project.blobPrefix, 'snapshot', bytes(3));
+    await putBlob(alice, thread.project.blobPrefix, 'git', bytes(3));
+    await deleteChat(alice, thread);
+    expect(await db.prepare('SELECT id FROM chats WHERE id = ?').bind(chat.id).first()).toBeNull();
+    expect(await getBlob(alice, thread.project.blobPrefix, 'snapshot')).not.toBeNull();
+    expect(await getBlob(alice, thread.project.blobPrefix, 'git')).not.toBeNull();
     expect(await keysUnder(alice, chat.id)).toHaveLength(0);
     expect(await keysUnder(alice, other.id)).toHaveLength(1);
   });
 
-  it('copyChat copies snapshot and git blobs', async () => {
-    const { alice } = setup();
-    const chat = await mk(alice);
-    await putBlob(alice, chat.id, 'snapshot', bytes(3));
-    await putBlob(alice, chat.id, 'git', bytes(5));
-
-    const copy = (await copyChat(alice, chat.id, { description: 'copy' }))!;
-    expect(copy.id).not.toBe(chat.id);
-    expect((await (await getBlob(alice, copy.id, 'snapshot'))!.arrayBuffer()).byteLength).toBe(3);
-    expect((await (await getBlob(alice, copy.id, 'git'))!.arrayBuffer()).byteLength).toBe(5);
-    expect(await getBlob(alice, chat.id, 'git')).not.toBeNull();
-  });
-
   it('import hit returns existed and writes no blob', async () => {
-    const { alice } = setup();
+    const { db, alice } = await setup();
     const a = await mk(alice, msgs(), { importKey: 'k' });
+    expect(a.createdProject).toBe(true);
+
     const before = (await alice.blobs.list()).objects.length;
     const b = await mk(alice, msgs('other'), { importKey: 'k' });
-    expect(b).toMatchObject({ id: a.id, existed: true });
+    expect(b).toMatchObject({ id: a.id, projectId: a.projectId, existed: true });
+    expect(b.createdProject).toBeUndefined();
+    expect((await db.prepare('SELECT COUNT(*) AS n FROM projects').first<{ n: number }>())!.n).toBe(1);
     expect((await alice.blobs.list()).objects).toHaveLength(before);
     expect(await read(alice, a.id)).toEqual(msgs());
   });
 
   it('concurrent updates from the same base revision: the second reports a conflict', async () => {
-    const { alice } = setup();
+    const { alice } = await setup();
     const chat = await mk(alice);
 
     const [a, b] = await Promise.all([
@@ -259,7 +243,7 @@ describe('server chat store', () => {
   });
 
   it('a stale save with an older key does not move the pointer, reports conflict, and leaves no blob of its own', async () => {
-    const { alice } = setup();
+    const { alice } = await setup();
     const chat = await mk(alice, msgs('v1'));
     const stale = await gz(msgs('stale'));
 
@@ -275,7 +259,7 @@ describe('server chat store', () => {
   });
 
   it('dropped is true only for the save whose messages lost to a newer pointer', async () => {
-    const { alice } = setup();
+    const { alice } = await setup();
     const chat = await mk(alice, msgs('v1'));
     const fresh = await updateChat(alice, chat.id, { baseRevision: 1, messagesGz: await gz(msgs('v2')) });
     expect(fresh).toMatchObject({ conflict: false, dropped: false });
@@ -289,22 +273,8 @@ describe('server chat store', () => {
     expect(meta).toMatchObject({ conflict: false, dropped: false });
   });
 
-  it('copyChat returns null and creates nothing when the source blob is missing', async () => {
-    const { alice, db, blobs } = setup();
-    const chat = await mk(alice);
-    await blobs.delete(await keysUnder(alice, chat.id));
-
-    const before = await blobs.list({ prefix: 'u/alice/' });
-
-    expect(await copyChat(alice, chat.id, { description: 'c' })).toBeNull();
-
-    const { results } = await db.prepare('SELECT id FROM chats WHERE user_id = ?').bind('alice').all();
-    expect(results).toHaveLength(1);
-    expect((await blobs.list({ prefix: 'u/alice/' })).objects).toHaveLength(before.objects.length);
-  });
-
   it('prune never deletes a key newer than the current pointer', async () => {
-    const { alice } = setup();
+    const { alice } = await setup();
     const chat = await mk(alice);
     const current = (await keysUnder(alice, chat.id))[0]!;
     const newer = await putMessages(alice, chat.id, await gz(msgs('newer')));
@@ -313,7 +283,7 @@ describe('server chat store', () => {
   });
 
   it('a 2 MB message list saves and reads back identically', async () => {
-    const { alice } = setup();
+    const { alice } = await setup();
 
     // Incompressible-ish text so the blob itself is large, well over the old 1.8 MB cap.
     const text = Array.from({ length: 2_000_000 / 8 }, (_, i) => (i * 2654435761).toString(36).padEnd(8, 'z')).join('');

@@ -1,5 +1,7 @@
+import { acquireLease } from './leases';
 import { activeLease, getProject, loadUser, type Project, type ProjectRole } from './store';
-import { withUser, type OrgEnv, type SessionUser } from '~/lib/.server/org/auth';
+import { isServerMode, requireUser, withUser, type OrgEnv, type SessionUser } from '~/lib/.server/org/auth';
+import type { UsageContext } from '~/lib/.server/usage/identity';
 
 export type Need = 'read' | 'lease' | 'takeover' | 'manage';
 
@@ -133,4 +135,69 @@ export function withProject(
 
     return scoped instanceof Response ? scoped : handler(scoped);
   });
+}
+
+/**
+ * The one rule for writing the shared workspace: the role may hold the lease AND the caller holds it now
+ * (acquired or renewed here). null = ok · 403 role · 409 archived or held by someone else.
+ */
+export async function requireWorkspaceLease(env: ProjectEnv): Promise<Response | null> {
+  if (!CAN.lease.includes(env.role)) {
+    return reply('Forbidden', 403);
+  }
+
+  if (env.project.archivedAt) {
+    return reply('Project is archived', 409);
+  }
+
+  return (await acquireLease(env.db, env.project.id, env.user.userId, Date.now()))
+    ? null
+    : reply('Workspace is held by someone else', 409);
+}
+
+/** null = ok. Outside server mode → null. Not the holder and the lease cannot be taken → 409 { error: 'Workspace is held by someone else' }. */
+export async function requireBuildLease(
+  request: Request,
+  context: UsageContext,
+  projectId: string,
+): Promise<Response | null> {
+  if (!isServerMode(context)) {
+    return null;
+  }
+
+  const env = await requireUser(request, context);
+
+  if (env instanceof Response) {
+    return env;
+  }
+
+  const scoped = await requireProjectRole(env, projectId, 'read');
+
+  return scoped instanceof Response ? scoped : requireWorkspaceLease(scoped);
+}
+
+/**
+ * The projectId an LLM route may hand to authorizeLlm (and so to the usage row): build needs the workspace lease,
+ * anything else a role in the project. null when absent or outside server mode; a Response when refused.
+ */
+export async function checkedProjectId(
+  request: Request,
+  context: unknown,
+  projectId: string | undefined,
+  build: boolean,
+): Promise<string | null | Response> {
+  const ctx = context as UsageContext;
+
+  if (!projectId || !isServerMode(ctx)) {
+    return null;
+  }
+
+  if (build) {
+    return (await requireBuildLease(request, ctx, projectId)) ?? projectId;
+  }
+
+  const env = await requireUser(request, ctx);
+  const scoped = env instanceof Response ? env : await requireProjectRole(env, projectId, 'read');
+
+  return scoped instanceof Response ? scoped : projectId;
 }

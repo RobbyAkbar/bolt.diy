@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { deleteChatObjects, gzipText, messagesPrefix, pruneMessages, putBlob, putMessages } from './blobs';
+import { blobKey, deleteMessageObjects, gzipText, messagesPrefix, pruneMessages, putBlob, putMessages } from './blobs';
 import { createTestR2 } from './test-r2';
 
 const mk = (userId = 'alice') => ({ db: {} as D1Database, blobs: createTestR2(), userId });
@@ -53,15 +53,19 @@ describe('messages blobs', () => {
     expect(await keys(env)).toEqual([c2, bob].sort());
   });
 
-  it('deleteChatObjects removes messages, snapshot and git of that chat only', async () => {
+  it('blobKey puts snapshot and git under the project prefix', () => {
+    expect(blobKey('p/x', 'snapshot')).toBe('p/x/snapshot.json.gz');
+    expect(blobKey('u/alice/c1', 'git')).toBe('u/alice/c1/git.zip');
+  });
+
+  it('deleteMessageObjects removes only the messages of that chat, not a migrated project snapshot under the same prefix', async () => {
     const env = mk();
     await putMessages(env, 'c1', await gz('a'));
-    await putBlob(env, 'c1', 'snapshot', await gz('s'));
-    await putBlob(env, 'c1', 'git', await gz('g'));
+    await putBlob(env, 'u/alice/c1', 'snapshot', await gz('s'));
 
     const keep = await putMessages(env, 'c10', await gz('a'));
-    await deleteChatObjects(env, 'c1');
-    expect(await keys(env)).toEqual([keep]);
+    await deleteMessageObjects(env, 'alice', 'c1');
+    expect(await keys(env)).toEqual([keep, 'u/alice/c1/snapshot.json.gz'].sort());
   });
 
   it('gzipText round-trips', async () => {

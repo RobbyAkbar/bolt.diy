@@ -69,6 +69,7 @@ export default [
   { file: 'routes/api.projects.$id.members.ts', path: '/api/projects/:id/members' },
   { file: 'routes/api.projects.$id.members.$userId.ts', path: '/api/projects/:id/members/:userId' },
   { file: 'routes/api.projects.$id.lease.ts', path: '/api/projects/:id/lease' },
+  { file: 'routes/api.projects.$id.threads.ts', path: '/api/projects/:id/threads' },
   { file: 'routes/api.supabase.ts', path: '/api/supabase' },
   { file: 'routes/api.supabase.query.ts', path: '/api/supabase/query' },
   { file: 'routes/api.supabase.variables.ts', path: '/api/supabase/variables' },

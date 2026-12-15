@@ -1,5 +1,10 @@
-import { copyBlobs, deleteChatObjects, getMessagesObject, gzipText, pruneMessages, putMessages } from './blobs';
-import { ensureHistorySchema, type HistoryEnv } from './users';
+import { deleteMessageObjects, getMessagesObject, gzipText, pruneMessages, putMessages } from './blobs';
+import { ensureHistorySchema } from './users';
+import type { OrgEnv } from '~/lib/.server/org/auth';
+import { resolveProjectRole } from '~/lib/.server/projects/access';
+import { UNTITLED } from '~/lib/.server/projects/ids';
+import { acquireLease } from '~/lib/.server/projects/leases';
+import { createProject, getProject, type Project, type ProjectRole } from '~/lib/.server/projects/store';
 import type { IChatMetadata } from '~/lib/persistence/db';
 
 export type ChatSummary = {
@@ -9,7 +14,12 @@ export type ChatSummary = {
   metadata?: IChatMetadata;
   timestamp: string;
   revision: number;
+  projectId: string;
+  authorId: string;
+  authorName: string;
 };
+
+export type Thread = { chat: ChatSummary; project: Project; role: ProjectRole };
 
 export class PayloadTooLargeError extends Error {
   constructor() {
@@ -20,6 +30,7 @@ export class PayloadTooLargeError extends Error {
 
 type Row = {
   id: string;
+  user_id: string;
   url_id: string;
   description: string | null;
   metadata: string | null;
@@ -27,9 +38,13 @@ type Row = {
   messages_key: string | null;
   timestamp: string;
   revision: number;
+  project_id: string;
+  author_name: string;
 };
 
-const SUMMARY_COLUMNS = 'id, url_id, description, metadata, timestamp, revision';
+// Every read joins the author's name; `c.*` keeps messages/messages_key for readMessages.
+const SELECT =
+  'SELECT c.*, COALESCE(u.display_name, c.user_id) AS author_name FROM chats c LEFT JOIN users u ON u.id = c.user_id';
 
 const toSummary = (row: Row): ChatSummary => ({
   id: row.id,
@@ -38,50 +53,87 @@ const toSummary = (row: Row): ChatSummary => ({
   metadata: row.metadata ? JSON.parse(row.metadata) : undefined,
   timestamp: row.timestamp,
   revision: row.revision,
+  projectId: row.project_id,
+  authorId: row.user_id,
+  authorName: row.author_name,
 });
 
-const findByImportKey = (env: HistoryEnv, importKey: string) =>
-  env.db.prepare('SELECT * FROM chats WHERE user_id = ? AND import_key = ?').bind(env.userId, importKey).first<Row>();
+const findByImportKey = (env: OrgEnv, importKey: string) =>
+  env.db.prepare(`${SELECT} WHERE c.user_id = ? AND c.import_key = ?`).bind(env.userId, importKey).first<Row>();
 
-async function findRow(env: HistoryEnv, idOrUrlId: string): Promise<Row | null> {
-  await ensureHistorySchema(env.db);
+const rowById = (env: OrgEnv, id: string) => env.db.prepare(`${SELECT} WHERE c.id = ?`).bind(id).first<Row>();
 
-  const byId = await env.db
-    .prepare('SELECT * FROM chats WHERE user_id = ? AND id = ?')
-    .bind(env.userId, idOrUrlId)
-    .first<Row>();
+async function threadOf(env: OrgEnv, row: Row): Promise<{ row: Row; thread: Thread } | null> {
+  const project = row.project_id ? await getProject(env.db, row.project_id) : null;
+  const role = project ? await resolveProjectRole(env.db, env.user, project) : null;
 
-  return (
-    byId ??
-    (await env.db
-      .prepare('SELECT * FROM chats WHERE user_id = ? AND url_id = ?')
-      .bind(env.userId, idOrUrlId)
-      .first<Row>())
-  );
+  return project && role ? { row, thread: { chat: toSummary(row), project, role } } : null;
 }
 
-export async function listChats(env: HistoryEnv): Promise<ChatSummary[]> {
+/* By id first; a urlId is only unique per author, so the caller's own thread wins, then the newest one they may see. */
+async function findThread(env: OrgEnv, idOrUrlId: string): Promise<{ row: Row; thread: Thread } | null> {
+  await ensureHistorySchema(env.db);
+
+  const byId = await rowById(env, idOrUrlId);
+
+  if (byId) {
+    return threadOf(env, byId);
+  }
+
+  const { results } = await env.db
+    .prepare(`${SELECT} WHERE c.url_id = ? ORDER BY (c.user_id = ?) DESC, c.updated_at DESC`)
+    .bind(idOrUrlId, env.userId)
+    .all<Row>();
+
+  for (const row of results) {
+    const found = await threadOf(env, row);
+
+    if (found) {
+      return found;
+    }
+  }
+
+  return null;
+}
+
+/** null when the thread does not exist or the caller has no role in its project. */
+export async function getThread(env: OrgEnv, idOrUrlId: string): Promise<Thread | null> {
+  return (await findThread(env, idOrUrlId))?.thread ?? null;
+}
+
+export async function getChat(env: OrgEnv, idOrUrlId: string): Promise<ChatSummary | null> {
+  return (await getThread(env, idOrUrlId))?.chat ?? null;
+}
+
+/** The threads the caller wrote, across projects. */
+export async function listChats(env: OrgEnv): Promise<ChatSummary[]> {
   await ensureHistorySchema(env.db);
 
   const { results } = await env.db
-    .prepare(`SELECT ${SUMMARY_COLUMNS} FROM chats WHERE user_id = ? ORDER BY updated_at DESC`)
+    .prepare(`${SELECT} WHERE c.user_id = ? ORDER BY c.updated_at DESC`)
     .bind(env.userId)
     .all<Row>();
 
   return results.map(toSummary);
 }
 
-export async function getChat(env: HistoryEnv, idOrUrlId: string): Promise<ChatSummary | null> {
-  const row = await findRow(env, idOrUrlId);
+/** Every thread of the project, newest first. The caller checks access to the project. */
+export async function listThreads(env: OrgEnv, projectId: string): Promise<ChatSummary[]> {
+  await ensureHistorySchema(env.db);
 
-  return row ? toSummary(row) : null;
+  const { results } = await env.db
+    .prepare(`${SELECT} WHERE c.project_id = ? ORDER BY c.updated_at DESC`)
+    .bind(projectId)
+    .all<Row>();
+
+  return results.map(toSummary);
 }
 
 export async function readMessages(
-  env: HistoryEnv,
+  env: OrgEnv,
   idOrUrlId: string,
 ): Promise<{ body: ArrayBuffer; revision: number } | null> {
-  let row = await findRow(env, idOrUrlId);
+  let row: Row | null = (await findThread(env, idOrUrlId))?.row ?? null;
 
   for (let attempt = 0; row; attempt++) {
     if (!row.messages_key) {
@@ -95,13 +147,13 @@ export async function readMessages(
     }
 
     // A concurrent save may have flipped the pointer and pruned the old blob: re-read the row once.
-    row = attempt === 0 ? await findRow(env, row.id) : null;
+    row = attempt === 0 ? await rowById(env, row.id) : null;
   }
 
   return null;
 }
 
-async function uniqueUrlId(env: HistoryEnv, wanted: string): Promise<string> {
+async function uniqueUrlId(env: OrgEnv, wanted: string): Promise<string> {
   for (let n = 1; ; n++) {
     const candidate = n === 1 ? wanted : `${wanted}-${n}`;
 
@@ -117,7 +169,6 @@ async function uniqueUrlId(env: HistoryEnv, wanted: string): Promise<string> {
 }
 
 type NewChat = {
-  messagesGz?: ArrayBuffer;
   urlId?: string;
   description?: string;
   metadata?: IChatMetadata;
@@ -125,8 +176,14 @@ type NewChat = {
   importKey?: string;
 };
 
-// messagesGz is optional here only so copyChat can clone a chat that has no messages.
-async function insertChat(env: HistoryEnv, input: NewChat): Promise<ChatSummary & { existed?: boolean }> {
+/**
+ * Without projectId the chat becomes the first thread of a new project owned (and leased) by the author.
+ * With projectId the route has already checked that the author may hold its workspace.
+ */
+export async function createChat(
+  env: OrgEnv,
+  input: NewChat & { messagesGz: ArrayBuffer; projectId?: string },
+): Promise<ChatSummary & { existed?: boolean; createdProject?: boolean }> {
   await ensureHistorySchema(env.db);
 
   if (input.importKey) {
@@ -141,12 +198,18 @@ async function insertChat(env: HistoryEnv, input: NewChat): Promise<ChatSummary 
   const urlId = await uniqueUrlId(env, input.urlId || id);
   const now = new Date().toISOString();
   const timestamp = input.timestamp ?? now;
-  const key = input.messagesGz ? await putMessages(env, id, input.messagesGz) : null;
+  const key = await putMessages(env, id, input.messagesGz);
+
+  const created = input.projectId
+    ? null
+    : await createProject(env.db, { name: input.description?.trim() || UNTITLED, ownerId: env.userId });
+
+  const projectId = input.projectId ?? created!.id;
 
   try {
     await env.db
       .prepare(
-        'INSERT INTO chats (id, user_id, url_id, description, metadata, messages_key, timestamp, revision, import_key, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)',
+        'INSERT INTO chats (id, user_id, url_id, description, metadata, messages_key, timestamp, revision, import_key, updated_at, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)',
       )
       .bind(
         id,
@@ -158,20 +221,44 @@ async function insertChat(env: HistoryEnv, input: NewChat): Promise<ChatSummary 
         timestamp,
         input.importKey ?? null,
         now,
+        projectId,
       )
       .run();
   } catch (error) {
     await pruneMessages(env, id, null);
+
+    // A lost create race (unique url_id/import_key) must not leave an empty project behind.
+    if (created) {
+      await env.db.batch([
+        env.db.prepare('DELETE FROM project_members WHERE project_id = ?').bind(created.id),
+        env.db.prepare('DELETE FROM projects WHERE id = ?').bind(created.id),
+      ]);
+    }
+
     throw error;
   }
 
-  return { id, urlId, description: input.description, metadata: input.metadata, timestamp, revision: 1 };
+  if (created) {
+    await acquireLease(env.db, created.id, env.userId, Date.now());
+  }
+
+  return {
+    id,
+    urlId,
+    description: input.description,
+    metadata: input.metadata,
+    timestamp,
+    revision: 1,
+    projectId,
+    authorId: env.userId,
+    authorName: env.user.name,
+    ...(created ? { createdProject: true } : {}),
+  };
 }
 
-export const createChat = (env: HistoryEnv, input: NewChat & { messagesGz: ArrayBuffer }) => insertChat(env, input);
-
+/** Author only: the UPDATE matches user_id. */
 export async function updateChat(
-  env: HistoryEnv,
+  env: OrgEnv,
   id: string,
   patch: { messagesGz?: ArrayBuffer; description?: string; metadata?: IChatMetadata; baseRevision: number },
 ): Promise<{ chat: ChatSummary; conflict: boolean; dropped: boolean } | null> {
@@ -211,53 +298,16 @@ export async function updateChat(
   }
 
   return row
-    ? { chat: toSummary(row), conflict: lost || (!!key && row.revision - 1 !== patch.baseRevision), dropped: lost }
+    ? {
+        chat: toSummary({ ...row, author_name: env.user.name }),
+        conflict: lost || (!!key && row.revision - 1 !== patch.baseRevision),
+        dropped: lost,
+      }
     : null;
 }
 
-export async function deleteChat(env: HistoryEnv, id: string): Promise<boolean> {
-  const current = await findRow(env, id);
-
-  if (!current || current.id !== id) {
-    return false;
-  }
-
-  await env.db.prepare('DELETE FROM chats WHERE user_id = ? AND id = ?').bind(env.userId, id).run();
-  await deleteChatObjects(env, id);
-
-  return true;
-}
-
-export async function copyChat(
-  env: HistoryEnv,
-  id: string,
-  input: { description: string; messagesGz?: ArrayBuffer; metadata?: IChatMetadata },
-): Promise<ChatSummary | null> {
-  const source = await findRow(env, id);
-
-  if (!source || source.id !== id) {
-    return null;
-  }
-
-  let messagesGz = input.messagesGz;
-
-  // A missing source blob must not become an empty copy: readMessages retries once with a fresh pointer.
-  if (!messagesGz) {
-    const read = await readMessages(env, id);
-
-    if (!read) {
-      return null;
-    }
-
-    messagesGz = read.body;
-  }
-
-  const copy = await insertChat(env, {
-    messagesGz,
-    description: input.description,
-    metadata: input.metadata ?? toSummary(source).metadata,
-  });
-  await copyBlobs(env, id, copy.id);
-
-  return copy;
+/** The row and the author's message blobs; the project's snapshot/git stay. The route checks author or owner. */
+export async function deleteChat(env: OrgEnv, thread: Thread): Promise<void> {
+  await env.db.prepare('DELETE FROM chats WHERE id = ?').bind(thread.chat.id).run();
+  await deleteMessageObjects(env, thread.chat.authorId, thread.chat.id);
 }

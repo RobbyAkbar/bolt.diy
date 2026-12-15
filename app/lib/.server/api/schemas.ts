@@ -161,6 +161,7 @@ export const chatRequestSchema = z
     supabase: supabaseSchema.optional(),
     maxLLMSteps: z.number().int().min(1).max(REQUEST_LIMITS.MAX_LLM_STEPS).optional(),
     webSearchEnabled: z.boolean().optional(),
+    projectId: z.string().max(64).optional(),
     connectorEnabled: z
       .object({
         github: z.boolean().optional(),
@@ -197,6 +198,7 @@ export const llmCallRequestSchema = z.looseObject({
   model: z.string().min(1).max(256),
   provider: providerSchema,
   streamOutput: z.boolean().optional(),
+  projectId: z.string().max(64).optional(),
 });
 
 export type LlmCallRequest = z.infer<typeof llmCallRequestSchema>;
@@ -206,6 +208,7 @@ export const enhancerRequestSchema = z.looseObject({
   message: z.string().min(1).max(REQUEST_LIMITS.MAX_TEXT_PART_CHARS),
   model: z.string().min(1).max(256),
   provider: providerSchema,
+  projectId: z.string().max(64).optional(),
 });
 
 export type EnhancerRequest = z.infer<typeof enhancerRequestSchema>;

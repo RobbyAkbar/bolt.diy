@@ -14,6 +14,7 @@ import { MAX_TOKENS, PROVIDER_COMPLETION_LIMITS, isReasoningModel } from '~/lib/
 import { toLlmCallResponse } from '~/lib/.server/llm/llmcall-response';
 import { streamText } from '~/lib/.server/llm/stream-text';
 import { authorizeLlm } from '~/lib/.server/org/model-policy';
+import { checkedProjectId } from '~/lib/.server/projects/access';
 import { requireLlmUser } from '~/lib/.server/usage/identity';
 import { trackUsage } from '~/lib/.server/usage/store';
 import { LLMManager } from '~/lib/modules/llm/manager';
@@ -107,9 +108,16 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
   const provider = asProviderInfo(body.provider);
   const { name: providerName } = provider;
 
+  const projectId = await checkedProjectId(request, context, body.projectId, false);
+
+  if (projectId instanceof Response) {
+    return projectId;
+  }
+
   const grant = await authorizeLlm(request, context, {
     requested: { provider: providerName, model },
     taskClass: 'utility',
+    projectId,
   });
 
   if (grant instanceof Response) {

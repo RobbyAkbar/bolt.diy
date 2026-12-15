@@ -1,18 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { requireProjectRole, resolveProjectRole, submissionSeam, listProjectsFor, type ProjectEnv } from './access';
-import { createProject, setMember, updateProject, type Project } from './store';
+import {
+  requireBuildLease,
+  requireProjectRole,
+  resolveProjectRole,
+  submissionSeam,
+  listProjectsFor,
+  type ProjectEnv,
+} from './access';
+import { createProject, getProject, setMember, updateProject, type Project } from './store';
 import { projectsKit } from './test-kit';
 import type { OrgEnv } from '~/lib/.server/org/auth';
+import type { UsageContext } from '~/lib/.server/usage/identity';
 
 let db: D1Database;
 let root: OrgEnv, ani: OrgEnv, budi: OrgEnv, citra: OrgEnv, vera: OrgEnv, dina: OrgEnv;
 let p: Project;
+let context: UsageContext;
 
 const originalSeam = submissionSeam.openProjectIds;
 
 beforeEach(async () => {
   const kit = await projectsKit();
   db = kit.db;
+  context = kit.context as unknown as UsageContext;
   [root, ani, budi, citra, vera, dina] = await Promise.all(
     ['root', 'ani', 'budi', 'citra', 'vera', 'dev-dina'].map((s) => kit.user(s)),
   );
@@ -71,5 +81,26 @@ describe('requireProjectRole', () => {
     await updateProject(db, p.id, { archived: true });
     expect(((await requireProjectRole(ani, p.id, 'lease')) as Response).status).toBe(409);
     expect((await requireProjectRole(ani, p.id, 'manage')) as ProjectEnv).toMatchObject({ role: 'owner' });
+  });
+});
+
+describe('requireBuildLease', () => {
+  const as = (subject: string) => new Request('http://localhost/', { headers: { 'X-Auth-User': subject } });
+
+  it('holder or empty lease → null (lease taken); held by someone else → 409; viewer → 403; non-member → 404', async () => {
+    expect(await requireBuildLease(as('budi'), context, p.id)).toBeNull();
+    expect((await getProject(db, p.id))!.leaseUserId).toBe(budi.userId);
+    expect(await requireBuildLease(as('budi'), context, p.id)).toBeNull();
+
+    const held = (await requireBuildLease(as('ani'), context, p.id))!;
+    expect(held.status).toBe(409);
+    expect(await held.json()).toEqual({ error: 'Workspace is held by someone else' });
+    expect((await requireBuildLease(as('vera'), context, p.id))!.status).toBe(403);
+    expect((await requireBuildLease(as('citra'), context, p.id))!.status).toBe(404);
+    expect((await getProject(db, p.id))!.leaseUserId).toBe(budi.userId);
+  });
+
+  it('outside server mode it is a no-op', async () => {
+    expect(await requireBuildLease(as('citra'), {} as UsageContext, p.id)).toBeNull();
   });
 });
