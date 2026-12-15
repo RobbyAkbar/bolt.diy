@@ -45,7 +45,7 @@ services:
     # GIT_PROXY_ALLOWED_HOSTS, MCP_ALLOW_STDIO, AUTH_PROVIDER, AUTH_LOGOUT_URL, RAKIT_RUNTIME_MODE and RAKIT_INTERNAL_SECRET are forwarded; the D1 volume holds encrypted credentials — back up the master
     # key separately. Server API keys stay out of the worker exactly as before.
     command: >-
-      sh -c 'printf "AUTH_USER_HEADER=%s\nADMIN_USERS=%s\nSECRETS_ENCRYPTION_KEY=%s\nVITE_PUBLIC_APP_URL=%s\nGIT_PROXY_ALLOWED_HOSTS=%s\nMCP_ALLOW_STDIO=%s\nAUTH_PROVIDER=%s\nAUTH_LOGOUT_URL=%s\nRAKIT_RUNTIME_MODE=%s\nRAKIT_INTERNAL_SECRET=%s\n""$${AUTH_USER_HEADER:-}" "$${ADMIN_USERS:-}" "$${SECRETS_ENCRYPTION_KEY:-}" "$${VITE_PUBLIC_APP_URL:-}" "$${GIT_PROXY_ALLOWED_HOSTS:-}" "$${MCP_ALLOW_STDIO:-}" "$${AUTH_PROVIDER:-}" "$${AUTH_LOGOUT_URL:-}" "$${RAKIT_RUNTIME_MODE:-}" "$${RAKIT_INTERNAL_SECRET:-}" > build/server/.dev.vars
+      sh -c 'printf "AUTH_USER_HEADER=%s\nADMIN_USERS=%s\nSECRETS_ENCRYPTION_KEY=%s\nVITE_PUBLIC_APP_URL=%s\nGIT_PROXY_ALLOWED_HOSTS=%s\nMCP_ALLOW_STDIO=%s\nAUTH_PROVIDER=%s\nAUTH_LOGOUT_URL=%s\nRAKIT_RUNTIME_MODE=%s\nRAKIT_INTERNAL_SECRET=%s\n" "$${AUTH_USER_HEADER:-}" "$${ADMIN_USERS:-}" "$${SECRETS_ENCRYPTION_KEY:-}" "$${VITE_PUBLIC_APP_URL:-}" "$${GIT_PROXY_ALLOWED_HOSTS:-}" "$${MCP_ALLOW_STDIO:-}" "$${AUTH_PROVIDER:-}" "$${AUTH_LOGOUT_URL:-}" "$${RAKIT_RUNTIME_MODE:-}" "$${RAKIT_INTERNAL_SECRET:-}" > build/server/.dev.vars
       && exec pnpm run dockerstart'
     profiles:
       - production
