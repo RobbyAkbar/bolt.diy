@@ -1,3 +1,4 @@
+import { CAN } from './access';
 import { randomSandboxId, slugify, uniqueSlug, UNTITLED } from './ids';
 import { matchesAdminUsers, type Role } from '~/lib/.server/org/auth';
 import { readEnv, type UsageContext } from '~/lib/.server/usage/identity';
@@ -228,6 +229,12 @@ const ownerCount = async (db: D1Database, projectId: string) =>
       .first<{ n: number }>()
   )?.n ?? 0;
 
+/** A member who may no longer hold the workspace loses it at once, instead of blocking others until expiry. */
+const dropLease = (db: D1Database, projectId: string, userId: string) =>
+  db
+    .prepare('UPDATE projects SET lease_user_id = NULL, lease_expires_at = NULL WHERE id = ? AND lease_user_id = ?')
+    .bind(projectId, userId);
+
 export async function setMember(
   db: D1Database,
   projectId: string,
@@ -255,13 +262,14 @@ export async function setMember(
     return 'last_owner';
   }
 
-  await db
+  const upsert = db
     .prepare(
       `INSERT INTO project_members (project_id, user_id, role, added_by, added_at) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT (project_id, user_id) DO UPDATE SET role = excluded.role`,
     )
-    .bind(projectId, userId, role, addedBy, new Date().toISOString())
-    .run();
+    .bind(projectId, userId, role, addedBy, new Date().toISOString());
+
+  await db.batch(CAN.lease.includes(role) ? [upsert] : [upsert, dropLease(db, projectId, userId)]);
 
   return 'ok';
 }
@@ -284,7 +292,10 @@ export async function removeMember(
     return 'last_owner';
   }
 
-  await db.prepare('DELETE FROM project_members WHERE project_id = ? AND user_id = ?').bind(projectId, userId).run();
+  await db.batch([
+    db.prepare('DELETE FROM project_members WHERE project_id = ? AND user_id = ?').bind(projectId, userId),
+    dropLease(db, projectId, userId),
+  ]);
 
   return 'ok';
 }

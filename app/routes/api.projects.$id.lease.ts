@@ -1,6 +1,6 @@
 import type { ActionFunctionArgs } from 'react-router';
 import { audit } from '~/lib/.server/org/audit';
-import { withProject, toView, type Need } from '~/lib/.server/projects/access';
+import { CAN, withProject, toView, type Need } from '~/lib/.server/projects/access';
 import { acquireLease, heartbeatLease, releaseLease, takeoverLease } from '~/lib/.server/projects/leases';
 import { getProject } from '~/lib/.server/projects/store';
 
@@ -24,7 +24,8 @@ export async function action(args: ActionFunctionArgs) {
     if (act === 'acquire') {
       held = (await acquireLease(db, project.id, user.userId, now)) !== null;
     } else if (act === 'heartbeat') {
-      held = (await heartbeatLease(db, project.id, user.userId, now)) !== null;
+      // Anyone may ask (read), but only a role that may hold the workspace keeps it alive.
+      held = CAN.lease.includes(env.role) && (await heartbeatLease(db, project.id, user.userId, now)) !== null;
     } else if (act === 'release') {
       await releaseLease(db, project.id, user.userId);
     } else {
