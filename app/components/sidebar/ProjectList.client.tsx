@@ -2,6 +2,7 @@ import { useStore } from '@nanostores/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'react-toastify';
+import { ConfirmationDialog } from '~/components/ui/Dialog';
 import { t } from '~/lib/i18n';
 import { db, deleteById } from '~/lib/persistence';
 import type { ServerChatSummary } from '~/lib/persistence/serverHistory';
@@ -27,6 +28,7 @@ function ProjectRow({ project, myId, onOpenMembers, onArchived }: RowProps) {
   const active = useStore(currentProject)?.id === project.id;
   const [manual, setManual] = useState<boolean | undefined>(undefined);
   const [threads, setThreads] = useState<Thread[] | undefined>(undefined);
+  const [confirming, setConfirming] = useState<{ thread?: Thread } | undefined>(undefined);
   const loading = useRef(false);
   const open = manual ?? active;
 
@@ -63,9 +65,7 @@ function ProjectRow({ project, myId, onOpenMembers, onArchived }: RowProps) {
   };
 
   const archive = async () => {
-    if (!window.confirm(t('project.archive.confirm', { name: project.name }))) {
-      return;
-    }
+    setConfirming(undefined);
 
     try {
       await archiveProject(project.id);
@@ -76,7 +76,9 @@ function ProjectRow({ project, myId, onOpenMembers, onArchived }: RowProps) {
   };
 
   const removeThread = async (thread: Thread) => {
-    if (!db || !window.confirm(t('project.thread.delete.confirm', { name: thread.description ?? '' }))) {
+    setConfirming(undefined);
+
+    if (!db) {
       return;
     }
 
@@ -116,7 +118,7 @@ function ProjectRow({ project, myId, onOpenMembers, onArchived }: RowProps) {
           </button>
         )}
         {project.role === 'owner' && (
-          <button type="button" aria-label={t('project.archive')} onClick={() => void archive()}>
+          <button type="button" aria-label={t('project.archive')} onClick={() => setConfirming({})}>
             <span className="i-ph:archive h-4 w-4" aria-hidden="true" />
           </button>
         )}
@@ -139,7 +141,7 @@ function ProjectRow({ project, myId, onOpenMembers, onArchived }: RowProps) {
                   <button
                     type="button"
                     aria-label={t('project.thread.delete')}
-                    onClick={() => void removeThread(thread)}
+                    onClick={() => setConfirming({ thread })}
                   >
                     <span className="i-ph:trash h-4 w-4" aria-hidden="true" />
                   </button>
@@ -149,6 +151,20 @@ function ProjectRow({ project, myId, onOpenMembers, onArchived }: RowProps) {
           })}
         </ul>
       )}
+      <ConfirmationDialog
+        isOpen={!!confirming}
+        onClose={() => setConfirming(undefined)}
+        onConfirm={() => void (confirming?.thread ? removeThread(confirming.thread) : archive())}
+        title={confirming?.thread ? t('project.thread.delete') : t('project.archive')}
+        description={
+          confirming?.thread
+            ? t('project.thread.delete.confirm', { name: confirming.thread.description ?? '' })
+            : t('project.archive.confirm', { name: project.name })
+        }
+        confirmLabel={confirming?.thread ? t('project.thread.delete') : t('project.archive')}
+        cancelLabel={t('project.cancel')}
+        variant="destructive"
+      />
     </li>
   );
 }

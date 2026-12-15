@@ -137,4 +137,5 @@ export const en: Record<string, string> = {
   'project.members': 'Members',
   'project.archive': 'Archive',
   'project.archive.confirm': 'Archive project {name}? Its workspace cannot be opened until an admin restores it.',
+  'project.cancel': 'Cancel',
 };

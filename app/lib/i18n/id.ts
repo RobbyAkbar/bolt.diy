@@ -138,4 +138,5 @@ export const id: Record<string, string> = {
   'project.members': 'Anggota',
   'project.archive': 'Arsipkan',
   'project.archive.confirm': 'Arsipkan proyek {name}? Workspace-nya tidak bisa dibuka sampai dipulihkan admin.',
+  'project.cancel': 'Batal',
 };

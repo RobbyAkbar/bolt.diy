@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -143,25 +143,29 @@ describe('ProjectList', () => {
   });
 
   it('archiving calls archiveProject and removes the row', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     mocks.listProjects.mockResolvedValue([project()]);
     renderList();
 
     await userEvent.click(await screen.findByRole('button', { name: 'Arsipkan' }));
 
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Arsipkan proyek Gudang?'));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(/Arsipkan proyek Gudang\?/)).toBeInTheDocument();
+    expect(mocks.archiveProject).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Arsipkan' }));
+
     expect(mocks.archiveProject).toHaveBeenCalledWith('p1');
     await waitFor(() => expect(screen.queryByText('Gudang')).toBeNull());
   });
 
   it('keeps the project when the archive is not confirmed', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
     mocks.listProjects.mockResolvedValue([project()]);
     renderList();
 
     await userEvent.click(await screen.findByRole('button', { name: 'Arsipkan' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Batal' }));
 
     expect(mocks.archiveProject).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.getByText('Gudang')).toBeInTheDocument();
   });
 
@@ -172,7 +176,6 @@ describe('ProjectList', () => {
   });
 
   it('only my own threads can be deleted', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     renderList();
     await userEvent.click(await screen.findByRole('button', { name: 'Gudang' }));
     await screen.findByRole('link', { name: /Catatan stok/ });
@@ -181,6 +184,7 @@ describe('ProjectList', () => {
     expect(buttons).toHaveLength(1);
 
     await userEvent.click(buttons[0]);
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Hapus utas' }));
 
     expect(mocks.deleteById).toHaveBeenCalledWith({}, 't-me');
     await waitFor(() => expect(screen.queryByRole('link', { name: /Catatan stok/ })).toBeNull());
