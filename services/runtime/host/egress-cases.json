@@ -167,5 +167,52 @@
     },
     "valid": false,
     "error": "256.1.1.1"
+  },
+  {
+    "name": "proxy with an allowlist",
+    "env": {
+      "RAKIT_EGRESS_INTERNET": "proxy:http://10.0.0.9:3128",
+      "RAKIT_EGRESS_DNS": "10.0.0.2",
+      "RAKIT_EGRESS_ALLOW": "10.20.0.0/16, 10.20.5.7:5432"
+    },
+    "valid": true,
+    "check": [
+      "internet proxy 10.0.0.9 3128 http://10.0.0.9:3128",
+      "dns 10.0.0.2",
+      "allow 10.20.0.0/16 -",
+      "allow 10.20.5.7/32 5432"
+    ]
+  },
+  {
+    "name": "duplicate allow entries are listed once",
+    "env": {
+      "RAKIT_EGRESS_ALLOW": "10.20.5.7:5432 10.20.5.7/32:5432, 10.20.0.0/16 10.20.5.7/16"
+    },
+    "valid": true,
+    "check": ["internet on", "allow 10.20.5.7/32 5432", "allow 10.20.0.0/16 -"]
+  },
+  {
+    "name": "multicast cannot be allowed",
+    "env": {
+      "RAKIT_EGRESS_ALLOW": "224.1.2.3"
+    },
+    "valid": false,
+    "error": "224.0.0.0/4"
+  },
+  {
+    "name": "reserved range cannot be allowed",
+    "env": {
+      "RAKIT_EGRESS_ALLOW": "250.0.0.0/8"
+    },
+    "valid": false,
+    "error": "240.0.0.0/4"
+  },
+  {
+    "name": "this-network range cannot be allowed",
+    "env": {
+      "RAKIT_EGRESS_ALLOW": "0.1.2.3:80"
+    },
+    "valid": false,
+    "error": "0.0.0.0/8"
   }
 ]

@@ -42,8 +42,13 @@ esac
 # The config file: only these three keys are read, as data (never sourced); its values beat the environment.
 # Other lines (PATH, RAKIT_EGRESS_HOST_BRIDGES, ...) are ignored, so a stray line cannot weaken the rules.
 conf=${RAKIT_EGRESS_FILE-/etc/rakit/egress.env}
-if [ -n "$conf" ] && [ -e "$conf" ]; then
+# A dangling symlink is not "no file": it is a broken configuration.
+if [ -n "$conf" ] && { [ -e "$conf" ] || [ -L "$conf" ]; }; then
   [ -f "$conf" ] && [ -r "$conf" ] || die "cannot read $conf"
+  # A key line in another form (export, indented, KEY: value) would be skipped here but read by compose and the
+  # admin page, so the firewall and the page would disagree: refuse it.
+  n=$(awk '/RAKIT_EGRESS_(ALLOW|DNS|INTERNET)/ && !/^[ \t]*#/ && !/^RAKIT_EGRESS_(ALLOW|DNS|INTERNET)=/ { print NR; exit }' "$conf")
+  [ -z "$n" ] || die "$conf line $n: write RAKIT_EGRESS_* as KEY=value at the start of a line (no export, indent or colon)"
   for key in ALLOW DNS INTERNET; do
     line=$(grep "^RAKIT_EGRESS_$key=" "$conf" | tail -n 1) || line=
     [ -n "$line" ] || continue
@@ -57,7 +62,7 @@ if [ -n "$conf" ] && [ -e "$conf" ]; then
 fi
 
 mode=${RAKIT_EGRESS_INTERNET:-on}
-proxy_url= proxy=
+proxy_url= proxy_ips= proxy_port=
 case $mode in
   on | off) ;;
   proxy:*)
@@ -72,16 +77,17 @@ case $mode in
     hostport=${hostport%/}
     case $hostport in *:*) ;; *) die "RAKIT_EGRESS_INTERNET proxy URL '$proxy_url' needs a port" ;; esac
     host=${hostport%:*}
+    proxy_port=${hostport##*:}
     case $host in '' | *[!A-Za-z0-9.-]*) die "RAKIT_EGRESS_INTERNET proxy URL '$proxy_url' has an invalid host" ;; esac
+    proxy_ips=$host
     case $host in
       *[!0-9.]*)
-        # Resolved on every run (the firewall timer runs each minute), so a moving proxy IP is followed.
-        ip=$(getent ahostsv4 "$host" 2>/dev/null | awk 'NR == 1 { print $1 }') || ip=
-        [ -n "$ip" ] || die "RAKIT_EGRESS_INTERNET proxy host '$host' cannot be resolved"
-        host=$ip
+        # Resolved on every run (the firewall timer runs each minute), so a moving proxy IP is followed. Every A
+        # record is allowed: clients may connect to any of them.
+        proxy_ips=$(getent ahostsv4 "$host" 2>/dev/null | awk '!s[$1]++ { print $1 }') || proxy_ips=
+        [ -n "$proxy_ips" ] || die "RAKIT_EGRESS_INTERNET proxy host '$host' cannot be resolved"
         ;;
     esac
-    proxy="$host:${hostport##*:}"
     ;;
   *) die "RAKIT_EGRESS_INTERNET must be on, off or proxy:<url> (got '${mode%%:*}')" ;;
 esac
@@ -102,7 +108,8 @@ fi
 
 # All address checks and CIDR math in one place. Output: `dns <ip>...`, `allow <cidr> <port|->`, `bridge <cidr>`,
 # `proxy <ip> <port>`.
-norm=$(ALLOW=${RAKIT_EGRESS_ALLOW:-} DNS=${RAKIT_EGRESS_DNS:-} BRIDGES=$bridges_in PROXY=$proxy NEVER=$NEVER NEVER_DNS=$NEVER_DNS awk '
+norm=$(ALLOW=${RAKIT_EGRESS_ALLOW:-} DNS=${RAKIT_EGRESS_DNS:-} BRIDGES=$bridges_in PROXY_IPS=$proxy_ips \
+  PROXY_PORT=$proxy_port NEVER=$NEVER NEVER_DNS=$NEVER_DNS awk '
   function fail(msg) { printf "egress: %s\n", msg > "/dev/stderr"; exit 2 }
   function ip2n(s,   o, i, v) {
     if (s !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) return -1
@@ -152,7 +159,7 @@ norm=$(ALLOW=${RAKIT_EGRESS_ALLOW:-} DNS=${RAKIT_EGRESS_DNS:-} BRIDGES=$bridges_
       if ((err = cidr(hp[1])) != "") fail(where " " err)
       if (PFX < 8) fail(where ": prefix /" PFX " is shorter than /8")
       if ((hit = touches(NET, PFX, ENVIRON["NEVER"])) != "") fail(where " touches " hit ", which is never allowed")
-      print "allow " n2ip(NET) "/" PFX " " port
+      if (!seen["allow " NET "/" PFX " " port]++) print "allow " n2ip(NET) "/" PFX " " port
     }
 
     n = split(ENVIRON["BRIDGES"], t, /[ ,\t\n]+/)
@@ -161,13 +168,14 @@ norm=$(ALLOW=${RAKIT_EGRESS_ALLOW:-} DNS=${RAKIT_EGRESS_DNS:-} BRIDGES=$bridges_
       print "bridge " n2ip(NET) "/" PFX
     }
 
-    if (ENVIRON["PROXY"] != "") {
-      split(ENVIRON["PROXY"], hp, ":")
-      where = "RAKIT_EGRESS_INTERNET proxy " ENVIRON["PROXY"]
-      if (badport(hp[2])) fail(where ": port must be 1-65535")
-      if ((err = cidr(hp[1])) != "") fail(where " " err)
+    port = ENVIRON["PROXY_PORT"]
+    n = split(ENVIRON["PROXY_IPS"], t, /[ \t\n]+/)
+    for (i = 1; i <= n; i++) if (t[i] != "") {
+      where = "RAKIT_EGRESS_INTERNET proxy " t[i] ":" port
+      if (badport(port)) fail(where ": port must be 1-65535")
+      if ((err = cidr(t[i])) != "") fail(where " " err)
       if ((hit = touches(NET, 32, ENVIRON["NEVER"])) != "") fail(where " touches " hit ", which is never allowed")
-      print "proxy " n2ip(NET) " " hp[2] + 0
+      if (!seen["proxy " NET]++) print "proxy " n2ip(NET) " " port + 0
     }
   }') || exit 2
 
@@ -175,7 +183,7 @@ field() { printf '%s\n' "$norm" | sed -n "s/^$1 //p"; }
 dns=$(field dns)
 allows=$(field allow)
 bridges=$(field bridge)
-proxy=$(field proxy)
+proxy=$(field proxy)   # one `<ip> <port>` line per proxy address
 [ "$mode" = on ] || [ -n "$dns" ] || die "RAKIT_EGRESS_INTERNET=$mode needs RAKIT_EGRESS_DNS (sandboxes could not resolve names)"
 
 # Runs $1 (a renderer taking a rule tail) once per allowlist entry.
@@ -188,7 +196,11 @@ each_allow() {
 
 case $cmd in
   check)
-    if [ "$mode" = proxy ]; then echo "internet proxy $proxy $proxy_url"; else echo "internet $mode"; fi
+    if [ "$mode" = proxy ]; then
+      printf '%s\n' "$proxy" | awk -v url="$proxy_url" '{ ips = ips (NR > 1 ? "," : "") $1; port = $2 } END { print "internet proxy " ips " " port " " url }'
+    else
+      echo "internet $mode"
+    fi
     [ -z "$dns" ] || echo "dns $dns"
     printf '%s\n' "$allows" | sed '/^$/d; s/^/allow /'
     ;;
@@ -214,7 +226,7 @@ case $cmd in
       if [ "$2" = accept ]; then echo "$pre ip daddr $1 accept"; else echo "$pre ip daddr $1 meta l4proto { tcp, udp } th dport $2 accept"; fi
     }
     each_allow nft_allow
-    [ -z "$proxy" ] || echo "$pre ip daddr ${proxy% *} tcp dport ${proxy#* } accept"
+    printf '%s\n' "$proxy" | while read -r ip port; do [ -z "$ip" ] || echo "$pre ip daddr $ip tcp dport $port accept"; done
     echo "$pre ip daddr { $BLOCKED4 } $final"
     [ "$cmd" = nft-kata ] || echo "$pre ip6 daddr { $BLOCKED6 } reject"
     [ "$mode" = on ] || echo "$pre $final"
@@ -227,7 +239,7 @@ case $cmd in
     for b in $bridges; do rich -20 "$b" reject; done
     for d in $dns; do ports "$d" 53; done
     each_allow fw_allow
-    [ -z "$proxy" ] || rich -10 "${proxy% *}" "port port=\"${proxy#* }\" protocol=\"tcp\" accept"
+    printf '%s\n' "$proxy" | while read -r ip port; do [ -z "$ip" ] || rich -10 "$ip" "port port=\"$port\" protocol=\"tcp\" accept"; done
     # Priority 0 is firewalld's default and is left out, as firewalld itself prints these rules.
     for net in $(echo "$BLOCKED4" | tr -d ,); do echo "rule family=\"ipv4\" destination address=\"$net\" reject"; done
     if [ "$mode" = on ]; then echo 'target ACCEPT'; else echo 'target REJECT'; fi

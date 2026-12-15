@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,7 +54,6 @@ const probe = (script: string, input?: string) =>
   spawnSync('sh', ['-c', script], { input, encoding: 'utf8' }).status === 0;
 
 const hasNft = probe('nft -c -f -', 'table inet egress_probe {}\n');
-const hasGetent = probe('command -v getent');
 
 describe('egress-rules.sh', () => {
   it.each(cases)('check: $name', ({ env, valid, check, error }) => {
@@ -266,14 +265,59 @@ describe('egress-rules.sh', () => {
     }
   });
 
-  it.runIf(hasGetent)('proxy with a host name that does not exist = invalid', () => {
-    const r = run(['check'], {
-      RAKIT_EGRESS_INTERNET: 'proxy:http://tidak-ada.invalid:3128',
-      RAKIT_EGRESS_DNS: '10.0.0.2',
+  describe('proxy host name (fake getent on PATH)', () => {
+    // getent ahostsv4 prints each address three times (STREAM, DGRAM, RAW).
+    const withGetent = (body: string) => {
+      const bin = mkdtempSync(join(tmpdir(), 'egress-getent-'));
+      writeFileSync(join(bin, 'getent'), `#!/bin/sh\n[ "$1" = ahostsv4 ] || exit 9\n${body}\n`);
+      chmodSync(join(bin, 'getent'), 0o755);
+
+      return {
+        PATH: `${bin}:${process.env.PATH}`,
+        RAKIT_EGRESS_INTERNET: 'proxy:http://proxy.example:3128',
+        RAKIT_EGRESS_DNS: '10.0.0.2',
+      };
+    };
+    const answer = (...ips: string[]) =>
+      ips.flatMap((ip) => ['STREAM proxy.example', 'DGRAM', 'RAW'].map((t) => `echo "${ip}  ${t}"`)).join('\n');
+
+    it('every A record is allowed, once each, by all renderers', () => {
+      const env = withGetent(answer('10.0.0.9', '10.0.0.10'));
+
+      expect(lines(['check'], env)[0]).toBe('internet proxy 10.0.0.9,10.0.0.10 3128 http://proxy.example:3128');
+
+      for (const [cmd, pre] of [
+        [['nft-runc', '990'], 'meta skuid 990 '],
+        [['nft-kata', SPACE], `ip saddr ${SPACE} `],
+      ] as const) {
+        const out = lines([...cmd], env);
+        expect(out.filter((l) => l.includes('tcp dport 3128 accept'))).toEqual([
+          `${pre}ip daddr 10.0.0.9 tcp dport 3128 accept`,
+          `${pre}ip daddr 10.0.0.10 tcp dport 3128 accept`,
+        ]);
+      }
+
+      expect(lines(['firewalld'], env).filter((l) => l.includes('port="3128"'))).toEqual([
+        'rule priority="-10" family="ipv4" destination address="10.0.0.9" port port="3128" protocol="tcp" accept',
+        'rule priority="-10" family="ipv4" destination address="10.0.0.10" port port="3128" protocol="tcp" accept',
+      ]);
     });
-    expect(r.status).toBe(2);
-    expect(r.stdout).toBe('');
-    expect(r.stderr).toContain('tidak-ada.invalid');
+
+    it('any A record in a never-allowed range makes the configuration invalid', () => {
+      const r = run(['check'], withGetent(answer('10.0.0.9', '169.254.169.254')));
+
+      expect(r.status).toBe(2);
+      expect(r.stdout).toBe('');
+      expect(r.stderr).toContain('169.254.169.254');
+    });
+
+    it('a name that does not resolve is invalid', () => {
+      const r = run(['check'], withGetent('exit 2'));
+
+      expect(r.status).toBe(2);
+      expect(r.stdout).toBe('');
+      expect(r.stderr).toContain('proxy.example');
+    });
   });
 });
 
@@ -409,6 +453,41 @@ describe('egress.env file (RAKIT_EGRESS_FILE)', () => {
     expect(r.status).toBe(2);
     expect(r.stdout).toBe('');
     expect(r.stderr).toContain('locked.env');
+  });
+
+  it.each([
+    ['an export line', 'export RAKIT_EGRESS_INTERNET=off'],
+    ['an indented key', '  RAKIT_EGRESS_INTERNET=off'],
+    ['a KEY: value line', 'RAKIT_EGRESS_INTERNET: off'],
+  ])('%s is invalid configuration naming the line, never ignored', (_, line) => {
+    const f = conf(`# RAKIT_EGRESS_INTERNET=off in a comment is fine\n${line}\n`, 'odd.env');
+
+    for (const cmd of [['check'], ['nft-runc', '990'], ['nft-kata', SPACE], ['firewalld']]) {
+      const r = run(cmd, { RAKIT_EGRESS_FILE: f, RAKIT_EGRESS_DNS: '10.0.0.2' });
+      expect(r.status).toBe(2);
+      expect(r.stdout).toBe('');
+      expect(r.stderr).toContain('line 2');
+      expect(r.stderr.trim().split('\n')).toHaveLength(1);
+    }
+  });
+
+  it('comment lines that mention a key are ignored', () => {
+    const f = conf(
+      '  # export RAKIT_EGRESS_INTERNET=off\n#RAKIT_EGRESS_DNS: x\nRAKIT_EGRESS_ALLOW=10.20.5.7\n',
+      'c.env',
+    );
+    expect(lines(['check'], { RAKIT_EGRESS_FILE: f })).toEqual(['internet on', 'allow 10.20.5.7/32 -']);
+  });
+
+  it('a dangling symlink at the config path is invalid configuration', () => {
+    const link = join(dir, 'dangling.env');
+    symlinkSync(join(dir, 'no-such-target.env'), link);
+
+    const r = run(['nft-runc', '990'], { RAKIT_EGRESS_FILE: link });
+
+    expect(r.status).toBe(2);
+    expect(r.stdout).toBe('');
+    expect(r.stderr).toContain('dangling.env');
   });
 
   it('the firewall unit has no EnvironmentFile and starts through env -i', () => {
