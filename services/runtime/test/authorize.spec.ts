@@ -37,6 +37,20 @@ describe('authorize client', () => {
     });
   });
 
+  it('fresh skips a cached grant and returns the new answer', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ access: 'write', quotaOwner: 'u1', retain: true }), { status: 200 }),
+    );
+    expect((await ask(q, 'read')).access).toBe('write');
+    expect((await ask(q, 'read')).access).toBe('write');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    expect((await ask(q, 'read', { fresh: true })).access).toBe('read');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect((await ask(q, 'read')).access).toBe('read');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('asks again after 5 seconds when the cached answer does not meet the need', async () => {
     await ask(q, 'read');
     clock += 4_000;

@@ -607,6 +607,7 @@ describe('runtime server', () => {
     authorize.mockResolvedValue(R);
 
     expect(await new Promise((r) => socket.on('close', (code) => r(code)))).toBe(1008);
+    expect(authorize).toHaveBeenCalledWith({ subject: 'robby', sandboxId: HEX }, 'write', { fresh: true });
   });
 
   it('keeps an events socket open while read access holds, and closes it when revoked', async () => {
@@ -687,6 +688,30 @@ describe('runtime server', () => {
       expect(res.headers.get('set-cookie')).toBe('app=1; Path=/');
       expect(provider.connect).toHaveBeenCalledWith(HEX, 5173);
       expect(manager.touch).toHaveBeenCalledWith(HEX);
+    });
+
+    const hmr = async () =>
+      new WebSocket(`ws://${base}/hmr`, {
+        headers: { host, cookie: await cookie(), 'x-runtime-proxy-secret': SECRET },
+      });
+
+    it('refuses a preview WebSocket with 404 when the host is not authorized', async () => {
+      const c = await cookie();
+      authorize.mockImplementation(async (q) => (q.host ? NONE : W));
+      const socket = new WebSocket(`ws://${base}/hmr`, {
+        headers: { host, cookie: c, 'x-runtime-proxy-secret': SECRET },
+      });
+
+      expect(await new Promise((r) => socket.on('unexpected-response', (_q, res) => r(res.statusCode)))).toBe(404);
+    });
+
+    it('closes an open preview WebSocket within one interval after access is revoked', async () => {
+      const socket = await hmr();
+      await new Promise((r) => socket.on('open', r));
+      authorize.mockImplementation(async (q) => (q.host ? NONE : W));
+
+      await new Promise((r) => socket.on('close', r));
+      expect(authorize).toHaveBeenCalledWith({ subject: 'robby', host }, 'read', { fresh: true });
     });
 
     it('proxies WebSocket upgrades (HMR)', async () => {

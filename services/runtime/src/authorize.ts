@@ -1,7 +1,8 @@
 export type Access = 'none' | 'read' | 'write';
 export type Grant = { access: Access; quotaOwner: string | null; retain: boolean };
 export type Query = { subject?: string; sandboxId?: string; host?: string };
-export type Authorize = (query: Query, need?: 'read' | 'write') => Promise<Grant>;
+/** `fresh` skips the cache for this call (the answer still refreshes it); sockets use it to see revocations. */
+export type Authorize = (query: Query, need?: 'read' | 'write', opts?: { fresh?: boolean }) => Promise<Grant>;
 
 const RANK: Record<Access, number> = { none: 0, read: 1, write: 2 };
 const MAX_ENTRIES = 10_000;
@@ -37,9 +38,9 @@ export function createAuthorize(opts: {
   const denyTtlMs = opts.denyTtlMs ?? 5_000;
   const cache = new Map<string, { grant: Grant; at: number }>();
 
-  return async (query, need) => {
+  return async (query, need, call) => {
     const key = `${query.subject ?? ''}\0${query.sandboxId ?? query.host ?? ''}`;
-    const hit = cache.get(key);
+    const hit = call?.fresh ? undefined : cache.get(key);
 
     if (hit) {
       const age = now() - hit.at;

@@ -508,7 +508,25 @@ export function createServer(
     target: { id: string; port: number },
   ) {
     await admit(verifyClaims(cookieValue(req.headers.cookie, COOKIE), target), req.headers.host);
-    tunnelUpgrade(req, socket, head, await provider.connect(target.id, target.port), forwardedHeaders(req, target));
+    const claims = verifyClaims(cookieValue(req.headers.cookie, COOKIE), target);
+    await admit(claims, req.headers.host);
+
+    const upstream = await provider.connect(target.id, target.port);
+    tunnelUpgrade(req, socket, head, upstream, forwardedHeaders(req, target));
+
+    // A member removed from the project must not keep an open HMR/app socket.
+    const recheck = setInterval(() => {
+      options
+        .authorize({ subject: claims.owner, host: req.headers.host }, 'read', { fresh: true })
+        .then((grant) => allows(grant.access, 'read') || Promise.reject(new Error('revoked')))
+        .catch(() => {
+          socket.destroy();
+          upstream.destroy();
+        });
+    }, options.recheckMs ?? 60_000);
+    const stop = () => clearInterval(recheck);
+    socket.on('close', stop);
+    upstream.on('close', stop);
   }
 
   const wss = new WebSocketServer({ noServer: true });
@@ -889,7 +907,7 @@ export function createServer(
       // Access can be taken away while a socket is open; ask again and hang up when it no longer suffices.
       const recheck = setInterval(() => {
         options
-          .authorize({ subject, sandboxId: id }, need)
+          .authorize({ subject, sandboxId: id }, need, { fresh: true })
           .then((grant) => allows(grant.access, need) || ws.close(1008, 'access revoked'))
           .catch(() => ws.close(1008, 'access revoked'));
       }, options.recheckMs ?? 60_000);
