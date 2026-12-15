@@ -100,8 +100,17 @@ export class DockerProvider implements SandboxProvider {
     }
 
     if (!running) {
-      await container.start();
-      await this.#writeResolvConf(spec.id);
+      try {
+        await container.start();
+        await this.#writeResolvConf(spec.id);
+      } catch (error) {
+        // The volume we just created is still empty: remove it with the container, so a retry sees a new volume again.
+        if (createdVolume) {
+          await this.destroy(spec.id, { removeVolume: true }).catch(() => undefined);
+        }
+
+        throw error;
+      }
     }
 
     return { createdVolume };

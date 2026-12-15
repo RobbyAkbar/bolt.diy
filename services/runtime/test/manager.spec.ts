@@ -195,4 +195,26 @@ describe('SandboxManager', () => {
     expect(provider.destroy).not.toHaveBeenCalled();
     expect(retain).toHaveBeenCalledTimes(1);
   });
+
+  it('a throwing retain keeps that volume and the sweep still reaches the others', async () => {
+    const provider = fakeProvider();
+    const retain = vi.fn(async (id: string) => {
+      if (id === 'p1') {
+        throw new Error('app unreachable');
+      }
+
+      return false;
+    });
+    const m = new SandboxManager(provider, { ...config, maxPerUser: 5 }, now, retain);
+    await m.openById('a', 'p1');
+    await m.openById('a', 'p2');
+    clock += 31 * MIN;
+    await m.sweep();
+    clock += 31 * 24 * 60 * MIN;
+    await m.sweep();
+
+    expect(provider.destroy).toHaveBeenCalledTimes(1);
+    expect(provider.destroy).toHaveBeenCalledWith('p2', { removeVolume: true });
+    expect(m.info('p1')).toBeDefined();
+  });
 });

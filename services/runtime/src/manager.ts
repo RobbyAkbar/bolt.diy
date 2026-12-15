@@ -179,7 +179,8 @@ export class SandboxManager {
       if (entry.info.running && this.now() - entry.lastUsed > this.config.idleStopMs) {
         await this.#stop(entry);
       } else if (!entry.info.running && this.now() - (entry.stoppedAt ?? this.now()) > this.config.volumeTtlMs) {
-        if (await this.retain(entry.info.id)) {
+        // Fail closed: if the app cannot answer, keep the volume.
+        if (await this.retain(entry.info.id).catch(() => true)) {
           entry.stoppedAt = this.now();
           continue;
         }
