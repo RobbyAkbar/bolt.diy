@@ -141,7 +141,10 @@ function parse(env: NodeJS.ProcessEnv): Config | undefined {
 
 /** Resolvers for sandboxes: RUNTIME_SANDBOX_DNS (comma list) first, then a valid RAKIT_EGRESS_DNS. */
 export function sandboxDns(env: NodeJS.ProcessEnv): string[] | undefined {
-  const explicit = list(env.RUNTIME_SANDBOX_DNS, /\s*,\s*/).map((ns) => ns.trim());
+  const explicit = (env.RUNTIME_SANDBOX_DNS ?? '')
+    .split(',')
+    .map((ns) => ns.trim())
+    .filter(Boolean);
 
   if (explicit.length) {
     return explicit;

@@ -11,11 +11,12 @@ services:
       # user in X-Auth-User. A public port would let anyone forge that header.
       - '127.0.0.1:5173:5173'
     env_file:
-      - '.env'
-      - '.env.local'
       # The egress allowlist the host firewalls enforce (setup-sandbox-host.sh); the admin console shows it.
+      # First, so a stray line in it cannot override .env or .env.local.
       - path: /etc/rakit/egress.env
         required: false
+      - '.env'
+      - '.env.local'
     volumes:
       # Per-user token usage (D1, persisted by miniflare).
       - bolt-usage-d1:/app/.wrangler/state/v3/d1
@@ -142,10 +143,11 @@ services:
     # RUNTIME_PROXY_SECRET lives here, shared only with Caddy (which adds it to every request it forwards).
     # Not in .env: app-prod loads .env, and nothing running there should be able to call the service directly.
     env_file:
-      - path: .env.runtime
-        required: false
-      # Resolver and proxy for sandboxes and deployed apps (the file the host firewall reads).
+      # Resolver and proxy for sandboxes and deployed apps (the file the host firewall reads). First, so a stray
+      # line in it cannot override .env.runtime.
       - path: /etc/rakit/egress.env
+        required: false
+      - path: .env.runtime
         required: false
     volumes:
       # Never let Docker create the path: at boot it may not exist yet, and a directory there breaks the

@@ -80,4 +80,9 @@ describe('sandboxDns', () => {
     expect(sandboxDns({ RAKIT_EGRESS_DNS: '127.0.0.1' })).toBeUndefined();
     expect(sandboxDns({ RAKIT_EGRESS_DNS: '10.0.0.300' })).toBeUndefined();
   });
+
+  it('treats a whitespace-only RUNTIME_SANDBOX_DNS as unset', () => {
+    expect(sandboxDns({ RUNTIME_SANDBOX_DNS: '   ', RAKIT_EGRESS_DNS: '10.0.0.2' })).toEqual(['10.0.0.2']);
+    expect(sandboxDns({ RUNTIME_SANDBOX_DNS: ' , ' })).toBeUndefined();
+  });
 });
