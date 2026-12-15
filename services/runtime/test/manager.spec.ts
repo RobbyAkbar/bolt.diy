@@ -17,11 +17,14 @@ const config: ManagerConfig = {
 
 function fakeProvider(initial: SandboxInfo[] = []) {
   const sandboxes = new Map(initial.map((s) => [s.id, { ...s }]));
+  const volumes = new Set(initial.map((s) => s.id));
 
   return {
     sandboxes,
+    volumes,
     ensure: vi.fn(async (spec: SandboxSpec) => {
-      const createdVolume = !sandboxes.has(spec.id);
+      const createdVolume = !volumes.has(spec.id);
+      volumes.add(spec.id);
       sandboxes.set(spec.id, { id: spec.id, owner: spec.owner, chatId: spec.chatId, running: true });
 
       return { createdVolume };
@@ -29,13 +32,17 @@ function fakeProvider(initial: SandboxInfo[] = []) {
     stop: vi.fn(async (id: string) => {
       sandboxes.get(id)!.running = false;
     }),
-    destroy: vi.fn(async (id: string) => {
+    destroy: vi.fn(async (id: string, opts?: { removeVolume?: boolean }) => {
       sandboxes.delete(id);
+
+      if (opts?.removeVolume) {
+        volumes.delete(id);
+      }
     }),
     exec: vi.fn(),
     connect: vi.fn(),
     list: vi.fn(async () => [...sandboxes.values()].map((s) => ({ ...s }))),
-  } satisfies SandboxProvider & { sandboxes: Map<string, SandboxInfo> };
+  } satisfies SandboxProvider & { sandboxes: Map<string, SandboxInfo>; volumes: Set<string> };
 }
 
 describe('SandboxManager', () => {
@@ -170,11 +177,12 @@ describe('SandboxManager', () => {
     expect(provider.stop).toHaveBeenCalledWith('p1');
   });
 
-  it('sweep keeps a volume the app still wants, and asks again only after one TTL', async () => {
+  it('sweep keeps only the volume of a sandbox the app still wants: container and network are freed', async () => {
     const provider = fakeProvider();
     const retain = vi.fn(async () => true);
     const m = new SandboxManager(provider, config, now, retain);
     await m.openById('a', 'p1');
+    m.settle('p1');
     clock += 31 * MIN;
     await m.sweep();
     clock += 31 * 24 * 60 * MIN;
@@ -182,8 +190,26 @@ describe('SandboxManager', () => {
     clock += MIN;
     await m.sweep();
 
-    expect(provider.destroy).not.toHaveBeenCalled();
     expect(retain).toHaveBeenCalledTimes(1);
+    expect(provider.destroy).toHaveBeenCalledTimes(1);
+    expect(provider.destroy).toHaveBeenCalledWith('p1', { removeVolume: false });
+    expect(provider.volumes.has('p1')).toBe(true);
+    expect(m.has('p1')).toBe(false);
+
+    // Reopening recreates the container on the kept volume, which is not fresh.
+    expect(await m.openById('a', 'p1')).toEqual({ id: 'p1', workdir: '/home/project', fresh: false });
+  });
+
+  it('a kept volume that was never restored still reports fresh when reopened', async () => {
+    const provider = fakeProvider();
+    const m = new SandboxManager(provider, config, now, async () => true);
+    await m.openById('a', 'p1');
+    clock += 31 * MIN;
+    await m.sweep();
+    clock += 31 * 24 * 60 * MIN;
+    await m.sweep();
+
+    expect((await m.openById('a', 'p1')).fresh).toBe(true);
   });
 
   it('a throwing retain keeps that volume and the sweep still reaches the others', async () => {
@@ -203,8 +229,9 @@ describe('SandboxManager', () => {
     clock += 31 * 24 * 60 * MIN;
     await m.sweep();
 
-    expect(provider.destroy).toHaveBeenCalledTimes(1);
+    expect(provider.destroy).toHaveBeenCalledTimes(2);
+    expect(provider.destroy).toHaveBeenCalledWith('p1', { removeVolume: false });
     expect(provider.destroy).toHaveBeenCalledWith('p2', { removeVolume: true });
-    expect(m.info('p1')).toBeDefined();
+    expect(provider.volumes.has('p1')).toBe(true);
   });
 });
