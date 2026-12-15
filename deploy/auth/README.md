@@ -156,6 +156,109 @@ user with the IdP more often but needs a refresh token (with Dex: `offline_acces
 The scope is set under `environment:` in `docker-compose.auth.yaml`, so a value in `.env.auth` is ignored;
 override it in a third compose file as shown under "Use the corporate OIDC provider directly".
 
+## Sandbox egress allowlist
+
+By default a sandbox reaches the public internet and nothing private. `/etc/rakit/egress.env` lets the IT team
+open specific private destinations (a database, a mirror, a proxy) and close the public internet, for **all**
+sandboxes, dev environments and deployed apps alike (no per-project policy). Without the file nothing changes.
+Copy `services/runtime/host/egress.env.example` to `/etc/rakit/egress.env`:
+
+```
+RAKIT_EGRESS_ALLOW="10.20.0.0/16, 10.20.5.7:5432"   # CIDR[:port], comma and/or space separated; an IP means /32
+RAKIT_EGRESS_DNS=10.0.0.2                           # IPv4 resolvers, comma separated
+RAKIT_EGRESS_INTERNET=proxy:http://10.0.0.9:3128    # on (default) | off | proxy:http(s)://host:port
+```
+
+Format of the file (the firewall and Docker Compose read it with different parsers):
+
+- One `KEY=value` per line, only these three keys are read. No `export`, no inline comments, no multi-line
+  values; quote a value that contains spaces. A line the firewall ignores can still be read by compose, so keep it simple.
+- Compose also loads the file into `app-prod` and `runtime` (listed first, so `.env`, `.env.local` and
+  `.env.runtime` win). The admin console (`/admin/network`, read-only) shows the configuration that applies.
+- IPv4 only; IPv6 entries are invalid. An allowlist prefix shorter than `/8` is invalid, and a host-bit entry such as
+  `10.20.5.7/16` becomes `10.20.0.0/16`.
+
+### What stays closed
+
+No setting opens these:
+
+- The RakIT host itself (every address it owns and its service ports) and its container and bridge networks
+  (`docker0`, `br-*`). An allowlist range that covers them, such as `10.0.0.0/8`, does not reach them.
+- Cloud metadata and link-local addresses (`169.254.0.0/16`, `168.63.129.16`), loopback, multicast and reserved ranges.
+  Entries touching them are invalid.
+- Other private ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`) unless allowlisted.
+- One sandbox reaching another.
+
+### Internet modes
+
+- `on` (default): public internet reachable.
+- `off`: no public internet. **Requires `RAKIT_EGRESS_DNS`.**
+- `proxy:<url>`: only that proxy's `ip:port` is reachable. **Requires `RAKIT_EGRESS_DNS`.** Sandboxes and deployed
+  apps get `HTTP_PROXY`, `HTTPS_PROXY` (and lower case) and `NO_PROXY=localhost,127.0.0.1,<allowlist>`. The port is
+  required and the URL must not contain credentials (refused). A host name is resolved again every minute by the
+  firewall timer; a name that does not resolve is an invalid configuration. A proxy running on the RakIT host
+  itself cannot be used, because the host is always blocked.
+
+In `off` mode the rootless daemons still pull images and deploy builds still run `apk add`, as the sandbox/deploy
+user. Put a registry and apk mirror in `RAKIT_EGRESS_ALLOW`, or use `proxy:`; otherwise pulls and builds fail.
+
+DNS: runc sandboxes can still use the host resolver (the systemd-resolved stub `127.0.0.53` and its upstream
+resolvers), in addition to `RAKIT_EGRESS_DNS`. This is deliberate: the rootless daemon and BuildKit resolve
+through it, so image pulls and builds keep working. It opens no extra network reach.
+
+### Invalid configuration fails closed
+
+A typo (`10.20.5.7/33`), `proxy:` without a port, `off` without DNS, or an unresolvable proxy host never opens
+anything: sandboxes lose **all** egress, the firewall unit appears in `systemctl --failed`, and `/admin/network`
+shows the error and the entry. Fix the file; the next timer tick (within a minute) or a service restart applies it.
+Check a change before installing it: `egress-rules check` (prints the normalized configuration or the error).
+
+### Apply a change
+
+After editing the file, restart the firewalls and recreate the containers (from the repository root):
+
+```
+sudo systemctl restart bolt-sandbox-firewall bolt-deploy-firewall   # and bolt-vm-firewall on a Kata host
+docker compose --profile production up -d app-prod runtime
+```
+
+First install or upgrade (the generator, units and the compose change must all be new):
+
+```
+cd services/runtime/host
+sudo ./setup-sandbox-host.sh bolt-sandbox
+sudo ./setup-sandbox-host.sh bolt-deploy
+sudo ./kata/setup-kata-host.sh        # only on a Kata host
+cd ../../.. && docker compose --profile production up -d app-prod runtime
+```
+
+### Prove it works
+
+```
+sudo ./verify-sandbox-host.sh bolt-sandbox
+sudo ./verify-sandbox-host.sh bolt-deploy
+sudo ./kata/verify-kata-host.sh       # Kata host
+```
+
+They check that the host, other private addresses and metadata are blocked, and that the internet follows the
+mode. To prove an allowlisted destination connects, pass it in the caller's environment (it is not read from the
+file): `sudo RAKIT_EGRESS_VERIFY=10.20.5.7:5432 ./verify-sandbox-host.sh bolt-sandbox`.
+
+### One-time checks on Linux
+
+The generator tests that need `nft` and `getent` only run on Linux with privileges:
+
+```
+cd services/runtime && sudo npx vitest --run test/egress-rules.spec.ts
+```
+
+On a Kata host, run `sudo systemctl start bolt-vm-firewall` twice: the second run must not reload firewalld.
+Then the firewalld rules must match the generator exactly (empty output):
+
+```
+diff <(egress-rules firewalld | grep ^rule | sort) <(firewall-cmd --permanent --policy=bolt-vm-egress --list-rich-rules | sort)
+```
+
 ## Security notes
 
 - Only verified emails: never set `insecure_oidc_allow_unverified_email`
