@@ -29,6 +29,7 @@ import { runtime } from '~/lib/runtime-adapter';
 import { needsFreshPage, page, runtimeKind, withActiveRuntime } from '~/lib/runtime-adapter/choice';
 import type { FileMap } from '~/lib/stores/files';
 import { logStore } from '~/lib/stores/logs'; // Import logStore
+import { enterProject, leaveProject } from '~/lib/stores/project';
 import { workbenchStore } from '~/lib/stores/workbench';
 import type { ContextAnnotation } from '~/types/context';
 import { WORK_DIR } from '~/utils/constants';
@@ -41,6 +42,8 @@ export interface ChatHistoryItem {
   messages: UIMessage[];
   timestamp: string;
   metadata?: IChatMetadata;
+  projectId?: string;
+  authorId?: string;
 }
 
 const persistenceEnabled = !import.meta.env.VITE_DISABLE_PERSISTENCE;
@@ -234,6 +237,10 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
             // Before any files are restored: the Remote runtime finds this project's sandbox through its metadata.
             chatMetadata.set(storedMessages.metadata);
+
+            if (isServerHistory(db) && storedMessages.projectId) {
+              await enterProject(storedMessages.projectId, storedMessages.authorId);
+            }
 
             /*
              * Emptied before anything of the incoming chat is written, so the
@@ -472,6 +479,14 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
         setReady(true);
 
         return cleanup;
+      }
+
+      const projectParam = searchParams.get('project');
+
+      if (db && isServerHistory(db) && projectParam) {
+        void enterProject(projectParam).catch((error) => logStore.logError('Failed to open the project', error));
+      } else {
+        leaveProject();
       }
 
       // Clean reset when switching to a fresh chat (e.g., /)

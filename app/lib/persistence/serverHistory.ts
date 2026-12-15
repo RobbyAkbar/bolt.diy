@@ -113,6 +113,7 @@ export async function createChat(input: {
   metadata?: IChatMetadata;
   timestamp?: string;
   importKey?: string;
+  projectId?: string;
 }): Promise<ServerChat> {
   const { messages, ...meta } = input;
   const post = async () => send('/api/history', await multipartInit('POST', meta, messages));

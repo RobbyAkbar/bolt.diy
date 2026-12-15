@@ -16,6 +16,7 @@ import { getChatRequestFiles } from '~/lib/common/chatRequestFiles';
 import { STARTER_BUILD_FLAG } from '~/lib/common/starterBuild';
 import { useMessageParser, usePromptEnhancer, useShortcuts } from '~/lib/hooks';
 import { useSettings } from '~/lib/hooks/useSettings';
+import { t } from '~/lib/i18n';
 import { description, useChatHistory } from '~/lib/persistence';
 import {
   createMessage,
@@ -39,6 +40,7 @@ import { defaultSelection, orgProviderList, useLlmPolicy } from '~/lib/stores/ll
 import { logStore } from '~/lib/stores/logs';
 import { useMCPStore } from '~/lib/stores/mcp';
 import { usePluginStore } from '~/lib/stores/plugins';
+import { currentProject, sendBlock } from '~/lib/stores/project';
 import { streamingState } from '~/lib/stores/streaming';
 import { supabaseConnection } from '~/lib/stores/supabase';
 import { clearTerminalContext, terminalContextAttachments } from '~/lib/stores/terminalContext';
@@ -296,6 +298,7 @@ export const ChatImpl = memo(
       connectorEnabled: mcpSettings.connectorEnabled,
       toolEnabled: mcpSettings.toolEnabled,
       plugins: activePlugins,
+      projectId: currentProject.get()?.id,
     };
 
     const requestSettingsRef = useRef(requestSettings);
@@ -1011,6 +1014,13 @@ export const ChatImpl = memo(
     };
 
     const sendMessage = async (_event: React.UIEvent, messageInput?: string) => {
+      const blocked = sendBlock(chatMode);
+
+      if (blocked) {
+        toast.info(t(blocked));
+        return;
+      }
+
       const messageContent = messageInput || input;
 
       if (!messageContent?.trim() && uploadedFiles.length === 0 && terminalContexts.length === 0) {

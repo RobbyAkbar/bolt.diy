@@ -315,6 +315,37 @@ describe('server create', () => {
   });
 });
 
+describe('server create with a project', () => {
+  it('createChat forwards projectId in the meta part', async () => {
+    const s = await fresh();
+    fetchMock.mockResolvedValueOnce(json({ ...summary(1), projectId: 'p1', authorId: 'u1' }));
+
+    const created = await s.createChat({ messages: [], projectId: 'p1' });
+    const { meta } = await decode('/api/history', fetchMock.mock.calls[0][1]);
+
+    expect(meta.projectId).toBe('p1');
+    expect(created.projectId).toBe('p1');
+  });
+
+  it('createChatWithNextId in an open project creates the thread there and enters the project', async () => {
+    const { db, server } = await load();
+    const { currentProject } = await import('~/lib/stores/project');
+    currentProject.set({ id: 'p1', held: true } as any);
+
+    fetchMock.mockImplementation(async (url: string) =>
+      url === '/api/history'
+        ? json({ ...summary(1), projectId: 'p1' })
+        : json({ id: 'p1', slug: 'p1', name: 'P', role: 'viewer', lease: null }),
+    );
+
+    await db.createChatWithNextId(server, [], 'c1');
+
+    const { meta } = await decode('/api/history', fetchMock.mock.calls[0][1]);
+    expect(meta.projectId).toBe('p1');
+    expect(fetchMock.mock.calls.map(([u]) => u)).toContain('/api/projects/p1');
+  });
+});
+
 describe('server snapshots', () => {
   it('setSnapshot then getSnapshot roundtrips through gzip', async () => {
     const { db, server } = await load();

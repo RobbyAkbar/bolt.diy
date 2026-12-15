@@ -120,4 +120,8 @@ export const en: Record<string, string> = {
   'admin.llm.saveQuota': 'Save quota of {who}',
   'admin.llm.deleteQuota': 'Delete quota of {who}',
   'admin.llm.addQuota': 'Add quota',
+  'project.lease.takenOver': '{name} took over the workspace. Reloading as read-only.',
+  'project.lease.busy': '{name} is working in this workspace.',
+  'project.thread.notAuthor': 'This thread belongs to someone else. Start a new thread to write.',
+  'project.readonly.send': 'The workspace is read-only. Start editing before building.',
 };

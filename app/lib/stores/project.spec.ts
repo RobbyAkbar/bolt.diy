@@ -1,0 +1,191 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const toast = vi.hoisted(() => ({ error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
+vi.mock('react-toastify', () => ({ toast }));
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+const view = (over: Record<string, unknown> = {}) => ({
+  id: 'p1',
+  slug: 'p1',
+  name: 'P',
+  description: null,
+  sandboxId: 's',
+  role: 'editor',
+  lease: null,
+  archivedAt: null,
+  updatedAt: '2026-12-15T00:00:00.000Z',
+  ...over,
+});
+
+let projectAnswer: Record<string, unknown>;
+let leaseAnswer: unknown;
+let leaseFails: boolean;
+let leaseStatus: number;
+
+const fetchMock = vi.fn();
+
+const posted = (url: string) =>
+  fetchMock.mock.calls.filter(([u]) => u === url).map(([, init]) => JSON.parse((init as RequestInit).body as string));
+
+async function load() {
+  vi.resetModules();
+
+  const project = await import('./project');
+  const { sessionStore } = await import('./session');
+  const { page } = await import('~/lib/runtime-adapter/choice');
+  sessionStore.set({ status: 'ready', me: { userId: 'me', name: 'Me' } as any });
+  vi.spyOn(page, 'reload').mockImplementation(() => undefined);
+
+  return { ...project, page };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  projectAnswer = view();
+  leaseAnswer = { held: true, lease: { userId: 'me', name: 'Me', expiresAt: 'x' } };
+  leaseFails = false;
+  leaseStatus = 200;
+  Object.values(toast).forEach((fn) => fn.mockReset());
+  fetchMock.mockReset();
+  fetchMock.mockImplementation(async (url: string) => {
+    if (String(url).endsWith('/lease')) {
+      if (leaseFails) {
+        throw new Error('offline');
+      }
+
+      return leaseStatus === 200 ? json(leaseAnswer) : json({ error: 'busy' }, leaseStatus);
+    }
+
+    return json(projectAnswer);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('project session', () => {
+  it('an editor entering a project with no lease acquires it and holds it', async () => {
+    const { enterProject } = await load();
+    const p = await enterProject('p1');
+
+    expect(p.held).toBe(true);
+    expect(posted('/api/projects/p1/lease')).toEqual([{ action: 'acquire' }]);
+  });
+
+  it('a viewer never tries to acquire; entering the same project twice is one GET', async () => {
+    projectAnswer = view({ role: 'viewer' });
+
+    const { enterProject, currentProject } = await load();
+    const [a, b] = await Promise.all([enterProject('p1'), enterProject('p1')]);
+    await enterProject('p1');
+
+    expect(a).toBe(b);
+    expect(a.held).toBe(false);
+    expect(currentProject.get()!.id).toBe('p1');
+    expect(posted('/api/projects/p1/lease')).toEqual([]);
+    expect(fetchMock.mock.calls.filter(([u]) => u === '/api/projects/p1')).toHaveLength(1);
+  });
+
+  it('a lease held by someone else is not acquired', async () => {
+    projectAnswer = view({ lease: { userId: 'b', name: 'Budi', expiresAt: 'x' } });
+
+    const { enterProject } = await load();
+    const p = await enterProject('p1');
+
+    expect(p.held).toBe(false);
+    expect(posted('/api/projects/p1/lease')).toEqual([]);
+  });
+
+  it('heartbeats every 60 seconds; a lost lease warns and reloads', async () => {
+    const { enterProject, currentProject, page } = await load();
+    await enterProject('p1');
+
+    leaseAnswer = { held: false, lease: { userId: 'b', name: 'Budi', expiresAt: 'x' } };
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(posted('/api/projects/p1/lease')).toEqual([{ action: 'acquire' }]);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(posted('/api/projects/p1/lease')).toEqual([{ action: 'acquire' }, { action: 'heartbeat' }]);
+    expect(toast.warning).toHaveBeenCalledTimes(1);
+    expect(toast.warning.mock.calls[0][0]).toContain('Budi');
+    expect(page.reload).toHaveBeenCalledTimes(1);
+    expect(currentProject.get()!.held).toBe(false);
+    expect(currentProject.get()!.lease!.name).toBe('Budi');
+  });
+
+  it('a failed heartbeat leaves the state alone', async () => {
+    const { enterProject, currentProject, page } = await load();
+    await enterProject('p1');
+
+    leaseFails = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(currentProject.get()!.held).toBe(true);
+    expect(page.reload).not.toHaveBeenCalled();
+    expect(toast.warning).not.toHaveBeenCalled();
+  });
+
+  it('entering another project stops the old heartbeat; leaveProject stops it too', async () => {
+    const { enterProject, leaveProject, currentProject } = await load();
+    await enterProject('p1');
+    projectAnswer = view({ id: 'p2' });
+    await enterProject('p2');
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(posted('/api/projects/p1/lease')).toEqual([{ action: 'acquire' }]);
+    expect(posted('/api/projects/p2/lease')).toEqual([{ action: 'acquire' }, { action: 'heartbeat' }]);
+
+    leaveProject();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(posted('/api/projects/p2/lease')).toHaveLength(2);
+    expect(currentProject.get()).toBeUndefined();
+  });
+
+  it('sendBlock', async () => {
+    const { enterProject, sendBlock, threadAuthorId, currentProject, leaveProject } = await load();
+    await enterProject('p1', 'orang-lain');
+    expect(sendBlock('discuss')).toBe('project.thread.notAuthor');
+
+    threadAuthorId.set(undefined);
+    currentProject.set({ ...currentProject.get()!, held: false });
+    expect(sendBlock('build')).toBe('project.readonly.send');
+    expect(sendBlock('discuss')).toBeNull();
+
+    leaveProject();
+    expect(sendBlock('build')).toBeNull();
+  });
+
+  it('startEditing acquires and reloads; a refusal toasts the holder and does not reload', async () => {
+    const { enterProject, startEditing, page } = await load();
+    await enterProject('p1');
+    await startEditing();
+    expect(posted('/api/projects/p1/lease').at(-1)).toEqual({ action: 'acquire' });
+    expect(page.reload).toHaveBeenCalledTimes(1);
+
+    leaseAnswer = { held: false, lease: { userId: 'b', name: 'Budi', expiresAt: 'x' } };
+    await startEditing();
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.error.mock.calls[0][0]).toContain('Budi');
+    expect(page.reload).toHaveBeenCalledTimes(1);
+
+    leaseStatus = 409;
+    await startEditing();
+    expect(toast.error).toHaveBeenCalledTimes(2);
+    expect(page.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('takeOver posts takeover and reloads', async () => {
+    const { enterProject, takeOver, page } = await load();
+    await enterProject('p1');
+    await takeOver();
+
+    expect(posted('/api/projects/p1/lease').at(-1)).toEqual({ action: 'takeover' });
+    expect(page.reload).toHaveBeenCalledTimes(1);
+  });
+});

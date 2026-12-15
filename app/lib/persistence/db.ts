@@ -4,6 +4,7 @@ import { migrateLegacyMessages } from './messageMigration';
 import * as server from './serverHistory';
 import type { Snapshot } from './types'; // Import Snapshot type
 import type { ChatHistoryItem } from './useChatHistory';
+import { currentProject, enterProject } from '~/lib/stores/project';
 import { createScopedLogger } from '~/utils/logger';
 
 export interface IChatMetadata {
@@ -293,7 +294,20 @@ export async function createChatWithNextId(
 ): Promise<{ id: string; urlId?: string }> {
   if (isServerHistory(db)) {
     // The server allocates the id and always makes the urlId unique.
-    const { id, urlId: finalUrlId } = await server.createChat({ messages, urlId, description, metadata });
+    const created = await server.createChat({
+      messages,
+      urlId,
+      description,
+      metadata,
+      projectId: currentProject.get()?.id,
+    });
+
+    const { id, urlId: finalUrlId } = created;
+
+    if (created.projectId) {
+      await enterProject(created.projectId);
+    }
+
     return { id, urlId: finalUrlId };
   }
 

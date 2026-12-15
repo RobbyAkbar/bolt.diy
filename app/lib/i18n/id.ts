@@ -121,4 +121,8 @@ export const id: Record<string, string> = {
   'admin.llm.saveQuota': 'Simpan kuota {who}',
   'admin.llm.deleteQuota': 'Hapus kuota {who}',
   'admin.llm.addQuota': 'Tambah kuota',
+  'project.lease.takenOver': 'Workspace diambil alih oleh {name}. Halaman dimuat ulang sebagai hanya-baca.',
+  'project.lease.busy': 'Workspace sedang dikerjakan {name}.',
+  'project.thread.notAuthor': 'Utas ini milik orang lain. Buat utas baru untuk menulis.',
+  'project.readonly.send': 'Workspace hanya-baca. Mulai mengedit dulu untuk membangun.',
 };
