@@ -3,6 +3,7 @@ import { motion, type Variants } from 'framer-motion';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import { HistoryItem } from './HistoryItem';
+import { ProjectList } from './ProjectList.client';
 import { binDates } from './date-binning';
 
 /*
@@ -85,6 +86,8 @@ export const Menu = () => {
   const [settingsInitialTab, setSettingsInitialTab] = useState<string | undefined>(undefined);
   const profile = useStore(profileStore);
   const { me } = useSession();
+  const projectsOn = !!me?.features.projects;
+  const [projectQuery, setProjectQuery] = useState('');
   const migrationRuns = useStore(historyMigrated);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedItems, setSelectedItems] = useState<string[]>([]);
@@ -420,20 +423,22 @@ export const Menu = () => {
                 className="flex-1 flex gap-2 items-center bg-accent-50 dark:bg-accent-500/10 text-accent-700 dark:text-accent-300 hover:bg-accent-100 dark:hover:bg-accent-500/20 rounded-lg px-4 py-2 transition-colors"
               >
                 <span className="inline-block i-ph:plus-circle h-4 w-4" />
-                <span className="text-sm font-medium">Start new chat</span>
+                <span className="text-sm font-medium">{projectsOn ? t('project.new') : 'Start new chat'}</span>
               </a>
-              <button
-                onClick={toggleSelectionMode}
-                className={classNames(
-                  'flex gap-1 items-center rounded-lg px-3 py-2 transition-colors',
-                  selectionMode
-                    ? 'bg-accent-600 dark:bg-accent-500 text-white border border-accent-700 dark:border-accent-600'
-                    : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700',
-                )}
-                aria-label={selectionMode ? 'Exit selection mode' : 'Enter selection mode'}
-              >
-                <span className={selectionMode ? 'i-ph:x h-4 w-4' : 'i-ph:check-square h-4 w-4'} />
-              </button>
+              {!projectsOn && (
+                <button
+                  onClick={toggleSelectionMode}
+                  className={classNames(
+                    'flex gap-1 items-center rounded-lg px-3 py-2 transition-colors',
+                    selectionMode
+                      ? 'bg-accent-600 dark:bg-accent-500 text-white border border-accent-700 dark:border-accent-600'
+                      : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700',
+                  )}
+                  aria-label={selectionMode ? 'Exit selection mode' : 'Enter selection mode'}
+                >
+                  <span className={selectionMode ? 'i-ph:x h-4 w-4' : 'i-ph:check-square h-4 w-4'} />
+                </button>
+              )}
             </div>
             <div className="relative w-full">
               <div className="absolute left-3 top-1/2 -translate-y-1/2">
@@ -443,13 +448,18 @@ export const Menu = () => {
                 className="w-full bg-bolt-elements-background-depth-2 relative pl-9 pr-3 py-2 rounded-lg focus:outline-none focus:ring-1 focus:ring-bolt-elements-borderColorActive/50 text-sm text-bolt-elements-textPrimary placeholder-bolt-elements-textTertiary border border-bolt-elements-borderColor"
                 type="search"
                 placeholder="Search chats..."
-                onChange={handleSearchChange}
+                onChange={(event) => {
+                  handleSearchChange(event);
+                  setProjectQuery(event.target.value);
+                }}
                 aria-label="Search chats"
               />
             </div>
           </div>
           <div className="flex items-center justify-between text-sm px-4 py-2">
-            <div className="font-medium text-gray-600 dark:text-gray-400">Your Chats</div>
+            <div className="font-medium text-gray-600 dark:text-gray-400">
+              {projectsOn ? t('project.list.title') : 'Your Chats'}
+            </div>
             {selectionMode && (
               <div className="flex items-center gap-2">
                 <Button variant="ghost" size="sm" onClick={selectAll}>
@@ -467,13 +477,14 @@ export const Menu = () => {
             )}
           </div>
           <div className="flex-1 overflow-auto modern-scrollbar px-3 pb-3">
-            {filteredList.length === 0 && (
+            {projectsOn && <ProjectList query={projectQuery} />}
+            {!projectsOn && filteredList.length === 0 && (
               <div className="px-4 text-gray-500 dark:text-gray-400 text-sm">
                 {list.length === 0 ? 'No previous conversations' : 'No matches found'}
               </div>
             )}
             <DialogRoot open={dialogContent !== null}>
-              {binDates(filteredList).map(({ category, items }) => (
+              {binDates(projectsOn ? [] : filteredList).map(({ category, items }) => (
                 <div key={category} className="mt-2 first:mt-0 space-y-1">
                   <div className="text-xs font-medium text-bolt-elements-textTertiary sticky top-0 z-1 bg-bolt-elements-background-depth-1 px-4 py-1">
                     {category}

@@ -1,0 +1,225 @@
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProjectList } from './ProjectList.client';
+import { currentProject } from '~/lib/stores/project';
+import { sessionStore } from '~/lib/stores/session';
+
+const mocks = vi.hoisted(() => ({
+  listProjects: vi.fn(),
+  listThreads: vi.fn(),
+  archiveProject: vi.fn(),
+  deleteById: vi.fn(),
+  setRuntimeChoice: vi.fn(),
+}));
+
+vi.mock('~/lib/persistence/serverProjects', () => ({
+  listProjects: mocks.listProjects,
+  listThreads: mocks.listThreads,
+  archiveProject: mocks.archiveProject,
+}));
+vi.mock('~/lib/persistence', () => ({ db: {}, deleteById: mocks.deleteById }));
+vi.mock('~/lib/runtime-adapter/choice', () => ({
+  setRuntimeChoice: mocks.setRuntimeChoice,
+  page: { reload: vi.fn() },
+}));
+
+const project = (over: Record<string, unknown> = {}) => ({
+  id: 'p1',
+  slug: 'gudang',
+  name: 'Gudang',
+  description: null,
+  sandboxId: 's1',
+  role: 'owner',
+  lease: { userId: 'u2', name: 'Budi', expiresAt: '2030-01-01T00:00:00Z' },
+  archivedAt: null,
+  updatedAt: '2026-01-01T00:00:00Z',
+  ...over,
+});
+
+const thread = (over: Record<string, unknown> = {}) => ({
+  id: 't-me',
+  urlId: 'catatan-stok',
+  description: 'Catatan stok',
+  authorId: 'me',
+  authorName: 'Saya',
+  timestamp: '2026-01-01T00:00:00Z',
+  revision: 1,
+  ...over,
+});
+
+const budi = thread({
+  id: '3f2c-id-utas-budi',
+  urlId: 'laporan',
+  description: 'Laporan',
+  authorId: 'u2',
+  authorName: 'Budi',
+});
+
+const renderList = (query = '') =>
+  render(
+    <MemoryRouter>
+      <ProjectList query={query} />
+    </MemoryRouter>,
+  );
+
+beforeEach(() => {
+  sessionStore.set({
+    status: 'ready',
+    me: {
+      userId: 'me',
+      name: 'Saya',
+      email: null,
+      role: 'developer',
+      runtimeMode: 'hybrid',
+      features: { projects: true, orgModels: false },
+      logoutUrl: null,
+    },
+  });
+  mocks.listProjects.mockResolvedValue([project(), project({ id: 'p2', name: 'Toko', lease: null })]);
+  mocks.listThreads.mockResolvedValue([thread(), budi]);
+  mocks.archiveProject.mockResolvedValue(undefined);
+  mocks.deleteById.mockResolvedValue(undefined);
+  mocks.setRuntimeChoice.mockResolvedValue(undefined);
+});
+
+afterEach(() => {
+  cleanup();
+  currentProject.set(undefined);
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+});
+
+describe('ProjectList', () => {
+  it('shows projects and who holds them', async () => {
+    renderList();
+    expect(await screen.findByText('Gudang')).toBeInTheDocument();
+    expect(screen.getByText('Sedang dikerjakan Budi')).toBeInTheDocument();
+    expect(screen.getByText('Toko')).toBeInTheDocument();
+  });
+
+  it('opening a project fetches its threads once; other people threads link by id and show the author', async () => {
+    renderList();
+
+    const toggle = await screen.findByRole('button', { name: 'Gudang' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(toggle);
+    await userEvent.click(toggle);
+
+    expect(await screen.findByRole('link', { name: /Catatan stok/ })).toHaveAttribute('href', '/chat/catatan-stok');
+    expect(screen.getByRole('link', { name: /Laporan.*Budi/ })).toHaveAttribute('href', '/chat/3f2c-id-utas-budi');
+    expect(mocks.listThreads).toHaveBeenCalledTimes(1);
+    expect(mocks.listThreads).toHaveBeenCalledWith('p1');
+  });
+
+  it('opens the active project by itself', async () => {
+    currentProject.set({ ...project(), held: false } as never);
+    renderList();
+
+    expect(await screen.findByRole('link', { name: /Catatan stok/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Gudang' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('gives viewers no "Utas baru" and only owners "Arsipkan"', async () => {
+    mocks.listProjects.mockResolvedValue([
+      project({ role: 'viewer' }),
+      project({ id: 'p2', name: 'Toko', role: 'editor', lease: null }),
+    ]);
+    renderList();
+    await screen.findByText('Gudang');
+
+    expect(screen.getAllByRole('button', { name: 'Utas baru' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Arsipkan' })).toBeNull();
+  });
+
+  it('shows "Arsipkan" for an owner', async () => {
+    mocks.listProjects.mockResolvedValue([project()]);
+    renderList();
+    expect(await screen.findByRole('button', { name: 'Arsipkan' })).toBeInTheDocument();
+  });
+
+  it('archiving calls archiveProject and removes the row', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    mocks.listProjects.mockResolvedValue([project()]);
+    renderList();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Arsipkan' }));
+
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Arsipkan proyek Gudang?'));
+    expect(mocks.archiveProject).toHaveBeenCalledWith('p1');
+    await waitFor(() => expect(screen.queryByText('Gudang')).toBeNull());
+  });
+
+  it('keeps the project when the archive is not confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    mocks.listProjects.mockResolvedValue([project()]);
+    renderList();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Arsipkan' }));
+
+    expect(mocks.archiveProject).not.toHaveBeenCalled();
+    expect(screen.getByText('Gudang')).toBeInTheDocument();
+  });
+
+  it('filters projects by name', async () => {
+    renderList('gud');
+    expect(await screen.findByText('Gudang')).toBeInTheDocument();
+    expect(screen.queryByText('Toko')).toBeNull();
+  });
+
+  it('only my own threads can be deleted', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderList();
+    await userEvent.click(await screen.findByRole('button', { name: 'Gudang' }));
+    await screen.findByRole('link', { name: /Catatan stok/ });
+
+    const buttons = screen.getAllByRole('button', { name: 'Hapus utas' });
+    expect(buttons).toHaveLength(1);
+
+    await userEvent.click(buttons[0]);
+
+    expect(mocks.deleteById).toHaveBeenCalledWith({}, 't-me');
+    await waitFor(() => expect(screen.queryByRole('link', { name: /Catatan stok/ })).toBeNull());
+  });
+
+  it('a new thread picks the webcontainer runtime unless a thread of the project is remote', async () => {
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    mocks.listProjects.mockResolvedValue([project()]);
+    renderList();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Utas baru' }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/?project=p1'));
+    expect(mocks.setRuntimeChoice).toHaveBeenLastCalledWith('webcontainer');
+
+    mocks.listThreads.mockResolvedValue([thread({ metadata: { runtime: 'remote' } })]);
+    cleanup();
+    renderList();
+    await userEvent.click(await screen.findByRole('button', { name: 'Utas baru' }));
+    await waitFor(() => expect(mocks.setRuntimeChoice).toHaveBeenLastCalledWith('remote'));
+    vi.unstubAllGlobals();
+  });
+
+  it('opens the members dialog from the project menu', async () => {
+    const onOpenMembers = vi.fn();
+    mocks.listProjects.mockResolvedValue([project()]);
+    render(
+      <MemoryRouter>
+        <ProjectList query="" onOpenMembers={onOpenMembers} />
+      </MemoryRouter>,
+    );
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Anggota' }));
+    expect(onOpenMembers).toHaveBeenCalledWith(expect.objectContaining({ id: 'p1' }));
+  });
+
+  it('shows the empty state', async () => {
+    mocks.listProjects.mockResolvedValue([]);
+    renderList();
+    expect(await screen.findByText('Belum ada proyek')).toBeInTheDocument();
+  });
+});
