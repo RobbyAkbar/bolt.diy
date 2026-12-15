@@ -4,6 +4,7 @@ import { BaseChat } from '~/components/chat/BaseChat';
 import { Chat } from '~/components/chat/Chat.client';
 import { Header } from '~/components/header/Header';
 import { FirstRunOnboarding } from '~/components/onboarding/FirstRunOnboarding';
+import { WorkspaceRibbon } from '~/components/project/WorkspaceRibbon.client';
 import { AccountSettingsSync } from '~/components/settings/AccountSettingsSync';
 import BackgroundRays from '~/components/ui/BackgroundRays';
 
@@ -30,6 +31,7 @@ export default function Index() {
     <div className="flex flex-col h-full w-full bg-bolt-elements-background-depth-1">
       <BackgroundRays />
       <Header />
+      <ClientOnly>{() => <WorkspaceRibbon />}</ClientOnly>
       <ClientOnly fallback={<BaseChat />}>{() => <Chat />}</ClientOnly>
       <FirstRunOnboarding />
       <AccountSettingsSync />

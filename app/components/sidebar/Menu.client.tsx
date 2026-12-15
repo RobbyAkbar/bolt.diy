@@ -3,6 +3,7 @@ import { motion, type Variants } from 'framer-motion';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import { HistoryItem } from './HistoryItem';
+import { MembersDialog } from './MembersDialog';
 import { ProjectList } from './ProjectList.client';
 import { binDates } from './date-binning';
 
@@ -23,6 +24,7 @@ import { useSearchFilter } from '~/lib/hooks/useSearchFilter';
 import { t } from '~/lib/i18n';
 import { db, deleteById, getAll, chatId, type ChatHistoryItem, useChatHistory } from '~/lib/persistence';
 import { historyMigrated } from '~/lib/persistence/migrateToServer';
+import type { ProjectView } from '~/lib/persistence/serverProjects';
 import { DEFAULT_AVATAR, profileStore } from '~/lib/stores/profile';
 import { useSession } from '~/lib/stores/session';
 import { classNames } from '~/utils/classNames';
@@ -88,6 +90,7 @@ export const Menu = () => {
   const { me } = useSession();
   const projectsOn = !!me?.features.projects;
   const [projectQuery, setProjectQuery] = useState('');
+  const [membersOf, setMembersOf] = useState<ProjectView | null>(null);
   const migrationRuns = useStore(historyMigrated);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedItems, setSelectedItems] = useState<string[]>([]);
@@ -477,7 +480,8 @@ export const Menu = () => {
             )}
           </div>
           <div className="flex-1 overflow-auto modern-scrollbar px-3 pb-3">
-            {projectsOn && <ProjectList query={projectQuery} />}
+            {projectsOn && <ProjectList query={projectQuery} onOpenMembers={setMembersOf} />}
+            {projectsOn && <MembersDialog project={membersOf} onClose={() => setMembersOf(null)} />}
             {!projectsOn && filteredList.length === 0 && (
               <div className="px-4 text-gray-500 dark:text-gray-400 text-sm">
                 {list.length === 0 ? 'No previous conversations' : 'No matches found'}
