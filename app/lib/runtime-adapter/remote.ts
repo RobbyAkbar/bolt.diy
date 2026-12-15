@@ -29,8 +29,10 @@ const FIRST_EPHEMERAL_PORT = 32768;
 
 type Options = {
   baseUrl: string;
-  chatId: () => string | undefined;
-  onChatId: (cb: (id: string) => void) => () => void;
+
+  /** The project's sandbox id (the runtime asks the app who may open it). */
+  sandboxId: () => string | undefined;
+  onSandboxId: (cb: (id: string) => void) => () => void;
   origin?: string;
   fetch?: typeof fetch;
   WebSocket?: typeof WebSocket;
@@ -41,7 +43,7 @@ type Options = {
   onPreviewError?: (error: PreviewError) => void;
 };
 
-type Sandbox = { id: string; previewDomain: string };
+type Sandbox = { id: string; previewDomain: string; fresh?: boolean };
 type PortListener = (port: number, type: 'open' | 'close', url: string) => void;
 type ReadyListener = (port: number, url: string) => void;
 type Watcher = { options: RuntimeWatchOptions; callback: (events: RuntimeWatchEvent[]) => void };
@@ -103,9 +105,9 @@ export function createRemoteRuntime(options: Options): Runtime {
   let sandbox: Promise<Sandbox> | undefined;
   let reconnectDelay = 1000;
 
-  const waitForChatId = () =>
+  const waitForSandboxId = () =>
     new Promise<string>((resolve) => {
-      const current = options.chatId();
+      const current = options.sandboxId();
 
       if (current) {
         resolve(current);
@@ -114,7 +116,7 @@ export function createRemoteRuntime(options: Options): Runtime {
 
       let done = false;
 
-      const off = options.onChatId((id) => {
+      const off = options.onSandboxId((id) => {
         if (!done) {
           done = true;
           queueMicrotask(() => off?.());
@@ -123,15 +125,15 @@ export function createRemoteRuntime(options: Options): Runtime {
       });
     });
 
-  // Opened lazily: a new chat has no id until its first message, and the sandbox is keyed by user + chat.
+  // Opened lazily: a project's sandbox id is known only once the project is open.
   const open = () =>
     (sandbox ??= (async () => {
-      const chatId = await waitForChatId();
+      const sandboxId = await waitForSandboxId();
 
       const res = await request(`${options.baseUrl}/sandboxes`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ chatId }),
+        body: JSON.stringify({ sandboxId }),
       });
 
       if (!res.ok) {
@@ -365,7 +367,18 @@ export function createRemoteRuntime(options: Options): Runtime {
     kind: 'remote',
     workdir: WORKDIR,
     fs,
-    remote: { sandboxId: async () => (await open()).id },
+    remote: {
+      sandboxId: async () => (await open()).id,
+      fresh: async () => (await open()).fresh === true,
+      settle: async () => {
+        try {
+          const { id } = await open();
+          await request(`${options.baseUrl}/sandboxes/${id}/restored`, { method: 'POST' });
+        } catch {
+          // The marker is only an optimisation: a missed settle just means the next open reports fresh again.
+        }
+      },
+    },
     spawn: (command, args = [], opts) => run([command, ...args], opts?.terminal),
     spawnShell: (opts) => run(['bash', '-i'], opts?.terminal ?? { cols: 80, rows: 24 }, true),
     exec: (command) => run(['bash', '-lc', command]),

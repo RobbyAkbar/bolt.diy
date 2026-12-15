@@ -44,7 +44,8 @@ class FakeSocket {
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 function setup({
-  chatId = 'c1' as string | null,
+  sandboxId = '0123456789abcdef' as string | null,
+  openFresh = false,
   openStatus = 200,
   failNextFs = 0,
   visibility = () => 'visible' as DocumentVisibilityState,
@@ -62,7 +63,7 @@ function setup({
 
     if (url.pathname === '/runtime/sandboxes' && method === 'POST') {
       return openStatus === 200
-        ? json({ id: 'sb1', workdir: '/home/project', previewDomain: 'bolt.microo.dev' })
+        ? json({ id: 'sb1', workdir: '/home/project', previewDomain: 'bolt.microo.dev', fresh: openFresh })
         : json({ error: 'All 3 sandboxes are busy. Try again in a few minutes.' }, openStatus);
     }
 
@@ -97,9 +98,9 @@ function setup({
     return new Response(null, { status: 204 });
   });
 
-  let currentChatId: string | undefined = chatId ?? undefined;
+  let currentSandboxId: string | undefined = sandboxId ?? undefined;
 
-  const chatListeners = new Set<(id: string) => void>();
+  const idListeners = new Set<(id: string) => void>();
 
   const messages = new EventTarget();
   const onPreviewError = vi.fn();
@@ -109,21 +110,21 @@ function setup({
     origin: 'https://bolt.microo.dev',
     messages,
     onPreviewError,
-    chatId: () => currentChatId,
-    onChatId: (cb: (id: string) => void) => {
-      chatListeners.add(cb);
-      return () => chatListeners.delete(cb);
+    sandboxId: () => currentSandboxId,
+    onSandboxId: (cb: (id: string) => void) => {
+      idListeners.add(cb);
+      return () => idListeners.delete(cb);
     },
     fetch: fetchMock as typeof fetch,
     WebSocket: FakeSocket as unknown as typeof WebSocket,
     visibility,
   });
-  const setChatId = (id: string) => {
-    currentChatId = id;
-    chatListeners.forEach((cb) => cb(id));
+  const setSandboxId = (id: string) => {
+    currentSandboxId = id;
+    idListeners.forEach((cb) => cb(id));
   };
 
-  return { runtime, fetchMock, setChatId, messages, onPreviewError };
+  return { runtime, fetchMock, setSandboxId, messages, onPreviewError };
 }
 
 const calls = (fetchMock: ReturnType<typeof setup>['fetchMock'], method: string, path: string) =>
@@ -166,8 +167,8 @@ describe('createRemoteRuntime', () => {
     expect(await runtime.fs.readdir('.')).toEqual(['src', 'a.ts']);
   });
 
-  it('waits for a chat id before opening the sandbox, and opens it once', async () => {
-    const { runtime, fetchMock, setChatId } = setup({ chatId: null });
+  it('waits for the project sandbox id before opening the sandbox, and opens it once', async () => {
+    const { runtime, fetchMock, setSandboxId } = setup({ sandboxId: null });
 
     runtime.watchPaths({ include: ['/home/project/**'] }, () => undefined);
 
@@ -175,14 +176,38 @@ describe('createRemoteRuntime', () => {
     await flush();
     expect(fetchMock).not.toHaveBeenCalled();
 
-    setChatId('c1');
+    setSandboxId('0123456789abcdef');
     await write;
     await runtime.fs.writeFile('b.ts', 'y');
 
     const opens = calls(fetchMock, 'POST', '/runtime/sandboxes');
     expect(opens).toHaveLength(1);
-    expect(JSON.parse(String(opens[0][1]?.body))).toEqual({ chatId: 'c1' });
+    expect(JSON.parse(String(opens[0][1]?.body))).toEqual({ sandboxId: '0123456789abcdef' });
     expect(FakeSocket.all.map((s) => s.url)).toEqual(['wss://bolt.microo.dev/runtime/sandboxes/sb1/events']);
+  });
+
+  it('opens the sandbox with the id of the project', async () => {
+    const { runtime, fetchMock } = setup();
+    await runtime.fs.writeFile('a.ts', 'x');
+
+    const opens = calls(fetchMock, 'POST', '/runtime/sandboxes');
+    expect(opens).toHaveLength(1);
+    expect(String(opens[0][1]?.body)).toBe('{"sandboxId":"0123456789abcdef"}');
+  });
+
+  it('fresh() forwards the answer of the open call', async () => {
+    expect(await setup({ openFresh: true }).runtime.remote!.fresh()).toBe(true);
+    expect(await setup({ openFresh: false }).runtime.remote!.fresh()).toBe(false);
+  });
+
+  it('settle() POSTs /restored, and swallows failures', async () => {
+    const { runtime, fetchMock } = setup();
+    await runtime.remote!.settle();
+
+    expect(calls(fetchMock, 'POST', '/runtime/sandboxes/sb1/restored')).toHaveLength(1);
+
+    fetchMock.mockRejectedValue(new Error('offline'));
+    await expect(runtime.remote!.settle()).resolves.toBeUndefined();
   });
 
   it('runs exec through a WebSocket and reports output and exit code', async () => {

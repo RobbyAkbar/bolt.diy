@@ -19,13 +19,13 @@ async function pickRuntime(): Promise<Runtime> {
   }
 
   if (kind === 'remote') {
-    // Loaded lazily: useChatHistory imports this module. The sandbox key is random per project, not the chat id.
-    const { chatMetadata } = await import('~/lib/persistence/useChatHistory');
+    // Loaded lazily, like the stores that import this module.
+    const { currentProject } = await import('~/lib/stores/project');
 
     return createRemoteRuntime({
       baseUrl: '/runtime',
-      chatId: () => chatMetadata.get()?.runtimeKey,
-      onChatId: (cb) => chatMetadata.subscribe((metadata) => metadata?.runtimeKey && cb(metadata.runtimeKey)),
+      sandboxId: () => currentProject.get()?.sandboxId,
+      onSandboxId: (cb) => currentProject.subscribe((project) => project?.sandboxId && cb(project.sandboxId)),
       onPreviewError: (error) => void reportPreviewError(error),
     });
   }

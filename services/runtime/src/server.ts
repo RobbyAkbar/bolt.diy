@@ -8,6 +8,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { DeployRequestError, createDeployService, type DeployService } from './deploy-service.js';
 import { DeployTarget } from './deploy-target.js';
 import { DockerProvider } from './docker-provider.js';
+import { allows, createAuthorize, type Authorize } from './authorize.js';
 import { CapacityError, NotFoundError, SandboxManager } from './manager.js';
 import { installRunner } from './runner-install.js';
 import { resolveProjectPath } from './parse.js';
@@ -15,7 +16,7 @@ import { parsePreviewHost, signToken, verifyToken, type PreviewClaims } from './
 import type { SandboxProvider } from './provider.js';
 import { createSandboxOps, type SandboxOps } from './sandbox-ops.js';
 
-type Manager = Pick<SandboxManager, 'open' | 'get' | 'has' | 'touch' | 'stop'>;
+type Manager = Pick<SandboxManager, 'openById' | 'has' | 'touch' | 'stopById' | 'assign' | 'settle'>;
 
 export interface ServerOptions {
   proxySecret: string;
@@ -25,6 +26,12 @@ export interface ServerOptions {
   /** Pages allowed to write and open sockets (defaults to the app host the preview domain hangs off). */
   allowedOrigins: string[];
   now?: () => number;
+
+  /** Asks the app what a user may do with a sandbox or a preview host; every request goes through it. */
+  authorize: Authorize;
+
+  /** How often an open exec/events socket re-asks `authorize` (default 60s). */
+  recheckMs?: number;
 
   /** Public apps at `<name>.<appsDomain>`; both unset means deploying is off. */
   appsDomain?: string;
@@ -118,6 +125,8 @@ class HttpError extends Error {
   }
 }
 
+const SANDBOX_ID = /^[0-9a-f]{16}$/;
+const WRITE_ROUTES = new Set(['PUT /fs', 'POST /fs/mkdir', 'POST /fs/rm', 'POST /deploy', 'DELETE ', 'POST /restored']);
 const SANDBOX_ROUTE = /^\/runtime\/sandboxes\/([0-9a-z]+)(\/.*)?$/;
 const DEPLOYMENT_ROUTE = /^\/runtime\/deployments\/([a-z0-9-]+)$/;
 const CONTROL = '\u0000';
@@ -279,12 +288,23 @@ export function createServer(
     return headers;
   };
 
-  /** Claims from a link token or the cookie, valid for this host; the owner must still own the sandbox. */
-  const previewClaims = (raw: string | undefined, target: { id: string; port: number }) => {
+  /** Claims from a link token or the cookie, valid for this host. */
+  const verifyClaims = (raw: string | undefined, target: { id: string; port: number }) => {
     const claims = raw ? verifyToken(options.proxySecret, raw, now()) : undefined;
 
-    if (!claims || claims.id !== target.id || claims.port !== target.port || !manager.get(claims.owner, claims.id)) {
+    if (!claims || claims.id !== target.id || claims.port !== target.port) {
       throw new HttpError(401, 'Preview access denied');
+    }
+
+    return claims;
+  };
+
+  /** Valid claims are not enough: the owner must still be allowed to read this host. */
+  const admit = async (claims: PreviewClaims, host: string | undefined) => {
+    const grant = await options.authorize({ subject: claims.owner, host }, 'read');
+
+    if (!allows(grant.access, 'read')) {
+      throw new HttpError(404, 'Not found');
     }
 
     manager.touch(claims.id);
@@ -340,11 +360,13 @@ export function createServer(
       let claims: PreviewClaims;
 
       try {
-        claims = previewClaims(token, target);
+        claims = verifyClaims(token, target);
       } catch {
         // An old link (e.g. an iframe reload after the token expired) is fine if the cookie still is.
-        claims = previewClaims(cookie, target);
+        claims = verifyClaims(cookie, target);
       }
+
+      await admit(claims, req.headers.host);
 
       const session: PreviewClaims = { ...claims, exp: now() + COOKIE_TTL_MS };
 
@@ -357,7 +379,7 @@ export function createServer(
         .end();
     }
 
-    previewClaims(cookie, target);
+    await admit(verifyClaims(cookie, target), req.headers.host);
 
     if (url.pathname === ERROR_REPORTER_PATH) {
       return res
@@ -485,7 +507,7 @@ export function createServer(
     url: URL,
     target: { id: string; port: number },
   ) {
-    previewClaims(cookieValue(req.headers.cookie, COOKIE), target);
+    await admit(verifyClaims(cookieValue(req.headers.cookie, COOKIE), target), req.headers.host);
     tunnelUpgrade(req, socket, head, await provider.connect(target.id, target.port), forwardedHeaders(req, target));
   }
 
@@ -514,17 +536,37 @@ export function createServer(
     return user;
   };
 
-  const sandboxOf = (req: http.IncomingMessage, url: URL) => {
-    const user = userOf(req);
-    const match = SANDBOX_ROUTE.exec(url.pathname);
+  /** Asks the app; the quota follows the lease holder, and the sandbox counts as used. */
+  const grantFor = async (user: string, id: string, need: 'read' | 'write') => {
+    const grant = await options.authorize({ subject: user, sandboxId: id }, need);
 
-    if (!match || !manager.get(user, match[1])) {
+    if (grant.access === 'none') {
       throw new HttpError(404, 'Sandbox not found');
     }
 
-    manager.touch(match[1]);
+    if (!allows(grant.access, need)) {
+      throw new HttpError(403, 'Workspace is read-only');
+    }
 
-    return { user, id: match[1], rest: match[2] ?? '' };
+    manager.assign(id, grant.quotaOwner ?? user);
+    manager.touch(id);
+
+    return grant;
+  };
+
+  const sandboxOf = async (req: http.IncomingMessage, url: URL, need: (rest: string) => 'read' | 'write') => {
+    const user = userOf(req);
+    const match = SANDBOX_ROUTE.exec(url.pathname);
+
+    if (!match || !manager.has(match[1])) {
+      throw new HttpError(404, 'Sandbox not found');
+    }
+
+    const rest = match[2] ?? '';
+    const required = need(rest);
+    await grantFor(user, match[1], required);
+
+    return { user, id: match[1], rest };
   };
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
@@ -563,13 +605,19 @@ export function createServer(
 
     if (url.pathname === '/runtime/sandboxes' && req.method === 'POST') {
       const user = userOf(req);
-      const { chatId } = await json(req);
+      const { sandboxId } = await json(req);
 
-      if (typeof chatId !== 'string' || !chatId) {
-        throw new HttpError(400, 'chatId is required');
+      if (typeof sandboxId !== 'string' || !SANDBOX_ID.test(sandboxId)) {
+        throw new HttpError(400, 'sandboxId is required');
       }
 
-      const opened = await manager.open(user, chatId);
+      const grant = await options.authorize({ subject: user, sandboxId }, 'read');
+
+      if (grant.access === 'none') {
+        throw new HttpError(404, 'Sandbox not found');
+      }
+
+      const opened = await manager.openById(grant.quotaOwner ?? user, sandboxId);
       await installRunner(provider, opened.id).catch((e) =>
         console.error('[runtime] runner install', opened.id, e.message),
       );
@@ -590,7 +638,9 @@ export function createServer(
       return send(res, 204);
     }
 
-    const { user, id, rest } = sandboxOf(req, url);
+    const { user, id, rest } = await sandboxOf(req, url, (r) =>
+      WRITE_ROUTES.has(`${req.method} ${r}`) ? 'write' : 'read',
+    );
     const ops = opsFor(id);
     const route = `${req.method} ${rest}`;
 
@@ -615,7 +665,10 @@ export function createServer(
         return send(res, 200, result);
       }
       case 'DELETE ':
-        await manager.stop(user, id);
+        await manager.stopById(id);
+        return send(res, 204);
+      case 'POST /restored':
+        manager.settle(id);
         return send(res, 204);
       case 'GET /fs':
         return send(res, 200, await ops.readFile(projectPath(url.searchParams.get('path'))));
@@ -808,6 +861,54 @@ export function createServer(
     socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nConnection: close\r\n\r\n`);
   };
 
+  async function upgradeSandbox(req: http.IncomingMessage, socket: Duplex, head: Buffer, url: URL) {
+    const subject = userOf(req);
+    const match = SANDBOX_ROUTE.exec(url.pathname);
+
+    if (!match || !manager.has(match[1])) {
+      throw new HttpError(404, 'Sandbox not found');
+    }
+
+    const id = match[1];
+    const rest = match[2];
+
+    if (rest !== '/exec' && rest !== '/events') {
+      throw new HttpError(404, 'Not found');
+    }
+
+    const need = rest === '/exec' ? 'write' : 'read';
+    await grantFor(subject, id, need);
+
+    if ((sockets.get(id) ?? 0) >= limits.maxSocketsPerSandbox) {
+      throw new HttpError(429, 'Too many connections to this sandbox');
+    }
+
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      sockets.set(id, (sockets.get(id) ?? 0) + 1);
+
+      // Access can be taken away while a socket is open; ask again and hang up when it no longer suffices.
+      const recheck = setInterval(() => {
+        options
+          .authorize({ subject, sandboxId: id }, need)
+          .then((grant) => allows(grant.access, need) || ws.close(1008, 'access revoked'))
+          .catch(() => ws.close(1008, 'access revoked'));
+      }, options.recheckMs ?? 60_000);
+      ws.on('close', () => {
+        clearInterval(recheck);
+        sockets.set(id, (sockets.get(id) ?? 1) - 1);
+      });
+
+      if (rest === '/exec') {
+        onExec(ws, id, url).catch((error) => {
+          console.error('[runtime] exec', error);
+          ws.close(1011, 'exec failed');
+        });
+      } else {
+        onEvents(ws, id);
+      }
+    });
+  }
+
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url ?? '/', 'http://runtime');
 
@@ -835,29 +936,7 @@ export function createServer(
 
       assertSameOrigin(req, { upgrade: true });
 
-      const { id, rest } = sandboxOf(req, url);
-
-      if (rest !== '/exec' && rest !== '/events') {
-        throw new HttpError(404, 'Not found');
-      }
-
-      if ((sockets.get(id) ?? 0) >= limits.maxSocketsPerSandbox) {
-        throw new HttpError(429, 'Too many connections to this sandbox');
-      }
-
-      wss.handleUpgrade(req, socket, head, (ws) => {
-        sockets.set(id, (sockets.get(id) ?? 0) + 1);
-        ws.on('close', () => sockets.set(id, (sockets.get(id) ?? 1) - 1));
-
-        if (rest === '/exec') {
-          onExec(ws, id, url).catch((error) => {
-            console.error('[runtime] exec', error);
-            ws.close(1011, 'exec failed');
-          });
-        } else {
-          onEvents(ws, id);
-        }
-      });
+      upgradeSandbox(req, socket, head, url).catch((error) => refuseUpgrade(socket, error));
     } catch (error) {
       refuseUpgrade(socket, error);
     }
@@ -881,17 +960,30 @@ export async function main() {
     .filter(Boolean);
   const provider = new DockerProvider(socketPath, { ociRuntime, dns });
   console.log(`[runtime] sandboxes run on ${ociRuntime ?? 'the daemon default runtime (runc)'}`);
-  const manager = new SandboxManager(provider, {
-    image: process.env.RUNTIME_IMAGE ?? 'bolt-sandbox:latest',
-    cpus: Number(process.env.RUNTIME_CPUS ?? 1),
-    memoryMb: Number(process.env.RUNTIME_MEMORY_MB ?? 1536),
-    pids: Number(process.env.RUNTIME_PIDS ?? 512),
-    maxPerUser: Number(process.env.RUNTIME_MAX_PER_USER ?? 1),
-    maxGlobal: Number(process.env.RUNTIME_MAX_GLOBAL ?? 3),
-    idleStopMs: minutes('RUNTIME_IDLE_STOP_MIN', 30),
-    preemptIdleMs: minutes('RUNTIME_PREEMPT_IDLE_MIN', 10),
-    volumeTtlMs: minutes('RUNTIME_VOLUME_TTL_DAYS', 30) * 24 * 60,
-  });
+  const internalSecret = process.env.RAKIT_INTERNAL_SECRET;
+
+  if (!internalSecret || internalSecret.length < 32) {
+    throw new Error('RAKIT_INTERNAL_SECRET (at least 32 characters) is required');
+  }
+
+  const appUrl = process.env.RAKIT_APP_URL ?? 'http://app-prod:5173';
+  const authorize = createAuthorize({ url: `${appUrl}/api/internal/authorize`, secret: internalSecret });
+  const manager = new SandboxManager(
+    provider,
+    {
+      image: process.env.RUNTIME_IMAGE ?? 'bolt-sandbox:latest',
+      cpus: Number(process.env.RUNTIME_CPUS ?? 1),
+      memoryMb: Number(process.env.RUNTIME_MEMORY_MB ?? 1536),
+      pids: Number(process.env.RUNTIME_PIDS ?? 512),
+      maxPerUser: Number(process.env.RUNTIME_MAX_PER_USER ?? 1),
+      maxGlobal: Number(process.env.RUNTIME_MAX_GLOBAL ?? 3),
+      idleStopMs: minutes('RUNTIME_IDLE_STOP_MIN', 30),
+      preemptIdleMs: minutes('RUNTIME_PREEMPT_IDLE_MIN', 10),
+      volumeTtlMs: minutes('RUNTIME_VOLUME_TTL_DAYS', 30) * 24 * 60,
+    },
+    Date.now,
+    async (id) => (await authorize({ sandboxId: id })).retain,
+  );
   // Last line of defence: one bad request must never take down every user's terminals.
   process.on('unhandledRejection', (error) => console.error('[runtime] unhandled rejection', error));
   process.on('uncaughtException', (error) => console.error('[runtime] uncaught exception', error));
@@ -929,6 +1021,7 @@ export async function main() {
     proxySecret,
     previewDomain,
     allowedOrigins,
+    authorize,
     appsDomain: deploy ? (process.env.RUNTIME_APPS_DOMAIN ?? 'apps.microo.dev') : undefined,
     deploy,
   }).listen(port, () => console.log(`[runtime] listening on :${port}`));

@@ -46,24 +46,19 @@ describe('SandboxManager', () => {
     clock = 1_000_000;
   });
 
-  it('derives a stable id per user and chat', () => {
-    const m = new SandboxManager(fakeProvider(), config, now);
-
-    expect(m.sandboxId('robby', '1')).toBe(m.sandboxId('robby', '1'));
-    expect(m.sandboxId('robby', '1')).toMatch(/^[0-9a-f]{16}$/);
-    expect(m.sandboxId('robby', '1')).not.toBe(m.sandboxId('robby', '2'));
-    expect(m.sandboxId('robby', '1')).not.toBe(m.sandboxId('erik', '1'));
-  });
-
   it('creates the sandbox with the configured limits', async () => {
     const provider = fakeProvider();
     const m = new SandboxManager(provider, config, now);
 
-    expect(await m.open('robby', '1')).toEqual({ id: m.sandboxId('robby', '1'), workdir: '/home/project' });
+    expect(await m.openById('robby', 'sb-robby-1')).toEqual({
+      id: 'sb-robby-1',
+      workdir: '/home/project',
+      fresh: true,
+    });
     expect(provider.ensure).toHaveBeenCalledWith({
-      id: m.sandboxId('robby', '1'),
+      id: 'sb-robby-1',
       owner: 'robby',
-      chatId: '1',
+      chatId: 'sb-robby-1',
       image: 'bolt-sandbox:latest',
       cpus: 1,
       memoryBytes: 1536 * 1024 * 1024,
@@ -74,56 +69,47 @@ describe('SandboxManager', () => {
   it("stops the user's previous sandbox when they open another chat", async () => {
     const provider = fakeProvider();
     const m = new SandboxManager(provider, config, now);
-    await m.open('robby', '1');
-    await m.open('robby', '2');
+    await m.openById('robby', 'sb-robby-1');
+    await m.openById('robby', 'sb-robby-2');
 
-    expect(provider.stop).toHaveBeenCalledWith(m.sandboxId('robby', '1'));
+    expect(provider.stop).toHaveBeenCalledWith('sb-robby-1');
   });
 
   it('preempts the longest-idle sandbox when full and someone idles past the threshold', async () => {
     const provider = fakeProvider();
     const m = new SandboxManager(provider, config, now);
-    await m.open('a', '1');
+    await m.openById('a', 'sb-a-1');
     clock += 1 * MIN;
-    await m.open('b', '1');
+    await m.openById('b', 'sb-b-1');
     clock += 1 * MIN;
-    await m.open('c', '1');
+    await m.openById('c', 'sb-c-1');
     clock += 11 * MIN;
-    m.touch(m.sandboxId('c', '1'));
+    m.touch('sb-c-1');
 
-    await m.open('d', '1');
+    await m.openById('d', 'sb-d-1');
 
     expect(provider.stop).toHaveBeenCalledTimes(1);
-    expect(provider.stop).toHaveBeenCalledWith(m.sandboxId('a', '1'));
+    expect(provider.stop).toHaveBeenCalledWith('sb-a-1');
   });
 
   it('refuses with a clear message when full and everyone is active', async () => {
     const provider = fakeProvider();
     const m = new SandboxManager(provider, config, now);
-    await m.open('a', '1');
-    await m.open('b', '1');
-    await m.open('c', '1');
+    await m.openById('a', 'sb-a-1');
+    await m.openById('b', 'sb-b-1');
+    await m.openById('c', 'sb-c-1');
     clock += 5 * MIN;
 
-    await expect(m.open('d', '1')).rejects.toThrow(
+    await expect(m.openById('d', 'sb-d-1')).rejects.toThrow(
       new CapacityError('All 3 sandboxes are busy. Try again in a few minutes.'),
     );
     expect(provider.stop).not.toHaveBeenCalled();
   });
 
-  it('only reveals sandboxes to their owner', async () => {
-    const m = new SandboxManager(fakeProvider(), config, now);
-    const { id } = await m.open('robby', '1');
-
-    expect(m.get('robby', id)?.owner).toBe('robby');
-    expect(m.get('erik', id)).toBeUndefined();
-    await expect(m.stop('erik', id)).rejects.toThrow();
-  });
-
   it('sweep stops idle sandboxes and removes volumes unused for 30 days', async () => {
     const provider = fakeProvider();
     const m = new SandboxManager(provider, config, now);
-    const { id } = await m.open('robby', '1');
+    const { id } = await m.openById('robby', 'sb-robby-1');
 
     clock += 31 * MIN;
     await m.sweep();
@@ -137,7 +123,7 @@ describe('SandboxManager', () => {
   it('does not exceed the global limit when opens race', async () => {
     const provider = fakeProvider();
     const m = new SandboxManager(provider, config, now);
-    const results = await Promise.allSettled(['a', 'b', 'c', 'd'].map((u) => m.open(u, '1')));
+    const results = await Promise.allSettled(['a', 'b', 'c', 'd'].map((u) => m.openById(u, `sb-${u}-1`)));
 
     expect(provider.ensure).toHaveBeenCalledTimes(3);
     expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
@@ -158,13 +144,17 @@ describe('SandboxManager', () => {
     const m = new SandboxManager(provider, config, now);
     await m.init();
 
-    expect(m.get('robby', 'x')).toEqual({ id: 'x', owner: 'robby', chatId: '9', running: true });
+    expect(m.info('x')).toEqual({ id: 'x', owner: 'robby', chatId: '9', running: true });
   });
 
   it('openById uses the given id and reports a fresh volume until settle', async () => {
     const m = new SandboxManager(fakeProvider(), config, now);
 
-    expect(await m.openById('u1', 'aaaaaaaaaaaaaaaa')).toEqual({ id: 'aaaaaaaaaaaaaaaa', workdir: '/home/project', fresh: true });
+    expect(await m.openById('u1', 'aaaaaaaaaaaaaaaa')).toEqual({
+      id: 'aaaaaaaaaaaaaaaa',
+      workdir: '/home/project',
+      fresh: true,
+    });
     expect((await m.openById('u1', 'aaaaaaaaaaaaaaaa')).fresh).toBe(true);
     m.settle('aaaaaaaaaaaaaaaa');
     expect((await m.openById('u1', 'aaaaaaaaaaaaaaaa')).fresh).toBe(false);

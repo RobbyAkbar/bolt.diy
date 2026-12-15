@@ -2,7 +2,8 @@ import nodeHttp from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket, { WebSocketServer } from 'ws';
-import { CapacityError, NotFoundError } from '../src/manager.js';
+import type { Grant } from '../src/authorize.js';
+import { CapacityError } from '../src/manager.js';
 import type { SandboxOps } from '../src/sandbox-ops.js';
 import { signToken } from '../src/preview.js';
 import { createServer, isDockerNetwork } from '../src/server.js';
@@ -11,6 +12,11 @@ const HEX = '0123456789abcdef';
 const SECRET = 'sec';
 const ORIGIN = 'https://bolt.microo.dev';
 const RAKIT_ORIGIN = 'https://rakit.microo.dev';
+const W: Grant = { access: 'write', quotaOwner: 'u-robby', retain: true };
+const R: Grant = { access: 'read', quotaOwner: null, retain: true };
+const NONE: Grant = { access: 'none', quotaOwner: null, retain: true };
+// "Only robby may write; vera may read" mirrors the old owner rule, so the ownership tests stay as they were.
+const grantOf = async ({ subject }: { subject?: string }) => (subject === 'robby' ? W : subject === 'vera' ? R : NONE);
 
 function fakeSession() {
   let onData: (c: Uint8Array) => void = () => undefined;
@@ -35,18 +41,15 @@ describe('runtime server', () => {
   let base: string;
   let server: ReturnType<typeof createServer>;
 
+  const authorize = vi.fn(grantOf as (q: any, need?: any) => Promise<Grant>);
   const manager = {
-    open: vi.fn(async () => ({ id: 'sb1', workdir: '/home/project' })),
-    get: vi.fn((owner: string, id: string) =>
-      owner === 'robby' && (id === 'sb1' || id === HEX) ? { id, owner, chatId: '1', running: true } : undefined,
-    ),
+    openById: vi.fn(async (_owner: string, _id: string) => ({ id: 'sb1', workdir: '/home/project', fresh: false })),
+    info: vi.fn(),
     has: vi.fn((id: string) => id === 'sb1' || id === HEX),
     touch: vi.fn(),
-    stop: vi.fn(async (owner: string) => {
-      if (owner !== 'robby') {
-        throw new NotFoundError('Sandbox not found');
-      }
-    }),
+    stopById: vi.fn(async () => undefined),
+    assign: vi.fn(),
+    settle: vi.fn(),
   };
 
   const ops: SandboxOps = {
@@ -89,6 +92,7 @@ describe('runtime server', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    authorize.mockImplementation(grantOf as any);
     files.clear();
     session = fakeSession();
     target = nodeHttp.createServer((req, res) => {
@@ -110,7 +114,13 @@ describe('runtime server', () => {
       () => ops,
       provider as any,
       { maxBodyBytes: 1024, maxSocketsPerSandbox: 3 },
-      { proxySecret: SECRET, previewDomain: 'bolt.microo.dev', allowedOrigins: [ORIGIN, RAKIT_ORIGIN] },
+      {
+        proxySecret: SECRET,
+        previewDomain: 'bolt.microo.dev',
+        allowedOrigins: [ORIGIN, RAKIT_ORIGIN],
+        authorize,
+        recheckMs: 20,
+      },
     );
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     base = `127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -141,17 +151,36 @@ describe('runtime server', () => {
   });
 
   it('opens a sandbox and maps capacity errors to 503', async () => {
-    const ok = await http('/runtime/sandboxes', { method: 'POST', body: JSON.stringify({ chatId: '1' }) });
-    expect(await ok.json()).toEqual({ id: 'sb1', workdir: '/home/project', previewDomain: 'bolt.microo.dev' });
-    expect(manager.open).toHaveBeenCalledWith('robby', '1');
+    const ok = await open();
+    expect(await ok.json()).toEqual({
+      id: 'sb1',
+      workdir: '/home/project',
+      fresh: false,
+      previewDomain: 'bolt.microo.dev',
+    });
+    expect(manager.openById).toHaveBeenCalledWith('u-robby', HEX);
 
-    manager.open.mockRejectedValueOnce(new CapacityError('All 3 sandboxes are busy. Try again in a few minutes.'));
-    const busy = await http('/runtime/sandboxes', { method: 'POST', body: JSON.stringify({ chatId: '2' }) });
+    manager.openById.mockRejectedValueOnce(new CapacityError('All 3 sandboxes are busy. Try again in a few minutes.'));
+    const busy = await open();
     expect(busy.status).toBe(503);
     expect(await busy.json()).toEqual({ error: 'All 3 sandboxes are busy. Try again in a few minutes.' });
   });
 
-  const open = () => http('/runtime/sandboxes', { method: 'POST', body: JSON.stringify({ chatId: '1' }) });
+  it('refuses to open without a valid sandboxId, or for someone with no access', async () => {
+    const post = (body: unknown, user?: string) =>
+      http('/runtime/sandboxes', { method: 'POST', body: JSON.stringify(body), user });
+
+    for (const body of [{}, { sandboxId: 'nope' }, { sandboxId: HEX.toUpperCase() }, { chatId: '1' }]) {
+      const res = await post(body);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'sandboxId is required' });
+    }
+
+    expect((await post({ sandboxId: HEX }, 'erik')).status).toBe(404);
+    expect(manager.openById).not.toHaveBeenCalled();
+  });
+
+  const open = () => http('/runtime/sandboxes', { method: 'POST', body: JSON.stringify({ sandboxId: HEX }) });
 
   it('opening a sandbox installs rakit-run', async () => {
     expect((await open()).status).toBe(200);
@@ -223,13 +252,13 @@ describe('runtime server', () => {
       fetch(`http://${base}/runtime/sandboxes`, {
         method: 'POST',
         headers: { 'x-runtime-proxy-secret': SECRET, 'x-auth-user': 'robby', ...headers },
-        body: JSON.stringify({ chatId: '1' }),
+        body: JSON.stringify({ sandboxId: HEX }),
       });
 
     expect((await post({ origin: 'https://evil.com' })).status).toBe(403);
     expect((await post({})).status).toBe(403);
     expect((await post({ origin: ORIGIN })).status).toBe(200);
-    expect((await post({ origin: RAKIT_ORIGIN, 'x-auth-user': 'erik' })).status).toBe(200);
+    expect((await post({ origin: RAKIT_ORIGIN, 'x-auth-user': 'robby' })).status).toBe(200);
     // Same-origin GETs may omit Origin.
     expect(
       (
@@ -431,6 +460,7 @@ describe('runtime server', () => {
       proxySecret: SECRET,
       previewDomain: 'bolt.microo.dev',
       allowedOrigins: [ORIGIN],
+      authorize,
     });
     await new Promise<void>((r) => real.listen(0, '127.0.0.1', r));
     const port = (real.address() as AddressInfo).port;
@@ -515,6 +545,90 @@ describe('runtime server', () => {
     expect((await http(`/runtime/sandboxes/${HEX}/preview-token?port=5173`, { user: 'erik' })).status).toBe(404);
   });
 
+  const EXEC = encodeURIComponent('["bash"]');
+  const refused = (s: WebSocket) =>
+    new Promise<number>((r) => s.on('unexpected-response', (_q, res) => r(res.statusCode!)));
+
+  it('non-members get 404 on fs and exec', async () => {
+    expect((await http(`/runtime/sandboxes/${HEX}/fs?path=a`, { user: 'erik' })).status).toBe(404);
+    expect(await refused(ws(`/runtime/sandboxes/${HEX}/exec?argv=${EXEC}`, 'erik'))).toBe(404);
+  });
+
+  it('readers can read files and events but not write, exec, deploy, restore or stop', async () => {
+    expect((await http(`/runtime/sandboxes/${HEX}/fs/dir?path=.`, { user: 'vera' })).status).toBe(200);
+
+    for (const [method, path] of [
+      ['PUT', '/fs?path=a'],
+      ['POST', '/fs/mkdir'],
+      ['POST', '/fs/rm'],
+      ['POST', '/deploy'],
+      ['DELETE', ''],
+      ['POST', '/restored'],
+    ] as const) {
+      expect(
+        (await http(`/runtime/sandboxes/${HEX}${path}`, { method, body: '{}', user: 'vera' })).status,
+        `${method} ${path}`,
+      ).toBe(403);
+    }
+
+    expect(ops.writeFile).not.toHaveBeenCalled();
+    expect(manager.stopById).not.toHaveBeenCalled();
+    expect(manager.settle).not.toHaveBeenCalled();
+    expect(await refused(ws(`/runtime/sandboxes/${HEX}/exec?argv=${EXEC}`, 'vera'))).toBe(403);
+
+    const events = ws(`/runtime/sandboxes/${HEX}/events`, 'vera');
+    await new Promise((r) => events.on('open', r));
+    events.close();
+  });
+
+  it('asks authorize with the need of each route', async () => {
+    await http(`/runtime/sandboxes/${HEX}/fs/dir?path=.`);
+    expect(authorize).toHaveBeenLastCalledWith({ subject: 'robby', sandboxId: HEX }, 'read');
+    await http(`/runtime/sandboxes/${HEX}/fs/mkdir`, { method: 'POST', body: '{"path":"x"}' });
+    expect(authorize).toHaveBeenLastCalledWith({ subject: 'robby', sandboxId: HEX }, 'write');
+  });
+
+  it('quota follows the lease holder', async () => {
+    await http(`/runtime/sandboxes/${HEX}/fs/dir?path=.`);
+
+    expect(manager.assign).toHaveBeenCalledWith(HEX, 'u-robby');
+  });
+
+  it('assigns the caller when the grant names no quota owner', async () => {
+    authorize.mockResolvedValue({ access: 'write', quotaOwner: null, retain: true });
+    await http(`/runtime/sandboxes/${HEX}/fs/dir?path=.`);
+
+    expect(manager.assign).toHaveBeenCalledWith(HEX, 'robby');
+  });
+
+  it('closes an open exec socket within one interval after write access is lost', async () => {
+    const socket = ws(`/runtime/sandboxes/${HEX}/exec?argv=${EXEC}`);
+    await new Promise((r) => socket.on('open', r));
+    authorize.mockResolvedValue(R);
+
+    expect(await new Promise((r) => socket.on('close', (code) => r(code)))).toBe(1008);
+  });
+
+  it('keeps an events socket open while read access holds, and closes it when revoked', async () => {
+    const socket = ws(`/runtime/sandboxes/${HEX}/events`, 'vera');
+    await new Promise((r) => socket.on('open', r));
+    await new Promise((r) => setTimeout(r, 80));
+    expect(socket.readyState).toBe(socket.OPEN);
+
+    authorize.mockResolvedValue(NONE);
+    expect(await new Promise((r) => socket.on('close', (code) => r(code)))).toBe(1008);
+  });
+
+  it('POST /restored marks the sandbox as restored', async () => {
+    expect((await http(`/runtime/sandboxes/${HEX}/restored`, { method: 'POST' })).status).toBe(204);
+    expect(manager.settle).toHaveBeenCalledWith(HEX);
+  });
+
+  it('stops a sandbox through stopById', async () => {
+    expect((await http(`/runtime/sandboxes/${HEX}`, { method: 'DELETE' })).status).toBe(204);
+    expect(manager.stopById).toHaveBeenCalledWith(HEX);
+  });
+
   describe('preview host', () => {
     const host = `p-${HEX}-5173.bolt.microo.dev`;
     // fetch() ignores a custom Host header, so use node:http to reach the preview virtual host.
@@ -590,8 +704,21 @@ describe('runtime server', () => {
       expect((await preview('/x')).status).toBe(401);
       expect((await preview(`/__bolt_auth/${token({ exp: Date.now() - 1 })}`)).status).toBe(401);
       expect((await preview(`/__bolt_auth/${token({ port: 3000 })}`)).status).toBe(401);
-      expect((await preview(`/__bolt_auth/${token({ owner: 'erik' })}`)).status).toBe(401);
       expect((await preview('/x', { cookie: `bolt_preview=${token({ port: 3000 })}` })).status).toBe(401);
+      expect(provider.connect).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 to a valid token whose owner has no access to the host', async () => {
+      expect((await preview(`/__bolt_auth/${token({ owner: 'erik' })}`)).status).toBe(404);
+      expect(authorize).toHaveBeenCalledWith({ subject: 'erik', host }, 'read');
+      expect(provider.connect).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 once access is revoked, even with a valid cookie', async () => {
+      const c = await cookie();
+      authorize.mockImplementation(async (q) => (q.host ? NONE : W));
+
+      expect((await preview('/x', { cookie: c })).status).toBe(404);
       expect(provider.connect).not.toHaveBeenCalled();
     });
 
@@ -674,10 +801,11 @@ describe('deploy routes and app hosts', () => {
     }),
   };
   const manager = {
-    get: vi.fn((owner: string, id: string) => (owner === 'robby' && id === 'sb1' ? { id } : undefined)),
     has: vi.fn(() => true),
     touch: vi.fn(),
+    assign: vi.fn(),
   };
+  const authorize = vi.fn(grantOf as (q: any, need?: any) => Promise<Grant>);
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -692,6 +820,7 @@ describe('deploy routes and app hosts', () => {
       proxySecret: SECRET,
       previewDomain: 'bolt.microo.dev',
       allowedOrigins: [ORIGIN, RAKIT_ORIGIN],
+      authorize,
       appsDomain: 'apps.microo.dev',
       deploy,
     });

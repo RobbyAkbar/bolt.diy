@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { WORKDIR } from './parse.js';
 import type { SandboxInfo, SandboxProvider } from './provider.js';
 
@@ -44,16 +43,6 @@ export class SandboxManager {
         stoppedAt: info.running ? undefined : (info.stoppedAt ?? this.now()),
       });
     }
-  }
-
-  sandboxId(owner: string, chatId: string) {
-    return createHash('sha256').update(`${owner}\0${chatId}`).digest('hex').slice(0, 16);
-  }
-
-  async open(owner: string, chatId: string): Promise<{ id: string; workdir: typeof WORKDIR }> {
-    const { id, workdir } = await this.#enqueue(() => this.#open(owner, chatId, this.sandboxId(owner, chatId)));
-
-    return { id, workdir };
   }
 
   openById(owner: string, id: string): Promise<{ id: string; workdir: typeof WORKDIR; fresh: boolean }> {
@@ -145,12 +134,6 @@ export class SandboxManager {
     return { id, workdir: WORKDIR, fresh: this.#fresh.has(id) };
   }
 
-  get(owner: string, id: string): SandboxInfo | undefined {
-    const entry = this.#entries.get(id);
-
-    return entry?.info.owner === owner ? { ...entry.info } : undefined;
-  }
-
   /** Whether a sandbox exists at all (used to gate TLS certificates for preview hosts). */
   has(id: string) {
     return this.#entries.has(id);
@@ -162,16 +145,6 @@ export class SandboxManager {
     if (entry) {
       entry.lastUsed = this.now();
     }
-  }
-
-  async stop(owner: string, id: string) {
-    const entry = this.#entries.get(id);
-
-    if (entry?.info.owner !== owner) {
-      throw new NotFoundError('Sandbox not found');
-    }
-
-    await this.#stop(entry);
   }
 
   async sweep() {
