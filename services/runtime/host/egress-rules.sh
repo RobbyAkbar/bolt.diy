@@ -1,0 +1,205 @@
+#!/bin/sh
+# The one egress rule generator for sandboxes: the runc firewall, the Kata firewall and firewalld render from it.
+#
+#   egress-rules.sh check              normalized configuration, one item per line
+#   egress-rules.sh nft-runc <uid>     body of the `output` chain for processes of <uid>
+#   egress-rules.sh nft-kata <space>   body of the `forward` chain for sources in <space>
+#   egress-rules.sh firewalld          rich rules for policy bolt-vm-egress, then `target ACCEPT|REJECT`
+#
+# Input (normally from /etc/rakit/egress.env, see egress.env.example):
+#   RAKIT_EGRESS_ALLOW         CIDR[:port] entries, comma and/or space separated; an IP without /n is /32
+#   RAKIT_EGRESS_DNS           IPv4 resolvers, comma separated
+#   RAKIT_EGRESS_INTERNET      on | off | proxy:http(s)://host:port; empty means on
+#   RAKIT_EGRESS_RESOLV        upstream resolv.conf for runc's default DNS (default /run/systemd/resolve/resolv.conf)
+#   RAKIT_EGRESS_HOST_BRIDGES  host bridge subnets; when unset, read from /sys/class/net/*/bridge and `ip`
+#
+# Rule order: runc's 127.0.0.53:53 stub, then (1) reject the host itself and its bridge subnets, (2) allow DNS,
+# (3) allow the allowlist and the proxy, (4) reject private/CGNAT/link-local/metadata, (5) internet per mode.
+# Invalid configuration: exit 2, one line on stderr naming the entry, nothing on stdout (callers fail closed).
+set -eu
+
+BLOCKED4='0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 168.63.129.16, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4'
+BLOCKED6='::1, fc00::/7, fe80::/10'
+# Never reachable through the allowlist or a proxy, whatever the admin writes.
+NEVER='0.0.0.0/8 127.0.0.0/8 169.254.0.0/16 168.63.129.16/32 224.0.0.0/4 240.0.0.0/4'
+
+die() { printf 'egress: %s\n' "$*" >&2; exit 2; }
+usage() { die "usage: $0 check | nft-runc <uid> | nft-kata <ipv4-cidr> | firewalld"; }
+join() { printf '%s' "$*" | sed 's/ /, /g'; }
+
+cmd=${1:-}
+case $cmd in
+  check | firewalld) [ $# -eq 1 ] || usage ;;
+  nft-runc) [ $# -eq 2 ] || usage; case $2 in '' | *[!0-9]*) usage ;; esac ;;
+  nft-kata) [ $# -eq 2 ] || usage; case $2 in '' | *[!0-9./]*) usage ;; esac ;;
+  *) usage ;;
+esac
+
+mode=${RAKIT_EGRESS_INTERNET:-on}
+proxy_url= proxy=
+case $mode in
+  on | off) ;;
+  proxy:*)
+    proxy_url=${mode#proxy:}
+    mode=proxy
+    case $proxy_url in
+      *@*) die 'RAKIT_EGRESS_INTERNET: proxy URL must not contain credentials' ;;
+      http://* | https://*) ;;
+      *) die "RAKIT_EGRESS_INTERNET proxy URL '$proxy_url' must start with http:// or https://" ;;
+    esac
+    hostport=${proxy_url#*://}
+    hostport=${hostport%/}
+    case $hostport in *:*) ;; *) die "RAKIT_EGRESS_INTERNET proxy URL '$proxy_url' needs a port" ;; esac
+    host=${hostport%:*}
+    case $host in '' | *[!A-Za-z0-9.-]*) die "RAKIT_EGRESS_INTERNET proxy URL '$proxy_url' has an invalid host" ;; esac
+    case $host in
+      *[!0-9.]*)
+        # Resolved on every run (the firewall timer runs each minute), so a moving proxy IP is followed.
+        ip=$(getent ahostsv4 "$host" 2>/dev/null | awk 'NR == 1 { print $1 }') || ip=
+        [ -n "$ip" ] || die "RAKIT_EGRESS_INTERNET proxy host '$host' cannot be resolved"
+        host=$ip
+        ;;
+    esac
+    proxy="$host:${hostport##*:}"
+    ;;
+  *) die "RAKIT_EGRESS_INTERNET must be on, off or proxy:<url> (got '${mode%%:*}')" ;;
+esac
+
+if [ -n "${RAKIT_EGRESS_HOST_BRIDGES+x}" ]; then
+  bridges_in=$RAKIT_EGRESS_HOST_BRIDGES
+else
+  bridges_in=
+  for d in /sys/class/net/*/bridge; do
+    [ -d "$d" ] || continue
+    dev=${d%/bridge}
+    bridges_in="$bridges_in $(ip -4 -o addr show dev "${dev##*/}" 2>/dev/null | awk '{ print $4 }' || true)"
+  done
+fi
+
+# All address checks and CIDR math in one place. Output: `dns <ip>...`, `allow <cidr> <port|->`, `bridge <cidr>`,
+# `proxy <ip> <port>`.
+norm=$(ALLOW=${RAKIT_EGRESS_ALLOW:-} DNS=${RAKIT_EGRESS_DNS:-} BRIDGES=$bridges_in PROXY=$proxy NEVER=$NEVER awk '
+  function fail(msg) { printf "egress: %s\n", msg > "/dev/stderr"; exit 2 }
+  function ip2n(s,   o, i, v) {
+    if (s !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) return -1
+    split(s, o, ".")
+    for (i = 1; i <= 4; i++) { if (length(o[i]) > 3 || o[i] + 0 > 255) return -1; v = v * 256 + o[i] }
+    return v
+  }
+  function n2ip(v) { return sprintf("%d.%d.%d.%d", int(v / 16777216), int(v / 65536) % 256, int(v / 256) % 256, v % 256) }
+  # Sets NET and PFX (host bits cleared); returns an error text or "".
+  function cidr(s,   a, n, v) {
+    n = split(s, a, "/")
+    v = ip2n(a[1])
+    if (n > 2 || v < 0) return "is not an IPv4 address or CIDR"
+    PFX = 32
+    if (n == 2) { if (a[2] !~ /^[0-9]+$/ || a[2] + 0 > 32) return "has an invalid prefix length"; PFX = a[2] + 0 }
+    NET = v - v % 2 ^ (32 - PFX)
+    return ""
+  }
+  function never(net, pfx,   i, m) {
+    for (i = 1; i <= nn; i++) {
+      m = pfx < np[i] ? pfx : np[i]
+      if (int(net / 2 ^ (32 - m)) == int(nv[i] / 2 ^ (32 - m))) return nt[i]
+    }
+    return ""
+  }
+  function badport(p) { return p !~ /^[0-9]+$/ || p + 0 < 1 || p + 0 > 65535 }
+  BEGIN {
+    nn = split(ENVIRON["NEVER"], nt, " ")
+    for (i = 1; i <= nn; i++) { cidr(nt[i]); nv[i] = NET; np[i] = PFX }
+
+    n = split(ENVIRON["DNS"], t, /[ ,\t]+/)
+    for (i = 1; i <= n; i++) if (t[i] != "") {
+      if (ip2n(t[i]) < 0) fail("RAKIT_EGRESS_DNS entry \047" t[i] "\047 is not an IPv4 address")
+      dns = dns " " n2ip(ip2n(t[i]))
+    }
+    if (dns != "") print "dns" dns
+
+    n = split(ENVIRON["ALLOW"], t, /[ ,\t\n]+/)
+    for (i = 1; i <= n; i++) if ((e = t[i]) != "") {
+      where = "RAKIT_EGRESS_ALLOW entry \047" e "\047"
+      if (e ~ /:.*:/) fail(where " is IPv6; only IPv4 is supported")
+      port = "-"
+      if (split(e, hp, ":") == 2) { port = hp[2]; if (badport(port)) fail(where ": port must be 1-65535"); port += 0 }
+      if ((err = cidr(hp[1])) != "") fail(where " " err)
+      if (PFX < 8) fail(where ": prefix /" PFX " is shorter than /8")
+      if ((hit = never(NET, PFX)) != "") fail(where " touches " hit ", which is never allowed")
+      print "allow " n2ip(NET) "/" PFX " " port
+    }
+
+    n = split(ENVIRON["BRIDGES"], t, /[ ,\t\n]+/)
+    for (i = 1; i <= n; i++) if (t[i] != "") {
+      if ((err = cidr(t[i])) != "") fail("RAKIT_EGRESS_HOST_BRIDGES entry \047" t[i] "\047 " err)
+      print "bridge " n2ip(NET) "/" PFX
+    }
+
+    if (ENVIRON["PROXY"] != "") {
+      split(ENVIRON["PROXY"], hp, ":")
+      where = "RAKIT_EGRESS_INTERNET proxy " ENVIRON["PROXY"]
+      if (badport(hp[2])) fail(where ": port must be 1-65535")
+      if ((err = cidr(hp[1])) != "") fail(where " " err)
+      if ((hit = never(NET, 32)) != "") fail(where " touches " hit ", which is never allowed")
+      print "proxy " n2ip(NET) " " hp[2] + 0
+    }
+  }') || exit 2
+
+field() { printf '%s\n' "$norm" | sed -n "s/^$1 //p"; }
+dns=$(field dns)
+allows=$(field allow)
+bridges=$(field bridge)
+proxy=$(field proxy)
+[ "$mode" = on ] || [ -n "$dns" ] || die "RAKIT_EGRESS_INTERNET=$mode needs RAKIT_EGRESS_DNS (sandboxes could not resolve names)"
+
+# Runs $1 (a renderer taking a rule tail) once per allowlist entry.
+each_allow() {
+  printf '%s\n' "$allows" | while read -r c p; do
+    [ -n "$c" ] || continue
+    if [ "$p" = - ]; then "$1" "$c" accept; else "$1" "$c" "$p"; fi
+  done
+}
+
+case $cmd in
+  check)
+    if [ "$mode" = proxy ]; then echo "internet proxy $proxy $proxy_url"; else echo "internet $mode"; fi
+    [ -z "$dns" ] || echo "dns $dns"
+    printf '%s\n' "$allows" | sed '/^$/d; s/^/allow /'
+    ;;
+
+  nft-runc | nft-kata)
+    if [ "$cmd" = nft-runc ]; then
+      pre="meta skuid $2"
+      final=reject
+      echo "$pre ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept"
+      echo "$pre fib daddr type local reject"
+      # Without RAKIT_EGRESS_DNS: the upstream resolvers Docker reads from systemd-resolved, as before.
+      [ -n "$dns" ] || dns=$(awk '$1 == "nameserver" && $2 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print $2 }' "${RAKIT_EGRESS_RESOLV:-/run/systemd/resolve/resolv.conf}" 2>/dev/null || true)
+    else
+      pre="ip saddr $2"
+      final='reject with icmpx admin-prohibited'
+    fi
+    [ -z "$bridges" ] || echo "$pre ip daddr { $(join $bridges) } reject"
+    [ -z "$dns" ] || echo "$pre ip daddr { $(join $dns) } meta l4proto { tcp, udp } th dport 53 accept"
+    nft_allow() {
+      if [ "$2" = accept ]; then echo "$pre ip daddr $1 accept"; else echo "$pre ip daddr $1 meta l4proto { tcp, udp } th dport $2 accept"; fi
+    }
+    each_allow nft_allow
+    [ -z "$proxy" ] || echo "$pre ip daddr ${proxy% *} tcp dport ${proxy#* } accept"
+    echo "$pre ip daddr { $BLOCKED4 } $final"
+    [ "$cmd" = nft-kata ] || echo "$pre ip6 daddr { $BLOCKED6 } reject"
+    [ "$mode" = on ] || echo "$pre $final"
+    ;;
+
+  firewalld)
+    rich() { echo "rule priority=\"$1\" family=\"ipv4\" destination address=\"$2\" $3"; }
+    ports() { rich -10 "$1" "port port=\"$2\" protocol=\"tcp\" accept"; rich -10 "$1" "port port=\"$2\" protocol=\"udp\" accept"; }
+    fw_allow() { if [ "$2" = accept ]; then rich -10 "$1" accept; else ports "$1" "$2"; fi; }
+    for b in $bridges; do rich -20 "$b" reject; done
+    for d in $dns; do ports "$d" 53; done
+    each_allow fw_allow
+    [ -z "$proxy" ] || rich -10 "${proxy% *}" "port port=\"${proxy#* }\" protocol=\"tcp\" accept"
+    # Priority 0 is firewalld's default and is left out, as firewalld itself prints these rules.
+    for net in $(echo "$BLOCKED4" | tr -d ,); do echo "rule family=\"ipv4\" destination address=\"$net\" reject"; done
+    if [ "$mode" = on ]; then echo 'target ACCEPT'; else echo 'target REJECT'; fi
+    ;;
+esac

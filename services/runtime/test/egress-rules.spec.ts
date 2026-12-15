@@ -1,0 +1,221 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+const HOST = fileURLToPath(new URL('../host/', import.meta.url));
+const SCRIPT = join(HOST, 'egress-rules.sh');
+
+type Case = { name: string; env: Record<string, string>; valid: boolean; check?: string[]; error?: string };
+
+const cases = JSON.parse(readFileSync(join(HOST, 'egress-cases.json'), 'utf8')) as Case[];
+
+const RESOLV = join(mkdtempSync(join(tmpdir(), 'egress-')), 'resolv.conf');
+writeFileSync(RESOLV, '# upstream\nnameserver 168.63.129.16\nnameserver fe80::1\nsearch internal\n');
+
+// Host bridges are always given, so results never depend on this machine's interfaces.
+const run = (cmd: string[], env: Record<string, string>) =>
+  spawnSync('sh', [SCRIPT, ...cmd], {
+    env: { PATH: process.env.PATH!, RAKIT_EGRESS_RESOLV: RESOLV, RAKIT_EGRESS_HOST_BRIDGES: '', ...env },
+    encoding: 'utf8',
+  });
+
+const lines = (cmd: string[], env: Record<string, string>) => {
+  const r = run(cmd, env);
+  expect(r.stderr).toBe('');
+  expect(r.status).toBe(0);
+
+  return r.stdout.trim().split('\n');
+};
+
+const BLOCKED4 =
+  '0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 168.63.129.16, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4';
+
+const SPACE = '10.210.0.0/15';
+const FIREWALLD_REJECTS = BLOCKED4.split(', ').map((net) => `rule family="ipv4" destination address="${net}" reject`);
+
+const probe = (script: string, input?: string) =>
+  spawnSync('sh', ['-c', script], { input, encoding: 'utf8' }).status === 0;
+
+const hasNft = probe('nft -c -f -', 'table inet egress_probe {}\n');
+const hasGetent = probe('command -v getent');
+
+describe('egress-rules.sh', () => {
+  it.each(cases)('check: $name', ({ env, valid, check, error }) => {
+    const r = run(['check'], env);
+
+    if (valid) {
+      expect(r.status).toBe(0);
+      expect(r.stdout.trim().split('\n')).toEqual(check);
+    } else {
+      expect(r.status).toBe(2);
+      expect(r.stdout).toBe('');
+      expect(r.stderr).toContain(error);
+      expect(r.stderr.trim().split('\n')).toHaveLength(1);
+    }
+  });
+
+  it('nft-runc: order stub → host local → DNS → allowlist → reject list → mode', () => {
+    expect(
+      lines(['nft-runc', '990'], {
+        RAKIT_EGRESS_ALLOW: '10.20.5.7:5432',
+        RAKIT_EGRESS_DNS: '10.0.0.2',
+        RAKIT_EGRESS_INTERNET: 'off',
+      }),
+    ).toEqual([
+      'meta skuid 990 ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept',
+      'meta skuid 990 fib daddr type local reject',
+      'meta skuid 990 ip daddr { 10.0.0.2 } meta l4proto { tcp, udp } th dport 53 accept',
+      'meta skuid 990 ip daddr 10.20.5.7/32 meta l4proto { tcp, udp } th dport 5432 accept',
+      `meta skuid 990 ip daddr { ${BLOCKED4} } reject`,
+      'meta skuid 990 ip6 daddr { ::1, fc00::/7, fe80::/10 } reject',
+      'meta skuid 990 reject',
+    ]);
+  });
+
+  it("nft-runc without configuration = today's rules (stub, upstream DNS from resolv, no mode line)", () => {
+    expect(lines(['nft-runc', '990'], {})).toEqual([
+      'meta skuid 990 ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept',
+      'meta skuid 990 fib daddr type local reject',
+      'meta skuid 990 ip daddr { 168.63.129.16 } meta l4proto { tcp, udp } th dport 53 accept',
+      `meta skuid 990 ip daddr { ${BLOCKED4} } reject`,
+      'meta skuid 990 ip6 daddr { ::1, fc00::/7, fe80::/10 } reject',
+    ]);
+  });
+
+  it('nft-runc: a missing resolv file means no upstream DNS line', () => {
+    const out = lines(['nft-runc', '990'], { RAKIT_EGRESS_RESOLV: join(tmpdir(), 'no-such-resolv.conf') });
+    expect(out).toHaveLength(4);
+    expect(out.some((l) => l.includes('dport 53') && !l.includes('127.0.0.53'))).toBe(false);
+  });
+
+  it('nft-kata: no stub and no fib local; proxy only the proxy ip:port', () => {
+    expect(
+      lines(['nft-kata', SPACE], {
+        RAKIT_EGRESS_ALLOW: '10.20.0.0/16',
+        RAKIT_EGRESS_DNS: '10.0.0.2',
+        RAKIT_EGRESS_INTERNET: 'proxy:http://10.0.0.9:3128',
+      }),
+    ).toEqual([
+      `ip saddr ${SPACE} ip daddr { 10.0.0.2 } meta l4proto { tcp, udp } th dport 53 accept`,
+      `ip saddr ${SPACE} ip daddr 10.20.0.0/16 accept`,
+      `ip saddr ${SPACE} ip daddr 10.0.0.9 tcp dport 3128 accept`,
+      `ip saddr ${SPACE} ip daddr { ${BLOCKED4} } reject with icmpx admin-prohibited`,
+      `ip saddr ${SPACE} reject with icmpx admin-prohibited`,
+    ]);
+
+    // Without configuration: today's reject list only, no upstream DNS from resolv, no final reject.
+    expect(lines(['nft-kata', SPACE], {})).toEqual([
+      `ip saddr ${SPACE} ip daddr { ${BLOCKED4} } reject with icmpx admin-prohibited`,
+    ]);
+  });
+
+  it('firewalld: allowlist and DNS priority -10 accept, reject list priority 0 reject, target REJECT when off', () => {
+    expect(
+      lines(['firewalld'], {
+        RAKIT_EGRESS_ALLOW: '10.20.5.7:5432 10.20.0.0/16',
+        RAKIT_EGRESS_DNS: '10.0.0.2',
+        RAKIT_EGRESS_INTERNET: 'off',
+      }),
+    ).toEqual([
+      'rule priority="-10" family="ipv4" destination address="10.0.0.2" port port="53" protocol="tcp" accept',
+      'rule priority="-10" family="ipv4" destination address="10.0.0.2" port port="53" protocol="udp" accept',
+      'rule priority="-10" family="ipv4" destination address="10.20.5.7/32" port port="5432" protocol="tcp" accept',
+      'rule priority="-10" family="ipv4" destination address="10.20.5.7/32" port port="5432" protocol="udp" accept',
+      'rule priority="-10" family="ipv4" destination address="10.20.0.0/16" accept',
+      ...FIREWALLD_REJECTS,
+      'target REJECT',
+    ]);
+
+    expect(lines(['firewalld'], {})).toEqual([...FIREWALLD_REJECTS, 'target ACCEPT']);
+    expect(
+      lines(['firewalld'], { RAKIT_EGRESS_DNS: '10.0.0.2', RAKIT_EGRESS_INTERNET: 'proxy:http://10.0.0.9:3128' }),
+    ).toContain(
+      'rule priority="-10" family="ipv4" destination address="10.0.0.9" port port="3128" protocol="tcp" accept',
+    );
+  });
+
+  it('host bridges are rejected in step 1, before any allowlist accept that covers them', () => {
+    const env = { RAKIT_EGRESS_HOST_BRIDGES: '172.17.0.1/16, 172.18.0.0/16', RAKIT_EGRESS_ALLOW: '172.16.0.0/12' };
+    const bridges = '{ 172.17.0.0/16, 172.18.0.0/16 }';
+
+    const runc = lines(['nft-runc', '990'], env);
+    expect(runc.slice(0, 3)).toEqual([
+      'meta skuid 990 ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept',
+      'meta skuid 990 fib daddr type local reject',
+      `meta skuid 990 ip daddr ${bridges} reject`,
+    ]);
+    expect(runc.indexOf('meta skuid 990 ip daddr 172.16.0.0/12 accept')).toBeGreaterThan(2);
+
+    const kata = lines(['nft-kata', SPACE], env);
+    expect(kata.slice(0, 2)).toEqual([
+      `ip saddr ${SPACE} ip daddr ${bridges} reject`,
+      `ip saddr ${SPACE} ip daddr 172.16.0.0/12 accept`,
+    ]);
+
+    expect(lines(['firewalld'], env).slice(0, 3)).toEqual([
+      'rule priority="-20" family="ipv4" destination address="172.17.0.0/16" reject',
+      'rule priority="-20" family="ipv4" destination address="172.18.0.0/16" reject',
+      'rule priority="-10" family="ipv4" destination address="172.16.0.0/12" accept',
+    ]);
+  });
+
+  it('invalid configuration: every command exits 2 with empty stdout', () => {
+    const invalid: Record<string, string>[] = [
+      { RAKIT_EGRESS_INTERNET: 'off' },
+      { RAKIT_EGRESS_ALLOW: '10.20.5.7:70000' },
+      { RAKIT_EGRESS_HOST_BRIDGES: 'docker0' },
+    ];
+
+    for (const env of invalid) {
+      for (const cmd of [['check'], ['nft-runc', '990'], ['nft-kata', SPACE], ['firewalld']]) {
+        const r = run(cmd, env);
+        expect(r.status, `${cmd[0]} ${JSON.stringify(env)}`).toBe(2);
+        expect(r.stdout).toBe('');
+        expect(r.stderr).not.toBe('');
+      }
+    }
+  });
+
+  it('proxy URLs with credentials are refused without echoing them', () => {
+    const r = run(['check'], {
+      RAKIT_EGRESS_INTERNET: 'proxy:http://user:s3cret@10.0.0.9:3128',
+      RAKIT_EGRESS_DNS: '10.0.0.2',
+    });
+    expect(r.status).toBe(2);
+    expect(r.stdout).toBe('');
+    expect(r.stderr).not.toContain('s3cret');
+  });
+
+  it.runIf(hasNft)('nft output passes `nft -c`', () => {
+    const env = {
+      RAKIT_EGRESS_ALLOW: '10.20.0.0/16 10.20.5.7:5432',
+      RAKIT_EGRESS_DNS: '10.0.0.2',
+      RAKIT_EGRESS_INTERNET: 'proxy:http://10.0.0.9:3128',
+      RAKIT_EGRESS_HOST_BRIDGES: '172.17.0.1/16',
+    };
+    const chain = (hook: string, body: string[]) =>
+      `table inet egress_check {\n  chain c {\n    type filter hook ${hook} priority 0; policy accept;\n    ${body.join('\n    ')}\n  }\n}\n`;
+
+    for (const ruleset of [
+      chain('output', lines(['nft-runc', '990'], env)),
+      chain('forward', lines(['nft-kata', SPACE], env)),
+    ]) {
+      const r = spawnSync('nft', ['-c', '-f', '-'], { input: ruleset, encoding: 'utf8' });
+      expect(r.stderr).toBe('');
+      expect(r.status).toBe(0);
+    }
+  });
+
+  it.runIf(hasGetent)('proxy with a host name that does not exist = invalid', () => {
+    const r = run(['check'], {
+      RAKIT_EGRESS_INTERNET: 'proxy:http://tidak-ada.invalid:3128',
+      RAKIT_EGRESS_DNS: '10.0.0.2',
+    });
+    expect(r.status).toBe(2);
+    expect(r.stdout).toBe('');
+    expect(r.stderr).toContain('tidak-ada.invalid');
+  });
+});

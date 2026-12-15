@@ -1,0 +1,87 @@
+[
+  { "name": "no configuration = internet on", "env": {}, "valid": true, "check": ["internet on"] },
+  {
+    "name": "comma, spaces and a trailing comma",
+    "env": { "RAKIT_EGRESS_ALLOW": "10.20.0.0/16, 10.20.5.7:5432 ," },
+    "valid": true,
+    "check": ["internet on", "allow 10.20.0.0/16 -", "allow 10.20.5.7/32 5432"]
+  },
+  {
+    "name": "double spaces and a CIDR with a port",
+    "env": { "RAKIT_EGRESS_ALLOW": "10.20.5.7/32:5432  10.0.0.2" },
+    "valid": true,
+    "check": ["internet on", "allow 10.20.5.7/32 5432", "allow 10.0.0.2/32 -"]
+  },
+  {
+    "name": "prefix not on a network boundary is normalized",
+    "env": { "RAKIT_EGRESS_ALLOW": "10.20.5.7/16" },
+    "valid": true,
+    "check": ["internet on", "allow 10.20.0.0/16 -"]
+  },
+  {
+    "name": "off without DNS",
+    "env": { "RAKIT_EGRESS_INTERNET": "off" },
+    "valid": false,
+    "error": "RAKIT_EGRESS_DNS"
+  },
+  {
+    "name": "off with DNS",
+    "env": { "RAKIT_EGRESS_INTERNET": "off", "RAKIT_EGRESS_DNS": "10.0.0.2,10.0.0.3" },
+    "valid": true,
+    "check": ["internet off", "dns 10.0.0.2 10.0.0.3"]
+  },
+  {
+    "name": "proxy with DNS",
+    "env": { "RAKIT_EGRESS_INTERNET": "proxy:http://10.0.0.9:3128", "RAKIT_EGRESS_DNS": "10.0.0.2" },
+    "valid": true,
+    "check": ["internet proxy 10.0.0.9 3128 http://10.0.0.9:3128", "dns 10.0.0.2"]
+  },
+  {
+    "name": "proxy without a port",
+    "env": { "RAKIT_EGRESS_INTERNET": "proxy:http://10.0.0.9", "RAKIT_EGRESS_DNS": "10.0.0.2" },
+    "valid": false,
+    "error": "port"
+  },
+  {
+    "name": "cloud metadata cannot be allowed",
+    "env": { "RAKIT_EGRESS_ALLOW": "169.254.169.254" },
+    "valid": false,
+    "error": "169.254.169.254"
+  },
+  {
+    "name": "prefix shorter than /8",
+    "env": { "RAKIT_EGRESS_ALLOW": "10.0.0.0/7" },
+    "valid": false,
+    "error": "prefix"
+  },
+  {
+    "name": "port above 65535",
+    "env": { "RAKIT_EGRESS_ALLOW": "10.20.5.7:70000" },
+    "valid": false,
+    "error": "port"
+  },
+  {
+    "name": "port 0",
+    "env": { "RAKIT_EGRESS_ALLOW": "10.20.5.7:0" },
+    "valid": false,
+    "error": "port"
+  },
+  {
+    "name": "IPv6 entry",
+    "env": { "RAKIT_EGRESS_ALLOW": "fd00::/8" },
+    "valid": false,
+    "error": "IPv6"
+  },
+  {
+    "name": "unknown internet mode",
+    "env": { "RAKIT_EGRESS_INTERNET": "gopher" },
+    "valid": false,
+    "error": "RAKIT_EGRESS_INTERNET"
+  },
+  {
+    "name": "DNS entry that is not an IPv4 address",
+    "env": { "RAKIT_EGRESS_DNS": "10.0.0.300" },
+    "valid": false,
+    "error": "RAKIT_EGRESS_DNS"
+  }
+]
