@@ -1,0 +1,175 @@
+/*
+ * Reads the egress configuration (RAKIT_EGRESS_*) the way host/egress-rules.sh does, locked to the shared fixture
+ * host/egress-cases.json. Invalid configuration yields nothing: the host firewall already rejects everything then.
+ */
+
+// Same ranges as NEVER and NEVER_DNS in egress-rules.sh.
+const NEVER = ['0.0.0.0/8', '127.0.0.0/8', '169.254.0.0/16', '168.63.129.16/32', '224.0.0.0/4', '240.0.0.0/4'];
+const NEVER_DNS = ['0.0.0.0/8', '127.0.0.0/8', '224.0.0.0/4', '240.0.0.0/4'];
+
+type Cidr = { net: number; prefix: number };
+
+const ip2n = (s: string): number | undefined => {
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(s)) {
+    return undefined;
+  }
+
+  const octets = s.split('.');
+
+  if (octets.some((o) => o.length > 3 || Number(o) > 255)) {
+    return undefined;
+  }
+
+  return octets.reduce((v, o) => v * 256 + Number(o), 0);
+};
+
+const n2ip = (v: number) => [24, 16, 8, 0].map((shift) => Math.floor(v / 2 ** shift) % 256).join('.');
+
+function cidr(s: string): Cidr | undefined {
+  const parts = s.split('/');
+  const v = ip2n(parts[0]);
+
+  if (parts.length > 2 || v === undefined) {
+    return undefined;
+  }
+
+  let prefix = 32;
+
+  if (parts.length === 2) {
+    if (!/^\d+$/.test(parts[1]) || Number(parts[1]) > 32) {
+      return undefined;
+    }
+
+    prefix = Number(parts[1]);
+  }
+
+  const size = 2 ** (32 - prefix);
+
+  return { net: v - (v % size), prefix };
+}
+
+const touches = (c: Cidr, list: string[]) =>
+  list.some((entry) => {
+    const other = cidr(entry)!;
+    const shared = 2 ** (32 - Math.min(c.prefix, other.prefix));
+
+    return Math.floor(c.net / shared) === Math.floor(other.net / shared);
+  });
+
+const validPort = (p: string) => /^\d+$/.test(p) && Number(p) >= 1 && Number(p) <= 65535;
+
+const list = (value: string | undefined, separator: RegExp) => (value ?? '').split(separator).filter(Boolean);
+
+type Config = { dns: string[]; allow: string[]; proxy?: string };
+
+function parse(env: NodeJS.ProcessEnv): Config | undefined {
+  const dns: string[] = [];
+
+  for (const entry of list(env.RAKIT_EGRESS_DNS, /[ ,\t]+/)) {
+    const v = ip2n(entry);
+
+    if (v === undefined || touches({ net: v, prefix: 32 }, NEVER_DNS)) {
+      return undefined;
+    }
+
+    if (!dns.includes(n2ip(v))) {
+      dns.push(n2ip(v));
+    }
+  }
+
+  const allow: string[] = [];
+
+  for (const entry of list(env.RAKIT_EGRESS_ALLOW, /[ ,\t\n]+/)) {
+    const hostPort = entry.split(':');
+
+    if (hostPort.length > 2 || (hostPort.length === 2 && !validPort(hostPort[1]))) {
+      return undefined;
+    }
+
+    const c = cidr(hostPort[0]);
+
+    if (!c || c.prefix < 8 || touches(c, NEVER)) {
+      return undefined;
+    }
+
+    const normalized = `${n2ip(c.net)}/${c.prefix}`;
+
+    if (!allow.includes(normalized)) {
+      allow.push(normalized);
+    }
+  }
+
+  const mode = env.RAKIT_EGRESS_INTERNET || 'on';
+
+  if (mode === 'on') {
+    return { dns, allow };
+  }
+
+  if (mode === 'off') {
+    return dns.length ? { dns, allow } : undefined;
+  }
+
+  if (!mode.startsWith('proxy:')) {
+    return undefined;
+  }
+
+  const proxy = mode.slice('proxy:'.length);
+  const m = /^https?:\/\/([^@]*?)\/?$/.exec(proxy);
+  const hostPort = m?.[1].split(':');
+
+  if (
+    !hostPort ||
+    hostPort.length !== 2 ||
+    !validPort(hostPort[1]) ||
+    !/^[A-Za-z0-9.-]+$/.test(hostPort[0]) ||
+    !dns.length
+  ) {
+    return undefined;
+  }
+
+  // A numeric host must be a usable address; a name is resolved by the host firewall, not here.
+  if (/^[\d.]+$/.test(hostPort[0])) {
+    const c = cidr(hostPort[0]);
+
+    if (!c || c.prefix !== 32 || touches(c, NEVER)) {
+      return undefined;
+    }
+  }
+
+  return { dns, allow, proxy };
+}
+
+/** Resolvers for sandboxes: RUNTIME_SANDBOX_DNS (comma list) first, then a valid RAKIT_EGRESS_DNS. */
+export function sandboxDns(env: NodeJS.ProcessEnv): string[] | undefined {
+  const explicit = list(env.RUNTIME_SANDBOX_DNS, /\s*,\s*/).map((ns) => ns.trim());
+
+  if (explicit.length) {
+    return explicit;
+  }
+
+  const config = parse(env);
+
+  return config?.dns.length ? config.dns : undefined;
+}
+
+/** Proxy variables for sandbox and app containers; empty unless internet is `proxy:` and the configuration is valid. */
+export function proxyEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const config = parse(env);
+
+  if (!config?.proxy) {
+    return {};
+  }
+
+  const noProxy = ['localhost', '127.0.0.1', ...config.allow].join(',');
+
+  return {
+    HTTP_PROXY: config.proxy,
+    HTTPS_PROXY: config.proxy,
+    http_proxy: config.proxy,
+    https_proxy: config.proxy,
+    npm_config_proxy: config.proxy,
+    npm_config_https_proxy: config.proxy,
+    NO_PROXY: noProxy,
+    no_proxy: noProxy,
+  };
+}

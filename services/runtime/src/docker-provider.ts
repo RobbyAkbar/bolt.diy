@@ -28,16 +28,19 @@ export class DockerProvider implements SandboxProvider {
   #docker: Docker;
   #ociRuntime?: string;
   #dns?: string[];
+  #env: string[];
 
   /**
    * `ociRuntime`: e.g. `kata` for a microVM per sandbox; unset = the daemon's default (runc).
    * `dns`: resolvers written to the sandbox's resolv.conf. Kata guests cannot reach Docker's embedded DNS
    * (127.0.0.11 lives in the host-side namespace), and this also keeps host search domains out.
+   * `env`: set in every sandbox container (egress proxy variables); exec sessions inherit it.
    */
-  constructor(socketPath: string, opts: { ociRuntime?: string; dns?: string[] } = {}) {
+  constructor(socketPath: string, opts: { ociRuntime?: string; dns?: string[]; env?: Record<string, string> } = {}) {
     this.#docker = new Docker({ socketPath });
     this.#ociRuntime = opts.ociRuntime;
     this.#dns = opts.dns?.length ? opts.dns : undefined;
+    this.#env = Object.entries(opts.env ?? {}).map(([k, v]) => `${k}=${v}`);
   }
 
   async ensure(spec: SandboxSpec): Promise<{ createdVolume: boolean }> {
@@ -81,6 +84,7 @@ export class DockerProvider implements SandboxProvider {
         name: containerName(spec.id),
         Image: spec.image,
         WorkingDir: WORKDIR,
+        Env: this.#env,
         Labels: { 'bolt.id': spec.id, 'bolt.owner': spec.owner, 'bolt.chat': spec.chatId },
         HostConfig: {
           NanoCpus: Math.round(spec.cpus * 1e9),

@@ -13,6 +13,9 @@ services:
     env_file:
       - '.env'
       - '.env.local'
+      # The egress allowlist the host firewalls enforce (setup-sandbox-host.sh); the admin console shows it.
+      - path: /etc/rakit/egress.env
+        required: false
     volumes:
       # Per-user token usage (D1, persisted by miniflare).
       - bolt-usage-d1:/app/.wrangler/state/v3/d1
@@ -42,10 +45,10 @@ services:
       - 'host.docker.internal:host-gateway'
     # The worker (workerd) does not see container env vars; build/server/.dev.vars (next to the built wrangler.json) is how the
     # preview passes values in. Only the usage/auth vars, the public app URL (CORS allowlist), the secrets master key,
-    # GIT_PROXY_ALLOWED_HOSTS, MCP_ALLOW_STDIO, AUTH_PROVIDER, AUTH_LOGOUT_URL, RAKIT_RUNTIME_MODE and RAKIT_INTERNAL_SECRET are forwarded; the D1 volume holds encrypted credentials — back up the master
+    # GIT_PROXY_ALLOWED_HOSTS, MCP_ALLOW_STDIO, AUTH_PROVIDER, AUTH_LOGOUT_URL, RAKIT_RUNTIME_MODE, RAKIT_INTERNAL_SECRET and RAKIT_EGRESS_ALLOW/_DNS/_INTERNET are forwarded; the D1 volume holds encrypted credentials — back up the master
     # key separately. Server API keys stay out of the worker exactly as before.
     command: >-
-      sh -c 'printf "AUTH_USER_HEADER=%s\nADMIN_USERS=%s\nSECRETS_ENCRYPTION_KEY=%s\nVITE_PUBLIC_APP_URL=%s\nGIT_PROXY_ALLOWED_HOSTS=%s\nMCP_ALLOW_STDIO=%s\nAUTH_PROVIDER=%s\nAUTH_LOGOUT_URL=%s\nRAKIT_RUNTIME_MODE=%s\nRAKIT_INTERNAL_SECRET=%s\n" "$${AUTH_USER_HEADER:-}" "$${ADMIN_USERS:-}" "$${SECRETS_ENCRYPTION_KEY:-}" "$${VITE_PUBLIC_APP_URL:-}" "$${GIT_PROXY_ALLOWED_HOSTS:-}" "$${MCP_ALLOW_STDIO:-}" "$${AUTH_PROVIDER:-}" "$${AUTH_LOGOUT_URL:-}" "$${RAKIT_RUNTIME_MODE:-}" "$${RAKIT_INTERNAL_SECRET:-}" > build/server/.dev.vars
+      sh -c 'printf "AUTH_USER_HEADER=%s\nADMIN_USERS=%s\nSECRETS_ENCRYPTION_KEY=%s\nVITE_PUBLIC_APP_URL=%s\nGIT_PROXY_ALLOWED_HOSTS=%s\nMCP_ALLOW_STDIO=%s\nAUTH_PROVIDER=%s\nAUTH_LOGOUT_URL=%s\nRAKIT_RUNTIME_MODE=%s\nRAKIT_INTERNAL_SECRET=%s\nRAKIT_EGRESS_ALLOW=%s\nRAKIT_EGRESS_DNS=%s\nRAKIT_EGRESS_INTERNET=%s\n" "$${AUTH_USER_HEADER:-}" "$${ADMIN_USERS:-}" "$${SECRETS_ENCRYPTION_KEY:-}" "$${VITE_PUBLIC_APP_URL:-}" "$${GIT_PROXY_ALLOWED_HOSTS:-}" "$${MCP_ALLOW_STDIO:-}" "$${AUTH_PROVIDER:-}" "$${AUTH_LOGOUT_URL:-}" "$${RAKIT_RUNTIME_MODE:-}" "$${RAKIT_INTERNAL_SECRET:-}" "$${RAKIT_EGRESS_ALLOW:-}" "$${RAKIT_EGRESS_DNS:-}" "$${RAKIT_EGRESS_INTERNET:-}" > build/server/.dev.vars
       && exec pnpm run dockerstart'
     profiles:
       - production
@@ -140,6 +143,9 @@ services:
     # Not in .env: app-prod loads .env, and nothing running there should be able to call the service directly.
     env_file:
       - path: .env.runtime
+        required: false
+      # Resolver and proxy for sandboxes and deployed apps (the file the host firewall reads).
+      - path: /etc/rakit/egress.env
         required: false
     volumes:
       # Never let Docker create the path: at boot it may not exist yet, and a directory there breaks the

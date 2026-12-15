@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const volumes = new Set<string>();
 const containers = new Set<string>();
 const state = { failStart: false };
+const created: any[] = [];
 const notFound = () => Object.assign(new Error('nf'), { statusCode: 404 });
 
 vi.mock('dockerode', () => ({
@@ -40,6 +41,7 @@ vi.mock('dockerode', () => ({
     }
     async createNetwork() {}
     async createContainer(cfg: any) {
+      created.push(cfg);
       containers.add(cfg.name);
       volumes.add(cfg.HostConfig.Mounts[0].Source);
     }
@@ -63,5 +65,14 @@ describe('DockerProvider.ensure (fake docker)', () => {
     await expect(p.ensure(spec)).rejects.toThrow('start failed');
     expect(await p.ensure(spec)).toEqual({ createdVolume: true });
     expect(await p.ensure(spec)).toEqual({ createdVolume: false });
+  });
+
+  it('gives every sandbox container the configured env (proxy variables)', async () => {
+    created.length = 0;
+    const p = new DockerProvider('/x', { env: { HTTPS_PROXY: 'http://10.0.0.9:3128' } });
+
+    await p.ensure(spec);
+
+    expect(created[0].Env).toContain('HTTPS_PROXY=http://10.0.0.9:3128');
   });
 });
