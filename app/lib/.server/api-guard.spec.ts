@@ -208,6 +208,45 @@ describe('guardApiUser', () => {
   });
 });
 
+describe('/api/internal/*', () => {
+  const S = { ...ON, RAKIT_INTERNAL_SECRET: 's'.repeat(32) };
+  const ok = { method: 'POST', headers: { 'X-Rakit-Internal': 's'.repeat(32) } };
+
+  it('no identity but right secret -> null; wrong secret or unset -> 404 even with identity and Origin', () => {
+    expect(guardApiRequest(req('/api/internal/authorize', ok), S)).toBeNull();
+    expect(
+      status(
+        guardApiRequest(
+          req('/api/internal/authorize', {
+            method: 'POST',
+            user: 'erik',
+            origin: 'http://app-prod:5173',
+            headers: { 'X-Rakit-Internal': 'x'.repeat(32) },
+          }),
+          S,
+        ),
+      ),
+    ).toBe(404);
+    expect(status(guardApiRequest(req('/api/internal/authorize', { method: 'POST', user: 'erik' }), ON))).toBe(404);
+  });
+  it('a short secret never matches, and the .data and case variants are guarded too', () => {
+    const short = { ...ON, RAKIT_INTERNAL_SECRET: 's'.repeat(31) };
+    const h = { method: 'POST', headers: { 'X-Rakit-Internal': 's'.repeat(31) } };
+    expect(status(guardApiRequest(req('/api/internal/authorize', h), short))).toBe(404);
+    expect(status(guardApiRequest(req('/API/Internal/authorize.data', { method: 'POST', user: 'erik' }), S))).toBe(404);
+    expect(guardApiRequest(req('/api/internal/authorize.data', ok), S)).toBeNull();
+  });
+  it('guardApi lets the right secret through both stages without a user row', async () => {
+    const db = createTestD1();
+    await migrate(db);
+
+    const env = { ...S, AUTH_PROVIDER: 'oidc', USAGE_DB: db, HISTORY_BLOBS: {} as R2Bucket };
+
+    expect(await guardApi(req('/api/internal/authorize', ok), env, { cloudflare: { env } })).toBeNull();
+    expect((await db.prepare('SELECT COUNT(*) AS n FROM users').first<{ n: number }>())?.n).toBe(0);
+  });
+});
+
 describe('guardApi (both stages)', () => {
   const setup = async () => {
     const db = createTestD1();

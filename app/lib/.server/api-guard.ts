@@ -19,6 +19,24 @@ export function normalizeApiPath(pathname: string): string | null {
   }
 }
 
+/** Runtime-service callers carry a shared secret (>= 32 chars) in X-Rakit-Internal; compared in constant time. */
+export function internalSecretOk(request: Request, env: Record<string, unknown>): boolean {
+  const secret = env.RAKIT_INTERNAL_SECRET;
+  const given = request.headers.get('X-Rakit-Internal') ?? '';
+
+  if (typeof secret !== 'string' || secret.length < 32 || given.length !== secret.length) {
+    return false;
+  }
+
+  let diff = 0;
+
+  for (let i = 0; i < secret.length; i++) {
+    diff |= secret.charCodeAt(i) ^ given.charCodeAt(i);
+  }
+
+  return diff === 0;
+}
+
 /*
  * Central gate for /api/* in server mode (AUTH_USER_HEADER set): requires the proxy identity,
  * rejects cross-origin writes and limits admin-only paths. Returns null to let the request through.
@@ -38,6 +56,11 @@ export function guardApiRequest(request: Request, env: Record<string, unknown>):
 
   if (!(path === '/api' || path.startsWith('/api/')) || path === '/api/health') {
     return null;
+  }
+
+  // Service-to-service: the secret replaces identity and Origin checks (and is the only way in).
+  if (path.startsWith('/api/internal/')) {
+    return internalSecretOk(request, env) ? null : Response.json({ error: 'Not found' }, { status: 404 });
   }
 
   const user = getRequestUser(request, context);

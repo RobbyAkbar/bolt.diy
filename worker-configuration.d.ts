@@ -29,6 +29,7 @@ interface Env {
   AUTH_PROVIDER?: string;
   AUTH_LOGOUT_URL?: string;
   RAKIT_RUNTIME_MODE?: string;
+  RAKIT_INTERNAL_SECRET?: string;
   GIT_PROXY_ALLOWED_HOSTS?: string;
   MCP_ALLOW_STDIO?: string;
 }

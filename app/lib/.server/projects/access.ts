@@ -1,5 +1,5 @@
 import { acquireLease } from './leases';
-import { activeLease, getProject, loadUser, type Project, type ProjectRole } from './store';
+import { activeLease, getProject, getProjectBySandbox, loadUser, type Project, type ProjectRole } from './store';
 import { isServerMode, requireUser, withUser, type OrgEnv, type SessionUser } from '~/lib/.server/org/auth';
 import type { UsageContext } from '~/lib/.server/usage/identity';
 
@@ -200,4 +200,57 @@ export async function checkedProjectId(
   const scoped = env instanceof Response ? env : await requireProjectRole(env, projectId, 'read');
 
   return scoped instanceof Response ? scoped : projectId;
+}
+
+export type Grant = { access: 'none' | 'read' | 'write'; quotaOwner: string | null; retain: boolean };
+
+const PREVIEW_HOST = /^p-([0-9a-f]{16})-\d{1,5}\./;
+
+/**
+ * What the runtime service may do for `subject` in the workspace named by sandboxId or preview host.
+ * Never creates a user. Quota follows the lease holder (the asker when nobody holds it).
+ */
+export async function authorizeWorkspace(
+  db: D1Database,
+  provider: string,
+  query: { subject?: string; sandboxId?: string; host?: string },
+  now: number,
+  admin?: UsageContext,
+): Promise<Grant> {
+  const sandboxId = query.sandboxId ?? (query.host ? PREVIEW_HOST.exec(query.host)?.[1] : undefined);
+  const project = sandboxId ? await getProjectBySandbox(db, sandboxId) : null;
+  const none = (retain: boolean): Grant => ({ access: 'none', quotaOwner: null, retain });
+
+  if (!project) {
+    return none(false);
+  }
+
+  const retain = !project.archivedAt;
+
+  const identity = query.subject
+    ? await db
+        .prepare('SELECT user_id FROM user_identities WHERE provider = ? AND subject = ?')
+        .bind(provider, query.subject)
+        .first<{ user_id: string }>()
+    : null;
+
+  const user = identity ? await loadUser(db, identity.user_id, admin) : null;
+
+  if (!retain || !user || user.status === 'disabled') {
+    return none(retain);
+  }
+
+  const role = await resolveProjectRole(db, user, project);
+
+  if (!role) {
+    return none(retain);
+  }
+
+  const holder = activeLease(project, now)?.userId ?? null;
+
+  return {
+    access: CAN.lease.includes(role) && holder === user.userId ? 'write' : 'read',
+    quotaOwner: holder ?? user.userId,
+    retain,
+  };
 }

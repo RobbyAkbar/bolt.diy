@@ -51,6 +51,7 @@ export default [
   { file: 'routes/api.gitlab-branches.ts', path: '/api/gitlab-branches' },
   { file: 'routes/api.gitlab-projects.ts', path: '/api/gitlab-projects' },
   { file: 'routes/api.health.ts', path: '/api/health' },
+  { file: 'routes/api.internal.authorize.ts', path: '/api/internal/authorize' },
   { file: 'routes/api.history.ts', path: '/api/history' },
   { file: 'routes/api.history.me.ts', path: '/api/history/me' },
   { file: 'routes/api.history.$id.ts', path: '/api/history/:id' },
