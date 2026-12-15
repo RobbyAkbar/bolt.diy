@@ -32,4 +32,7 @@ interface Env {
   RAKIT_INTERNAL_SECRET?: string;
   GIT_PROXY_ALLOWED_HOSTS?: string;
   MCP_ALLOW_STDIO?: string;
+  RAKIT_EGRESS_ALLOW?: string;
+  RAKIT_EGRESS_DNS?: string;
+  RAKIT_EGRESS_INTERNET?: string;
 }

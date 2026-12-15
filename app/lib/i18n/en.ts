@@ -160,4 +160,20 @@ export const en: Record<string, string> = {
   'project.takeover': 'Take over',
   'project.takeover.confirm': 'Take over from {name}? Their running work will stop.',
   'project.startEditing': 'Start editing',
+  'admin.nav.network': 'Network',
+  'admin.egress.title': 'Sandbox network access',
+  'admin.egress.internet.on': 'Internet: open',
+  'admin.egress.internet.off': 'Internet: closed',
+  'admin.egress.internet.proxy': 'Internet: only through proxy {url}',
+  'admin.egress.step.1': 'Block the RakIT server itself',
+  'admin.egress.step.2': 'Allow DNS',
+  'admin.egress.step.3': 'Allow internal resources',
+  'admin.egress.step.4': 'Block other private networks and cloud metadata',
+  'admin.egress.step.5': 'Internet',
+  'admin.egress.howToChange':
+    'Set in /etc/rakit/egress.env on the server; run verify-sandbox-host.sh to prove the rules are in place.',
+  'admin.egress.invalid':
+    'The egress configuration is invalid — sandboxes have no network access until it is fixed: {error}',
+  'admin.egress.rule': 'Rule',
+  'admin.egress.detail': 'Detail',
 };
