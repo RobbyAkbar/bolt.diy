@@ -113,6 +113,7 @@ describe('socket guard', () => {
       ['GET', '/exec/123/json'],
       ['POST', '/networks/create', { Name: 'bolt-sb-abc', Driver: 'bridge', Labels: { 'bolt.id': 'abc' } }],
       ['DELETE', '/networks/bolt-sb-abc'],
+      ['GET', '/volumes/bolt-sb-abc-home'],
       ['DELETE', '/volumes/bolt-sb-abc-home'],
       ['DELETE', '/containers/bolt-sb-abc?force=true'],
       ['GET', '/images/bolt-sandbox:latest/json'],

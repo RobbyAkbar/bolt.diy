@@ -199,6 +199,21 @@ describe.skipIf(!socketPath)('DockerProvider', () => {
 
     expect(out()).toBe('kept\n');
   });
+
+  itDocker('ensure reports a fresh volume only once, also after the container is removed without its volume', async () => {
+    const fresh = { ...spec, id: `${id}f` };
+
+    try {
+      expect(await provider.ensure(fresh)).toEqual({ createdVolume: true });
+      expect(await provider.ensure(fresh)).toEqual({ createdVolume: false });
+
+      await provider.destroy(fresh.id);
+
+      expect(await provider.ensure(fresh)).toEqual({ createdVolume: false });
+    } finally {
+      await provider.destroy(fresh.id, { removeVolume: true });
+    }
+  });
 });
 
 describe.skipIf(!socketPath)('DockerProvider isolation between sandboxes', () => {

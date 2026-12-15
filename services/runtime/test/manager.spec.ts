@@ -21,7 +21,10 @@ function fakeProvider(initial: SandboxInfo[] = []) {
   return {
     sandboxes,
     ensure: vi.fn(async (spec: SandboxSpec) => {
+      const createdVolume = !sandboxes.has(spec.id);
       sandboxes.set(spec.id, { id: spec.id, owner: spec.owner, chatId: spec.chatId, running: true });
+
+      return { createdVolume };
     }),
     stop: vi.fn(async (id: string) => {
       sandboxes.get(id)!.running = false;
@@ -156,5 +159,40 @@ describe('SandboxManager', () => {
     await m.init();
 
     expect(m.get('robby', 'x')).toEqual({ id: 'x', owner: 'robby', chatId: '9', running: true });
+  });
+
+  it('openById uses the given id and reports a fresh volume until settle', async () => {
+    const m = new SandboxManager(fakeProvider(), config, now);
+
+    expect(await m.openById('u1', 'aaaaaaaaaaaaaaaa')).toEqual({ id: 'aaaaaaaaaaaaaaaa', workdir: '/home/project', fresh: true });
+    expect((await m.openById('u1', 'aaaaaaaaaaaaaaaa')).fresh).toBe(true);
+    m.settle('aaaaaaaaaaaaaaaa');
+    expect((await m.openById('u1', 'aaaaaaaaaaaaaaaa')).fresh).toBe(false);
+  });
+
+  it('assign moves the quota to the lease holder', async () => {
+    const provider = fakeProvider();
+    const m = new SandboxManager(provider, config, now);
+    await m.openById('a', 'p1');
+    m.assign('p1', 'b');
+    await m.openById('b', 'p2');
+
+    expect(provider.stop).toHaveBeenCalledWith('p1');
+  });
+
+  it('sweep keeps a volume the app still wants, and asks again only after one TTL', async () => {
+    const provider = fakeProvider();
+    const retain = vi.fn(async () => true);
+    const m = new SandboxManager(provider, config, now, retain);
+    await m.openById('a', 'p1');
+    clock += 31 * MIN;
+    await m.sweep();
+    clock += 31 * 24 * 60 * MIN;
+    await m.sweep();
+    clock += MIN;
+    await m.sweep();
+
+    expect(provider.destroy).not.toHaveBeenCalled();
+    expect(retain).toHaveBeenCalledTimes(1);
   });
 });

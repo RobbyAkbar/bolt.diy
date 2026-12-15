@@ -40,15 +40,28 @@ export class DockerProvider implements SandboxProvider {
     this.#dns = opts.dns?.length ? opts.dns : undefined;
   }
 
-  async ensure(spec: SandboxSpec) {
+  async ensure(spec: SandboxSpec): Promise<{ createdVolume: boolean }> {
     const container = this.#docker.getContainer(containerName(spec.id));
     let running: boolean;
+    let createdVolume = false;
 
     try {
       running = (await container.inspect()).State.Running;
     } catch (error) {
       if (!isNotFound(error)) {
         throw error;
+      }
+
+      // Checked before createContainer, which would create the volume. A container gone while its volume survives
+      // (e.g. after an image upgrade) is not a new volume.
+      try {
+        await this.#docker.getVolume(volumeName(spec.id)).inspect();
+      } catch (error) {
+        if (!isNotFound(error)) {
+          throw error;
+        }
+
+        createdVolume = true;
       }
 
       // A bridge per sandbox: Docker isolates bridges from each other, so sandboxes cannot reach one another.
@@ -90,6 +103,8 @@ export class DockerProvider implements SandboxProvider {
       await container.start();
       await this.#writeResolvConf(spec.id);
     }
+
+    return { createdVolume };
   }
 
   // Docker leaves an edited resolv.conf alone from then on, so this survives restarts too.

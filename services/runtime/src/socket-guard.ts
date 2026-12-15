@@ -38,6 +38,7 @@ const ROUTES: { method: string; path: RegExp; check?: Check; upgrade?: boolean }
   { method: 'GET', path: new RegExp(`^/exec/${ID}/json$`) },
   { method: 'POST', path: /^\/networks\/create$/, check: checkNetwork },
   { method: 'DELETE', path: new RegExp(`^/networks/${ID}$`) },
+  { method: 'GET', path: new RegExp(`^/volumes/${ID}$`) },
   { method: 'DELETE', path: new RegExp(`^/volumes/${ID}$`) },
   { method: 'GET', path: /^\/images\/.+\/json$/ },
 ];

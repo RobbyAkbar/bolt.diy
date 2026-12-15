@@ -47,8 +47,8 @@ export interface ExecSession {
 }
 
 export interface SandboxProvider {
-  /** Create the sandbox if missing, start it if stopped. */
-  ensure(spec: SandboxSpec): Promise<void>;
+  /** Create the sandbox if missing, start it if stopped. `createdVolume`: the project volume did not exist before this call. */
+  ensure(spec: SandboxSpec): Promise<{ createdVolume: boolean }>;
   stop(id: string): Promise<void>;
   destroy(id: string, opts?: { removeVolume?: boolean }): Promise<void>;
   exec(id: string, argv: string[], opts?: ExecOptions): Promise<ExecSession>;

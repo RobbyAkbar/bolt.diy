@@ -25,10 +25,14 @@ export class SandboxManager {
   // open() reads and changes the running set across awaits; serialise it so limits cannot be raced past.
   #queue: Promise<unknown> = Promise.resolve();
 
+  // shortcut: himpunan "baru" hanya di memori; restart service di tengah pemulihan membuat volume setengah pulih dianggap utuh — simpan penanda di volume bila itu terjadi.
+  #fresh = new Set<string>();
+
   constructor(
     private provider: SandboxProvider,
     private config: ManagerConfig,
     private now: () => number = Date.now,
+    private retain: (id: string) => Promise<boolean> = async () => false,
   ) {}
 
   /** Adopt sandboxes that survived a service restart. */
@@ -46,15 +50,61 @@ export class SandboxManager {
     return createHash('sha256').update(`${owner}\0${chatId}`).digest('hex').slice(0, 16);
   }
 
-  open(owner: string, chatId: string): Promise<{ id: string; workdir: typeof WORKDIR }> {
-    const result = this.#queue.then(() => this.#open(owner, chatId));
+  async open(owner: string, chatId: string): Promise<{ id: string; workdir: typeof WORKDIR }> {
+    const { id, workdir } = await this.#enqueue(() => this.#open(owner, chatId, this.sandboxId(owner, chatId)));
+
+    return { id, workdir };
+  }
+
+  openById(owner: string, id: string): Promise<{ id: string; workdir: typeof WORKDIR; fresh: boolean }> {
+    return this.#enqueue(() => this.#open(owner, id, id));
+  }
+
+  #enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.#queue.then(task);
     this.#queue = result.catch(() => undefined);
 
     return result;
   }
 
-  async #open(owner: string, chatId: string): Promise<{ id: string; workdir: typeof WORKDIR }> {
-    const id = this.sandboxId(owner, chatId);
+  /** The quota follows whoever holds the lease. */
+  assign(id: string, owner: string) {
+    const entry = this.#entries.get(id);
+
+    if (entry) {
+      entry.info.owner = owner;
+    }
+  }
+
+  isFresh(id: string) {
+    return this.#fresh.has(id);
+  }
+
+  settle(id: string) {
+    this.#fresh.delete(id);
+  }
+
+  info(id: string): SandboxInfo | undefined {
+    const entry = this.#entries.get(id);
+
+    return entry && { ...entry.info };
+  }
+
+  async stopById(id: string) {
+    const entry = this.#entries.get(id);
+
+    if (!entry) {
+      throw new NotFoundError('Sandbox not found');
+    }
+
+    await this.#stop(entry);
+  }
+
+  async #open(
+    owner: string,
+    chatId: string,
+    id: string,
+  ): Promise<{ id: string; workdir: typeof WORKDIR; fresh: boolean }> {
     const running = () => [...this.#entries.values()].filter((e) => e.info.running && e.info.id !== id);
 
     const mine = running()
@@ -77,7 +127,7 @@ export class SandboxManager {
       await this.#stop(idle);
     }
 
-    await this.provider.ensure({
+    const { createdVolume } = await this.provider.ensure({
       id,
       owner,
       chatId,
@@ -88,7 +138,11 @@ export class SandboxManager {
     });
     this.#entries.set(id, { info: { id, owner, chatId, running: true }, lastUsed: this.now() });
 
-    return { id, workdir: WORKDIR };
+    if (createdVolume) {
+      this.#fresh.add(id);
+    }
+
+    return { id, workdir: WORKDIR, fresh: this.#fresh.has(id) };
   }
 
   get(owner: string, id: string): SandboxInfo | undefined {
@@ -125,8 +179,14 @@ export class SandboxManager {
       if (entry.info.running && this.now() - entry.lastUsed > this.config.idleStopMs) {
         await this.#stop(entry);
       } else if (!entry.info.running && this.now() - (entry.stoppedAt ?? this.now()) > this.config.volumeTtlMs) {
+        if (await this.retain(entry.info.id)) {
+          entry.stoppedAt = this.now();
+          continue;
+        }
+
         await this.provider.destroy(entry.info.id, { removeVolume: true });
         this.#entries.delete(entry.info.id);
+        this.#fresh.delete(entry.info.id);
       }
     }
   }
