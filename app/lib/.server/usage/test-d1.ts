@@ -5,8 +5,8 @@
  */
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 
-export function createTestD1(): D1Database {
-  const sqlite = new DatabaseSync(':memory:');
+export function createTestD1(path = ':memory:'): D1Database {
+  const sqlite = new DatabaseSync(path);
 
   const prepare = (sql: string, params: SQLInputValue[] = []): any => ({
     sql,

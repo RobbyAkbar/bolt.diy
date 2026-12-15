@@ -1,3 +1,5 @@
+import { migrateProjects } from '~/lib/.server/projects/migration';
+
 export type Migration = { version: number; name: string; up: (db: D1Database) => Promise<void> };
 
 const migrated = new WeakMap<D1Database, Promise<void>>();
@@ -91,6 +93,13 @@ export const MIGRATIONS: Migration[] = [
         await db.prepare(sql).run();
       }
     },
+  },
+  {
+    version: 3,
+    name: 'projects',
+
+    // Lazy: migration.ts imports addColumnIfMissing from here, so avoid reading the import at module-eval time.
+    up: (db) => migrateProjects(db),
   },
   {
     version: 4,
