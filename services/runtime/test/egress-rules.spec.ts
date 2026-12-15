@@ -270,3 +270,48 @@ describe('egress-rules.sh', () => {
     expect(r.stderr).toContain('tidak-ada.invalid');
   });
 });
+
+describe('bolt-sandbox-firewall.sh', () => {
+  const FIREWALL = join(HOST, 'bolt-sandbox-firewall.sh');
+  const bin = mkdtempSync(join(tmpdir(), 'fw-bin-'));
+  writeFileSync(join(bin, 'id'), '#!/bin/sh\necho 990\n');
+  chmodSync(join(bin, 'id'), 0o755);
+
+  const firewall = (env: Env) =>
+    spawnSync('sh', [FIREWALL, 'bolt-sandbox'], {
+      env: Object.fromEntries(
+        Object.entries({
+          PATH: `${bin}:${process.env.PATH}`,
+          EGRESS_RULES: SCRIPT,
+          BOLT_FIREWALL_DRY_RUN: '1',
+          RAKIT_EGRESS_RESOLV: RESOLV,
+          RAKIT_EGRESS_HOST_BRIDGES: '',
+          ...env,
+        }).filter(([, v]) => v !== undefined),
+      ),
+      encoding: 'utf8',
+    });
+
+  it('installs the table from the generator, recreated atomically', () => {
+    const r = firewall({ RAKIT_EGRESS_ALLOW: '10.20.5.7:5432' });
+    const generated = lines(['nft-runc', '990'], { RAKIT_EGRESS_ALLOW: '10.20.5.7:5432' });
+
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('table inet bolt_sandbox\ndelete table inet bolt_sandbox\ntable inet bolt_sandbox {');
+    expect(r.stdout).toContain('type filter hook output priority -10; policy accept;');
+
+    for (const line of generated) {
+      expect(r.stdout).toContain(`    ${line}\n`);
+    }
+  });
+
+  it('invalid configuration: reject-all table for that user, exit 1', () => {
+    const r = firewall({ RAKIT_EGRESS_INTERNET: 'gopher' });
+    const chain = r.stdout.split('policy accept;\n')[1];
+
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain('delete table inet bolt_sandbox');
+    expect(chain.split('\n').filter((l) => l.trim() && l.trim() !== '}')).toEqual(['    meta skuid 990 reject']);
+    expect(r.stderr).toContain('gopher');
+  });
+});
