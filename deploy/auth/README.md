@@ -174,10 +174,17 @@ RAKIT_EGRESS_INTERNET=proxy:http://10.0.0.9:3128
 
 Format of the file (the firewall and Docker Compose read it with different parsers):
 
-- One `KEY=value` per line, only these three keys are read. No `export`, no inline comments, no multi-line
-  values; quote a value that contains spaces. A line the firewall ignores can still be read by compose, so keep it simple.
+- One `KEY=value` per line, at the start of the line; only these three keys are read. No inline comments, no
+  multi-line values; quote a value that contains spaces. A line that mentions a key in another form (`export KEY=`,
+  an indented key, `KEY: value`) is an invalid configuration, because compose would read it and the firewall not.
 - Compose also loads the file into `app-prod` and `runtime` (listed first, so `.env`, `.env.local` and
-  `.env.runtime` win). The admin console (`/admin/network`, read-only) shows the configuration that applies.
+  `.env.runtime` win). The file must be readable by the user who runs `docker compose`: compose skips a missing
+  file but fails on an unreadable one.
+- The admin console (`/admin/network`, read-only) shows the configuration compose loaded at the last
+  `docker compose up -d`. It does not show proxy-resolution, bridge or nft failures on the host; for those, check
+  `systemctl --failed` and run `sudo /usr/local/sbin/egress-rules check`.
+- `RUNTIME_SANDBOX_DNS`, when set, overrides `RAKIT_EGRESS_DNS` for the sandbox `resolv.conf`. Leave it unset in
+  `off` and `proxy:` mode.
 - IPv4 only; IPv6 entries are invalid. An allowlist prefix shorter than `/8` is invalid, and a host-bit entry such as
   `10.20.5.7/16` becomes `10.20.0.0/16`.
 
@@ -186,7 +193,8 @@ Format of the file (the firewall and Docker Compose read it with different parse
 No setting opens these:
 
 - The RakIT host itself (every address it owns and its service ports) and its container and bridge networks
-  (`docker0`, `br-*`). An allowlist range that covers them, such as `10.0.0.0/8`, does not reach them.
+  (`docker0`, `br-*`). An allowlist range that covers them, such as `10.0.0.0/8`, does not reach them. So a DNS
+  server or proxy running on the RakIT host itself is always blocked; run them on another machine.
 - Cloud metadata and link-local addresses (`169.254.0.0/16`, `168.63.129.16`), loopback, multicast and reserved ranges.
   Entries touching them are invalid.
 - Other private ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`) unless allowlisted.
@@ -199,11 +207,15 @@ No setting opens these:
 - `proxy:<url>`: only that proxy's `ip:port` is reachable. **Requires `RAKIT_EGRESS_DNS`.** Sandboxes and deployed
   apps get `HTTP_PROXY`, `HTTPS_PROXY` (and lower case), `npm_config_proxy`, `npm_config_https_proxy` and `NO_PROXY=localhost,127.0.0.1,<allowlist>`. The port is
   required and the URL must not contain credentials (refused). A host name is resolved again every minute by the
-  firewall timer; a name that does not resolve is an invalid configuration. A proxy running on the RakIT host
-  itself cannot be used, because the host is always blocked.
+  firewall timer and every address it resolves to is allowed. If the name fails to resolve on a tick, egress fails
+  closed for that tick. A proxy running on the RakIT host itself cannot be used, because the host is always blocked.
 
-In `off` mode the rootless daemons still pull images and deploy builds still run `apk add`, as the sandbox/deploy
-user. Put a registry and apk mirror in `RAKIT_EGRESS_ALLOW`, or use `proxy:`; otherwise pulls and builds fail.
+Image pulls and deploy builds do **not** go through the proxy. The rootless daemons pull base images, the managed
+DB image and `curlimages/curl` (used by the verify scripts), and deploy builds run `apk add`, directly as the
+sandbox/deploy user, so in both `off` and `proxy:` mode they are blocked. Before switching, put a registry and apk
+mirror in `RAKIT_EGRESS_ALLOW`, or pull the images you need first. In particular pull `curlimages/curl:8.11.1` on
+each rootless daemon (running the verify scripts once while the mode is still `on` does that); otherwise pulls,
+builds and the verify scripts fail.
 
 DNS: runc sandboxes can still use the host resolver (the systemd-resolved stub `127.0.0.53` and its upstream
 resolvers), in addition to `RAKIT_EGRESS_DNS`. This is deliberate: the rootless daemon and BuildKit resolve
@@ -218,7 +230,7 @@ shows the error and the entry. Fix the file; the next timer tick (within a minut
 elsewhere, check it, then move it into place:
 
 ```
-RAKIT_EGRESS_FILE=/root/egress.env.draft egress-rules check   # normalized configuration, or the error
+sudo env RAKIT_EGRESS_FILE=/root/egress.env.draft /usr/local/sbin/egress-rules check   # normalized, or the error
 sudo mv /root/egress.env.draft /etc/rakit/egress.env
 ```
 
@@ -227,9 +239,16 @@ sudo mv /root/egress.env.draft /etc/rakit/egress.env
 After editing the file, restart the firewalls and recreate the containers (from the repository root):
 
 ```
-sudo systemctl restart bolt-sandbox-firewall bolt-deploy-firewall   # and bolt-vm-firewall on a Kata host
+sudo systemctl restart bolt-sandbox-firewall
+sudo systemctl restart bolt-deploy-firewall   # only on a host set up with setup-sandbox-host.sh bolt-deploy
+sudo systemctl restart bolt-vm-firewall       # only on a Kata host
 docker compose --profile production up -d app-prod runtime
 ```
+
+The firewall rules apply to every container at once, but the proxy variables (`HTTP_PROXY`, `NO_PROXY`, ...) are
+set when a container is created. After a change of mode or allowlist, existing sandboxes keep their old variables
+until they are recreated (stop or delete the project's sandbox; it is created again on next use), and deployed
+apps until their next deploy (redeploy them).
 
 First install or upgrade (the generator, units and the compose change must all be new):
 
@@ -254,7 +273,14 @@ The runc check probes cloud metadata, the Azure wireserver, the host's own IP, `
 Tailscale addresses, and that the internet follows the mode. It does not probe other private ranges; use
 `RAKIT_EGRESS_VERIFY` below for an allowlisted address, and test any other range you care about yourself. The
 Kata check probes metadata, the wireserver, its daemon namespace and the host's addresses. To prove an allowlisted destination connects, pass it in the caller's environment (it is not read from the
-file): `sudo RAKIT_EGRESS_VERIFY=10.20.5.7:5432 ./verify-sandbox-host.sh bolt-sandbox`.
+file): `sudo RAKIT_EGRESS_VERIFY=10.20.5.7:5432 ./verify-sandbox-host.sh bolt-sandbox`. Both scripts read the
+configuration through `egress-rules check`, so an invalid file is a FAIL, and a probe that could not run (a docker
+or DNS failure) is a FAIL, never a PASS.
+
+The allowlisted destination must be on **another machine**: the host's own addresses and its docker bridges are
+always blocked by design. Also probe by hand a private address that is **not** allowlisted and that really listens
+(another port on the DB machine, or another host in the network): it must be blocked. Without a listener,
+"blocked" proves nothing.
 
 ### One-time checks on Linux
 
