@@ -5,11 +5,9 @@ Before=user@@UID@.service
 
 [Service]
 Type=oneshot
-# The file first, so a stray line in it cannot redirect the generator or switch on the dry run.
-EnvironmentFile=-/etc/rakit/egress.env
-Environment=EGRESS_RULES=/usr/local/sbin/egress-rules
-Environment=BOLT_FIREWALL_DRY_RUN=
-ExecStart=/usr/local/sbin/bolt-sandbox-firewall @USER@
+# Clean environment: nothing but this unit can set BOLT_FIREWALL_DRY_RUN, EGRESS_RULES, RAKIT_EGRESS_RESOLV,
+# RAKIT_EGRESS_HOST_BRIDGES, RAKIT_EGRESS_SYSFS or PATH. egress-rules.sh reads /etc/rakit/egress.env itself.
+ExecStart=/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/bolt-sandbox-firewall @USER@
 
 [Install]
 WantedBy=multi-user.target

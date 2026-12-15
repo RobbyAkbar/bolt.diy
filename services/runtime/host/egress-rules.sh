@@ -10,6 +10,7 @@
 #   RAKIT_EGRESS_ALLOW         CIDR[:port] entries, comma and/or space separated; an IP without /n is /32
 #   RAKIT_EGRESS_DNS           IPv4 resolvers, comma separated
 #   RAKIT_EGRESS_INTERNET      on | off | proxy:http(s)://host:port; empty means on
+#   RAKIT_EGRESS_FILE          config file with those three keys (default /etc/rakit/egress.env; empty skips it)
 #   RAKIT_EGRESS_RESOLV        upstream resolv.conf for runc's default DNS (default /run/systemd/resolve/resolv.conf)
 #   RAKIT_EGRESS_HOST_BRIDGES  host bridge subnets; when unset, read from $RAKIT_EGRESS_SYSFS/*/bridge and `ip`
 #   RAKIT_EGRESS_SYSFS         network sysfs root for that discovery (default /sys/class/net; for tests)
@@ -37,6 +38,23 @@ case $cmd in
   nft-kata) [ $# -eq 2 ] || usage; case $2 in '' | *[!0-9./]*) usage ;; esac ;;
   *) usage ;;
 esac
+
+# The config file: only these three keys are read, as data (never sourced); its values beat the environment.
+# Other lines (PATH, RAKIT_EGRESS_HOST_BRIDGES, ...) are ignored, so a stray line cannot weaken the rules.
+conf=${RAKIT_EGRESS_FILE-/etc/rakit/egress.env}
+if [ -n "$conf" ] && [ -e "$conf" ]; then
+  [ -f "$conf" ] && [ -r "$conf" ] || die "cannot read $conf"
+  for key in ALLOW DNS INTERNET; do
+    line=$(grep "^RAKIT_EGRESS_$key=" "$conf" | tail -n 1) || line=
+    [ -n "$line" ] || continue
+    val=$(printf '%s\n' "${line#*=}" | sed -e "s/^\"\(.*\)\"\$/\1/" -e "s/^'\(.*\)'\$/\1/")
+    case $key in
+      ALLOW) RAKIT_EGRESS_ALLOW=$val ;;
+      DNS) RAKIT_EGRESS_DNS=$val ;;
+      INTERNET) RAKIT_EGRESS_INTERNET=$val ;;
+    esac
+  done
+fi
 
 mode=${RAKIT_EGRESS_INTERNET:-on}
 proxy_url= proxy=

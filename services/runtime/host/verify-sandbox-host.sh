@@ -8,13 +8,8 @@ U=${1:-bolt-sandbox}
 [ -r "/etc/$U.env" ] || { echo "FAIL /etc/$U.env missing (run setup-sandbox-host.sh $U)"; exit 1; }
 # shellcheck disable=SC1090
 . "/etc/$U.env"
-# Same egress configuration the firewall unit reads; absent means internet on, no allowlist.
-if [ -r /etc/rakit/egress.env ]; then
-  set -a
-  # shellcheck disable=SC1091
-  . /etc/rakit/egress.env
-  set +a
-fi
+# Same egress configuration the firewall reads; absent means internet on. Read as data, one key, never sourced.
+RAKIT_EGRESS_INTERNET=$(grep '^RAKIT_EGRESS_INTERNET=' /etc/rakit/egress.env 2>/dev/null | tail -n 1 | sed -e 's/^[^=]*=//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/")
 mode=${RAKIT_EGRESS_INTERNET:-on}
 
 fail=0

@@ -22,7 +22,7 @@ writeFileSync(RESOLV, '# upstream\nnameserver 168.63.129.16\nnameserver fe80::1\
 type Env = Record<string, string | undefined>;
 
 const run = (cmd: string[], env: Env) => {
-  const merged: Env = { PATH: process.env.PATH, RAKIT_EGRESS_RESOLV: RESOLV, RAKIT_EGRESS_HOST_BRIDGES: '', ...env };
+  const merged: Env = { PATH: process.env.PATH, RAKIT_EGRESS_RESOLV: RESOLV, RAKIT_EGRESS_HOST_BRIDGES: '', RAKIT_EGRESS_FILE: '', ...env };
 
   return spawnSync('sh', [SCRIPT, ...cmd], {
     env: Object.fromEntries(Object.entries(merged).filter(([, v]) => v !== undefined)),
@@ -286,6 +286,7 @@ describe('bolt-sandbox-firewall.sh', () => {
           BOLT_FIREWALL_DRY_RUN: '1',
           RAKIT_EGRESS_RESOLV: RESOLV,
           RAKIT_EGRESS_HOST_BRIDGES: '',
+          RAKIT_EGRESS_FILE: '',
           ...env,
         }).filter(([, v]) => v !== undefined),
       ),
@@ -353,5 +354,59 @@ describe('bolt-sandbox-firewall.sh', () => {
 
     expect(r.status).toBe(0);
     expect(readFileSync(log, 'utf8').match(/^=== call/gm)).toHaveLength(1);
+  });
+});
+
+describe('egress.env file (RAKIT_EGRESS_FILE)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'egress-file-'));
+  const conf = (text: string, name = 'egress.env') => {
+    const f = join(dir, name);
+    writeFileSync(f, text);
+
+    return f;
+  };
+
+  it('takes only the three keys, strips quotes, and beats the environment', () => {
+    const f = conf(
+      [
+        '# comment',
+        'RAKIT_EGRESS_ALLOW="10.20.5.7:5432 10.20.0.0/16"',
+        "RAKIT_EGRESS_DNS='10.0.0.2'",
+        'RAKIT_EGRESS_INTERNET=off',
+        'RAKIT_EGRESS_HOST_BRIDGES=',
+        'PATH=/nonexistent',
+        '',
+      ].join('\n'),
+    );
+    const out = lines(['nft-runc', '990'], {
+      RAKIT_EGRESS_FILE: f,
+      RAKIT_EGRESS_ALLOW: '10.99.0.0/16',
+      RAKIT_EGRESS_INTERNET: 'on',
+      RAKIT_EGRESS_HOST_BRIDGES: '10.77.0.0/24',
+    }).join('\n');
+
+    expect(out).toContain('10.20.5.7/32 meta l4proto { tcp, udp } th dport 5432 accept');
+    expect(out).toContain('10.20.0.0/16 accept');
+    expect(out).toContain('10.0.0.2');
+    expect(out).not.toContain('10.99.0.0');
+    expect(out).toContain('10.77.0.0/24'); // HOST_BRIDGES from the file was ignored
+    expect(out.trim().endsWith('reject')).toBe(true); // internet=off from the file
+  });
+
+  it.skipIf(process.getuid?.() === 0)('an unreadable file is invalid configuration', () => {
+    const f = conf('RAKIT_EGRESS_INTERNET=on\n', 'locked.env');
+    chmodSync(f, 0o000);
+    const r = run(['nft-runc', '990'], { RAKIT_EGRESS_FILE: f });
+
+    expect(r.status).toBe(2);
+    expect(r.stdout).toBe('');
+    expect(r.stderr).toContain('locked.env');
+  });
+
+  it('the firewall unit has no EnvironmentFile and starts through env -i', () => {
+    const unit = readFileSync(join(HOST, 'bolt-sandbox-firewall.service'), 'utf8');
+
+    expect(unit).not.toMatch(/^EnvironmentFile=/m);
+    expect(unit).toMatch(/^ExecStart=\/usr\/bin\/env -i /m);
   });
 });
