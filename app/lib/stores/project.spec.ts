@@ -29,10 +29,15 @@ const fetchMock = vi.fn();
 const posted = (url: string) =>
   fetchMock.mock.calls.filter(([u]) => u === url).map(([, init]) => JSON.parse((init as RequestInit).body as string));
 
+// The module of the running test: its window/document listeners are removed afterwards.
+let loaded: typeof import('./project') | undefined;
+
 async function load() {
   vi.resetModules();
 
   const project = await import('./project');
+  loaded = project;
+
   const { sessionStore } = await import('./session');
   const { page } = await import('~/lib/runtime-adapter/choice');
   sessionStore.set({ status: 'ready', me: { userId: 'me', name: 'Me' } as any });
@@ -64,6 +69,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  loaded?.leaveProject();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -129,6 +135,61 @@ describe('project session', () => {
     expect(currentProject.get()!.held).toBe(true);
     expect(page.reload).not.toHaveBeenCalled();
     expect(toast.warning).not.toHaveBeenCalled();
+  });
+
+  it('a holder whose last confirmed heartbeat is older than the lease TTL stops writing', async () => {
+    const { enterProject, sendBlock, holdsLease } = await load();
+    await enterProject('p1');
+    expect(holdsLease()).toBe(true);
+
+    // The tab sleeps: timers do not run, then the clock jumps past the TTL with the network still down.
+    leaseFails = true;
+    vi.setSystemTime(Date.now() + 181_000);
+
+    expect(holdsLease()).toBe(false);
+    expect(sendBlock('build')).toBe('project.readonly.send');
+  });
+
+  it('becoming visible again or coming back online heartbeats at once', async () => {
+    const { enterProject } = await load();
+    await enterProject('p1');
+
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(posted('/api/projects/p1/lease')).toEqual([{ action: 'acquire' }, { action: 'heartbeat' }]);
+
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(posted('/api/projects/p1/lease')).toHaveLength(3);
+  });
+
+  it('a heartbeat refused with 403 (member removed, project archived) means the lease is not held', async () => {
+    const { enterProject, currentProject, holdsLease, sendBlock } = await load();
+    await enterProject('p1');
+
+    leaseStatus = 403;
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(currentProject.get()!.held).toBe(false);
+    expect(holdsLease()).toBe(false);
+    expect(sendBlock('build')).toBe('project.readonly.send');
+  });
+
+  it('regaining the lease after losing it reloads the workspace before any write is allowed', async () => {
+    const { enterProject, holdsLease, sendBlock, page } = await load();
+    await enterProject('p1');
+
+    leaseFails = true;
+    vi.setSystemTime(Date.now() + 181_000);
+    leaseFails = false;
+
+    // The server still (or again) has this user as holder; the files on this page may be older than the workspace.
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(page.reload).toHaveBeenCalledTimes(1);
+    expect(holdsLease()).toBe(false);
+    expect(sendBlock('build')).toBe('project.readonly.send');
   });
 
   it('entering another project stops the old heartbeat; leaveProject stops it too', async () => {

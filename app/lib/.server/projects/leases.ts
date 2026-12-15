@@ -1,7 +1,5 @@
 import type { Lease } from './store';
-
-export const LEASE_TTL_MS = 180_000;
-export const LEASE_HEARTBEAT_MS = 60_000;
+import { LEASE_TTL_MS } from '~/lib/common/projectLease';
 
 const iso = (ms: number) => new Date(ms).toISOString();
 

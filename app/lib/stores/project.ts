@@ -1,6 +1,7 @@
 import { atom } from 'nanostores';
 import { toast } from 'react-toastify';
 import { sessionStore } from './session';
+import { LEASE_HEARTBEAT_MS, LEASE_TTL_MS } from '~/lib/common/projectLease';
 import { t } from '~/lib/i18n';
 import { getProject, lease, type ProjectView } from '~/lib/persistence/serverProjects';
 import { page } from '~/lib/runtime-adapter/choice';
@@ -12,31 +13,85 @@ export const currentProject = atom<OpenProject | undefined>(undefined);
 /** undefined = a new thread or the viewer's own. */
 export const threadAuthorId = atom<string | undefined>(undefined);
 
-const HEARTBEAT_MS = 60_000;
-
 let entering: { id: string; promise: Promise<OpenProject> } | undefined;
 let timer: ReturnType<typeof setInterval> | undefined;
+let wake: (() => void) | undefined;
+
+/** When a request that the server answered `held: true` was sent; undefined until this tab has held the lease. */
+let confirmedAt: number | undefined;
+
+/** Held, and confirmed by the server within the lease TTL: a tab that slept may have lost it in the meantime. */
+export function holdsLease(): boolean {
+  return Boolean(currentProject.get()?.held) && (confirmedAt === undefined || Date.now() - confirmedAt <= LEASE_TTL_MS);
+}
 
 function stopHeartbeat() {
   clearInterval(timer);
   timer = undefined;
+
+  if (wake) {
+    document.removeEventListener('visibilitychange', wake);
+    window.removeEventListener('online', wake);
+    wake = undefined;
+  }
+}
+
+function startHeartbeat(id: string) {
+  stopHeartbeat();
+  timer = setInterval(() => void beat(id), LEASE_HEARTBEAT_MS);
+
+  if (typeof document === 'undefined') {
+    return; // no page to wake (server render, node tests)
+  }
+
+  // A resumed laptop or a restored network confirms the lease at once instead of at the next tick.
+  wake = () => {
+    if (document.visibilityState === 'visible') {
+      void beat(id);
+    }
+  };
+  document.addEventListener('visibilitychange', wake);
+  window.addEventListener('online', wake);
 }
 
 const activeId = () => currentProject.get()?.id;
 
 async function beat(id: string) {
+  const sent = Date.now();
+  const confirmed = holdsLease();
+
   let answer;
 
   try {
     answer = await lease(id, 'heartbeat');
-  } catch {
-    return; // a failed heartbeat changes nothing; the next one retries
+  } catch (error) {
+    const status = (error as { status?: number }).status ?? 0;
+    const open = currentProject.get();
+
+    // Session gone, member removed or project archived: final. A network failure changes nothing; the next one retries.
+    if (status >= 400 && status < 500 && open?.id === id) {
+      currentProject.set({ ...open, held: false });
+    }
+
+    return;
   }
 
   const open = currentProject.get();
 
   if (!open || open.id !== id) {
     return;
+  }
+
+  if (answer.held && !confirmed) {
+    // Regained after a gap: another holder may have written meanwhile, so the workspace is reloaded before any write.
+    currentProject.set({ ...open, lease: answer.lease, held: false });
+    page.reload();
+
+    return;
+  }
+
+  if (answer.held) {
+    confirmedAt = sent;
   }
 
   currentProject.set({ ...open, lease: answer.lease, held: answer.held });
@@ -57,7 +112,9 @@ async function open(id: string, authorId?: string): Promise<OpenProject> {
   let current = view.lease;
 
   if (view.role !== 'viewer' && (!view.lease || view.lease.userId === me)) {
+    const sent = Date.now();
     ({ held, lease: current } = await lease(id, 'acquire'));
+    confirmedAt = held ? sent : confirmedAt;
   }
 
   const project: OpenProject = { ...view, lease: current, held };
@@ -69,8 +126,7 @@ async function open(id: string, authorId?: string): Promise<OpenProject> {
 
   currentProject.set(project);
   threadAuthorId.set(authorId);
-  stopHeartbeat();
-  timer = setInterval(() => void beat(id), HEARTBEAT_MS);
+  startHeartbeat(id);
 
   return project;
 }
@@ -145,5 +201,5 @@ export function sendBlock(chatMode: 'discuss' | 'build'): string | null {
 
   const project = currentProject.get();
 
-  return chatMode === 'build' && project && !project.held ? 'project.readonly.send' : null;
+  return chatMode === 'build' && project && !holdsLease() ? 'project.readonly.send' : null;
 }

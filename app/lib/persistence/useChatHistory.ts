@@ -39,7 +39,7 @@ import { runtime } from '~/lib/runtime-adapter';
 import { needsFreshPage, page, runtimeKind, withActiveRuntime } from '~/lib/runtime-adapter/choice';
 import type { FileMap } from '~/lib/stores/files';
 import { logStore } from '~/lib/stores/logs'; // Import logStore
-import { currentProject, leaveProject } from '~/lib/stores/project';
+import { currentProject, holdsLease, leaveProject } from '~/lib/stores/project';
 import { workbenchStore } from '~/lib/stores/workbench';
 import type { ContextAnnotation } from '~/types/context';
 import { WORK_DIR } from '~/utils/constants';
@@ -742,7 +742,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       const serverMode = isServerHistory(db);
 
       // A shared project's snapshot is the workspace of its lease holder, and only once the map mirrors all of it.
-      if (serverMode && (currentProject.get()?.held === false || !workspaceKnownRef.current)) {
+      if (serverMode && ((currentProject.get() && !holdsLease()) || !workspaceKnownRef.current)) {
         return;
       }
 
