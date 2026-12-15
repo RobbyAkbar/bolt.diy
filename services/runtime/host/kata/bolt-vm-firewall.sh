@@ -48,6 +48,7 @@ $(printf '%s\n' "$1" | sed 's/^/    /')
   }
   chain input {
     type filter hook input priority filter - 10; policy accept;
+    iifname "$VM_IF" meta nfproto ipv6 drop
     ip saddr $SPACE ct state established,related accept
     ip saddr $SPACE reject with icmpx admin-prohibited
   }
@@ -65,16 +66,17 @@ if [ "${BOLT_FIREWALL_DRY_RUN:-}" = 1 ]; then
 fi
 
 # If nft rejects the generated rules (at boot there is no old table), still never run without a filter.
-table_for "$body" | nft -f - || { rc=1; fw='target REJECT'; table_for "ip saddr $SPACE reject with icmpx admin-prohibited" | nft -f -; }
+table_for "$body" | nft -f - || { rc=1; fw='target REJECT'; table_for "ip saddr $SPACE reject with icmpx admin-prohibited" | nft -f - || true; }
+
+# Second layer, before DOCKER-USER: its reload empties that chain, so the rules below are re-added in the same run.
+# Reject-all when the configuration is invalid or nft failed: never skipped, never opened.
+if systemctl is-active --quiet firewalld; then
+  printf '%s\n' "$fw" | "$SYNC" || rc=1
+fi
 
 ensure() { iptables -C DOCKER-USER "$@" 2>/dev/null || iptables -I DOCKER-USER "$@"; }
 if iptables -L DOCKER-USER -n >/dev/null 2>&1; then
   ensure -d "$SPACE" -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment bolt-vm -j ACCEPT
   ensure -s "$SPACE" -m comment --comment bolt-vm -j ACCEPT
-fi
-
-# Second layer. Reject-all when the configuration is invalid or nft failed: never skipped, never opened.
-if systemctl is-active --quiet firewalld; then
-  printf '%s\n' "$fw" | "$SYNC" || rc=1
 fi
 exit "$rc"

@@ -472,6 +472,7 @@ describe('kata', () => {
     expect(chain(r.stdout, 'forward')).toEqual([IPV6_DROP, NO_CROSS, ...lines(['nft-kata', SPACE], env), ...TAIL]);
     expect(r.stdout).not.toMatch(/ip saddr \S+ meta nfproto ipv6/);
     expect(chain(r.stdout, 'input')).toEqual([
+      IPV6_DROP,
       `ip saddr ${SPACE} ct state established,related accept`,
       `ip saddr ${SPACE} reject with icmpx admin-prohibited`,
     ]);
@@ -498,17 +499,20 @@ describe('kata', () => {
       `ip saddr ${SPACE} reject with icmpx admin-prohibited`,
       ...TAIL,
     ]);
-    expect(chain(r.stdout, 'input')).toHaveLength(2);
+    expect(chain(r.stdout, 'input')).toHaveLength(3);
     expect(chain(r.stdout, 'postrouting')).toHaveLength(1);
   });
 
   // Fake nft/iptables/systemctl/firewall-cmd on PATH. nft fails on call 1 with NFT_FAIL_FIRST; firewalld is "active".
-  const fakeBin = (failFirst: boolean) => {
+  const fakeBin = (failFirst: boolean | 'always') => {
     const dir = mkdtempSync(join(tmpdir(), 'vm-fake-'));
     const nftLog = join(dir, 'nft.log');
     const fwLog = join(dir, 'fw.log');
     const sh = (body: string) => `#!/bin/sh\n${body}\n`;
-    writeFileSync(join(dir, 'iptables'), sh('exit 0'));
+    writeFileSync(
+      join(dir, 'iptables'),
+      sh(`echo "iptables $*" >> "${fwLog}"; case "$*" in -C*) exit 1 ;; esac; exit 0`),
+    );
     writeFileSync(join(dir, 'systemctl'), sh('exit 0'));
     writeFileSync(
       join(dir, 'firewall-cmd'),
@@ -517,7 +521,7 @@ describe('kata', () => {
     writeFileSync(
       join(dir, 'nft'),
       sh(
-        `n=$(grep -c '^=== call' "${nftLog}" 2>/dev/null || true); n=\${n:-0}; echo "=== call $((n + 1))" >> "${nftLog}"; cat >> "${nftLog}"; ${failFirst ? '[ "$n" != 0 ]' : 'true'}`,
+        `n=$(grep -c '^=== call' "${nftLog}" 2>/dev/null || true); n=\${n:-0}; echo "=== call $((n + 1))" >> "${nftLog}"; cat >> "${nftLog}"; ${failFirst === 'always' ? 'false' : failFirst ? '[ "$n" != 0 ]' : 'true'}`,
       ),
     );
 
@@ -563,7 +567,13 @@ describe('kata', () => {
     expect(calls).toContain(
       '--add-rich-rule=rule priority="-10" family="ipv4" destination address="10.0.0.2" port port="53" protocol="udp" accept',
     );
-    expect(calls.trim().split('\n').pop()).toBe('--reload');
+    expect(
+      calls
+        .trim()
+        .split('\n')
+        .filter((l) => !l.startsWith('iptables'))
+        .pop(),
+    ).toBe('--reload');
   });
 
   it('invalid configuration: firewalld is synced to reject-all, never skipped, never opened', () => {
@@ -583,6 +593,35 @@ describe('kata', () => {
     expect(calls).not.toContain('accept');
   });
 
+  it('firewalld is synced (and reloaded) before the DOCKER-USER rules are restored', () => {
+    const { dir, fwLog } = fakeBin(false);
+
+    firewall({
+      PATH: `${dir}:${process.env.PATH}`,
+      BOLT_FIREWALL_DRY_RUN: undefined,
+      RAKIT_EGRESS_INTERNET: 'off',
+      RAKIT_EGRESS_DNS: '10.0.0.2',
+    });
+
+    const calls = readFileSync(fwLog, 'utf8').trim().split('\n');
+    const reload = calls.indexOf('--reload');
+    const firstInsert = calls.findIndex((l) => l.startsWith('iptables -I DOCKER-USER'));
+
+    expect(reload).toBeGreaterThanOrEqual(0);
+    expect(firstInsert).toBeGreaterThan(reload);
+    expect(calls.slice(reload).filter((l) => l.startsWith('iptables -I DOCKER-USER'))).toHaveLength(2);
+  });
+
+  it('nft fails twice: reject-all is still synced to firewalld and exit is 1', () => {
+    const { dir, fwLog } = fakeBin('always');
+    const r = firewall({ PATH: `${dir}:${process.env.PATH}`, BOLT_FIREWALL_DRY_RUN: undefined });
+    const calls = readFileSync(fwLog, 'utf8');
+
+    expect(r.status).toBe(1);
+    expect(calls).toContain('--set-target=REJECT');
+    expect(calls).not.toContain('--add-rich-rule');
+  });
+
   it('firewalld inactive: no firewall-cmd call', () => {
     const { dir, fwLog } = fakeBin(false);
     writeFileSync(join(dir, 'systemctl'), '#!/bin/sh\nexit 3\n');
@@ -590,7 +629,11 @@ describe('kata', () => {
     const r = firewall({ PATH: `${dir}:${process.env.PATH}`, BOLT_FIREWALL_DRY_RUN: undefined });
 
     expect(r.status).toBe(0);
-    expect(() => readFileSync(fwLog, 'utf8')).toThrow();
+    expect(
+      readFileSync(fwLog, 'utf8')
+        .split('\n')
+        .filter((l) => l && !l.startsWith('iptables')),
+    ).toEqual([]);
   });
 
   describe('firewalld-sync.sh', () => {
@@ -629,6 +672,45 @@ describe('kata', () => {
 
       expect(r.stdout).toBe([stale, ...OLD].map((x) => `remove ${x}\n`).join('') + 'target REJECT\nreload\n');
       expect(r.stdout).not.toContain('add ');
+    });
+
+    it('permanent == desired but runtime differs (failed reload): reload is retried', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'sync-'));
+      const [cur, run] = [join(dir, 'cur'), join(dir, 'run')];
+      writeFileSync(cur, `${OLD.join('\n')}\n`);
+      writeFileSync(run, `${stale}\n${OLD.join('\n')}\n`);
+
+      const desired = `${OLD.join('\n')}\ntarget ACCEPT\n`;
+
+      expect(RUN_SYNC(desired, ['--current', cur, '--current-target', 'ACCEPT', '--runtime', run]).stdout).toBe(
+        'reload\n',
+      );
+      expect(
+        RUN_SYNC(desired, ['--current', cur, '--current-target', 'ACCEPT', '--runtime-target', 'REJECT']).stdout,
+      ).toBe('reload\n');
+      expect(
+        RUN_SYNC(desired, [
+          '--current',
+          cur,
+          '--current-target',
+          'ACCEPT',
+          '--runtime',
+          cur,
+          '--runtime-target',
+          'ACCEPT',
+        ]).stdout,
+      ).toBe('');
+    });
+
+    it('a failing firewall-cmd list is an error, not an empty list', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'sync-fail-'));
+      writeFileSync(join(dir, 'firewall-cmd'), '#!/bin/sh\nexit 1\n');
+      chmodSync(join(dir, 'firewall-cmd'), 0o755);
+
+      const r = RUN_SYNC(`${OLD[0]}\ntarget ACCEPT\n`, [], { PATH: `${dir}:${process.env.PATH}` });
+
+      expect(r.status).not.toBe(0);
+      expect(r.stdout).toBe('');
     });
 
     it('rejects input without a target line', () => {
