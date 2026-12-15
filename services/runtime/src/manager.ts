@@ -152,19 +152,15 @@ export class SandboxManager {
       if (entry.info.running && this.now() - entry.lastUsed > this.config.idleStopMs) {
         await this.#stop(entry);
       } else if (!entry.info.running && this.now() - (entry.stoppedAt ?? this.now()) > this.config.volumeTtlMs) {
-        /*
-         * Fail closed: if the app cannot answer, keep the volume. Container and network go either way (the bridge
-         * address pool is finite); the next open recreates them on the kept volume.
-         */
-        const removeVolume = !(await this.retain(entry.info.id).catch(() => true));
-
-        await this.provider.destroy(entry.info.id, { removeVolume });
-        this.#entries.delete(entry.info.id);
-
-        // A kept volume that was never restored is still fresh.
-        if (removeVolume) {
-          this.#fresh.delete(entry.info.id);
+        // Fail closed: if the app cannot answer, keep the volume.
+        if (await this.retain(entry.info.id).catch(() => true)) {
+          entry.stoppedAt = this.now();
+          continue;
         }
+
+        await this.provider.destroy(entry.info.id, { removeVolume: true });
+        this.#entries.delete(entry.info.id);
+        this.#fresh.delete(entry.info.id);
       }
     }
   }
