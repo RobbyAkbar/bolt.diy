@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { site } from './fixture';
@@ -102,6 +102,67 @@ describe('rakit verify', () => {
 
     expect(r.status).toBe(1);
     expect(r.stdout).toContain('FAIL caddy has no container');
+  });
+});
+
+describe('rakit verify: the CA bundle for the caddy routes check', () => {
+  const bundle = (s: ReturnType<typeof site>) => readFileSync(join(s.d, 'calls.bundle'), 'utf8');
+  const bundlePath = (s: ReturnType<typeof site>) => bundle(s).split('\n')[0].replace('BUNDLE=', '');
+
+  /** A site with provided TLS (any readable files will do for verify), optionally with RAKIT_CA_FILE. */
+  function provided(withCa: boolean) {
+    const s = site({ installed: true, cfg: 'RAKIT_TLS=provided\n' });
+    const f = join(s.d, 'x.pem');
+    writeFileSync(f, 'x');
+
+    const ca = withCa ? `RAKIT_CA_FILE=${f}\n` : '';
+    writeFileSync(
+      join(s.etc, 'rakit.env'),
+      `${readFileSync(join(s.etc, 'rakit.env'), 'utf8')}RAKIT_TLS_CERT=${f}\nRAKIT_TLS_KEY=${f}\n${ca}`,
+    );
+
+    return s;
+  }
+
+  it('internal: trusts Caddy\'s root, read inside the container, and removes the temp file afterwards', () => {
+    const s = site({ installed: true });
+    const r = s.run(['verify']);
+
+    expect(r.status).toBe(0);
+    expect(bundlePath(s)).not.toBe('');
+    expect(bundle(s)).toContain(readFileSync(s.env.ROOTCRT, 'utf8'));
+    expect(existsSync(bundlePath(s))).toBe(false);
+  });
+
+  it('internal: no root certificate is a FAIL of that step; the other checks still run', () => {
+    const s = site({ installed: true });
+    const r = s.run(['verify'], { env: { CADDY_EXEC_FAIL: '1' } });
+
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("FAIL cannot read Caddy's root certificate");
+    expect(r.stdout).toContain('FAIL caddy routes');
+    expect(ran('check-image.sh')).toBe(true);
+  });
+
+  it('provided with RAKIT_CA_FILE: the system CAs plus the checked copy in /etc/rakit/ca.pem', () => {
+    const s = provided(true);
+    const sys = join(s.d, 'system.crt');
+    writeFileSync(sys, 'SYSTEM CAS\n');
+    writeFileSync(join(s.etc, 'ca.pem'), 'COMPANY CA\n');
+
+    expect(s.run(['verify'], { env: { RAKIT_SYSTEM_CA: sys } }).status).toBe(0);
+    expect(bundle(s).split('\n').slice(1, 3)).toEqual(['SYSTEM CAS', 'COMPANY CA']);
+    expect(existsSync(bundlePath(s))).toBe(false);
+  });
+
+  it('provided without RAKIT_CA_FILE, and acme: curl keeps the system trust store', () => {
+    const p = provided(false);
+    expect(p.run(['verify']).status).toBe(0);
+    expect(bundle(p)).toBe('BUNDLE=\n');
+
+    const a = site({ installed: true, cfg: 'RAKIT_TLS=acme\n' });
+    expect(a.run(['verify']).status).toBe(0);
+    expect(bundle(a)).toBe('BUNDLE=\n');
   });
 });
 

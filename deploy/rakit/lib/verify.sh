@@ -2,8 +2,9 @@
 # RAKIT_EGRESS_VERIFY (ip:port) is inherited by the host verify scripts.
 
 rakit_verify() (
-  norm=$(mktemp)
-  trap 'rm -f "$norm"' EXIT
+  norm=$(mktemp) || die "mktemp failed"
+  cadir=$(mktemp -d) || { rm -f "$norm"; die "mktemp failed"; }
+  trap 'rm -rf "$norm" "$cadir"' EXIT
   _rakit_norm "$norm"
   g() { rakit_get "$norm" "$1" || true; }
   cur=$RAKIT_ROOT/current
@@ -28,8 +29,32 @@ rakit_verify() (
     step "sandbox daemon" bash "$host/verify-sandbox-host.sh" bolt-sandbox
   fi
   step "deploy daemon" bash "$host/verify-sandbox-host.sh" bolt-deploy
-  step "caddy routes" env RAKIT_DOMAIN="$(g RAKIT_DOMAIN)" RAKIT_APPS_DOMAIN="$(g RAKIT_APPS_DOMAIN)" \
-    RAKIT_CADDY_CONTAINER=rakit-caddy-1 bash "$host/check-caddy-routes.sh"
+
+  # The host's curl does not trust Caddy's internal root or a company CA: hand it a bundle (curl reads CURL_CA_BUNDLE).
+  # Runs under `||` (errexit off): every step checks itself.
+  caddy_routes() {
+    local bundle= sys= f
+    case $(g RAKIT_TLS) in
+      internal)
+        bundle=$cadir/ca.crt
+        (_inst_fetch_root "$bundle" 1) || { echo "FAIL cannot read Caddy's root certificate (is RakIT running?)"; return 1; }
+        ;;
+      provided)
+        if [ -n "$(g RAKIT_CA_FILE)" ]; then
+          bundle=$cadir/ca.crt
+          for f in ${RAKIT_SYSTEM_CA:-/etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt}; do
+            if [ -r "$f" ]; then sys=$f; break; fi
+          done
+          { if [ -n "$sys" ]; then cat "$sys"; fi && cat "$RAKIT_ETC/ca.pem"; } >"$bundle" ||
+            { echo "FAIL cannot build a CA bundle from $RAKIT_ETC/ca.pem (run rakit install)"; return 1; }
+        fi
+        ;;
+    esac
+    if [ -n "$bundle" ]; then set -- CURL_CA_BUNDLE="$bundle"; else set --; fi
+    env "$@" RAKIT_DOMAIN="$(g RAKIT_DOMAIN)" RAKIT_APPS_DOMAIN="$(g RAKIT_APPS_DOMAIN)" \
+      RAKIT_CADDY_CONTAINER=rakit-caddy-1 bash "$host/check-caddy-routes.sh"
+  }
+  step "caddy routes" caddy_routes
 
   check_image() {
     local ci=$host/check-image.sh tc

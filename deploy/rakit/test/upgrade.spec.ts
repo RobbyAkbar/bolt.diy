@@ -103,7 +103,8 @@ describe('rakit upgrade', () => {
     expect(existsSync(join(s.root, 'releases', '0.1.0'))).toBe(true);
     expect(readFileSync(join(s.etc, 'rakit.env'), 'utf8')).toBe(rakitEnv);
     expect(readFileSync(crt, 'utf8')).toBe(crtText);
-    expect(joined().some((c) => c.includes('compose') && c.includes(' exec'))).toBe(false);
+    // exactly one read of the root: verify's, for curl's CA bundle; install did not fetch it again
+    expect(joined().filter((c) => c.includes('compose') && c.includes(' exec'))).toHaveLength(1);
     expect(joined().some((c) => c.startsWith('docker version'))).toBe(false);
 
     const loads = joined().filter((c) => c.startsWith('docker load') || c.includes(' docker load'));

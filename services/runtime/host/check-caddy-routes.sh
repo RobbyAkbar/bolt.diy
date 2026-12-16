@@ -14,11 +14,20 @@ code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 [ "$(code -H 'X-Auth-User: robby' 'http://127.0.0.1:7070/runtime/sandboxes/x/fs?path=a')" = 403 ] \
   && pass "direct calls without the proxy secret are refused" || bad "direct call without secret was not refused"
 
-out=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 https://evil-check.${RAKIT_DOMAIN}/ 2>/dev/null)
-case "$out" in 000|404) pass "no preview served for unknown host ($out)" ;; *) bad "unknown host answered $out" ;; esac
-
-out=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 https://nope-check.${RAKIT_APPS_DOMAIN}/ 2>/dev/null)
-case "$out" in 000|404) pass "no app served for unknown apps host ($out)" ;; *) bad "unknown apps host answered $out" ;; esac
+# Unknown hosts have no certificate (on-demand TLS asks the runtime, which refuses them), so a direct request ends in a
+# TLS failure (000) that proves nothing. Connect with the main domain's certificate and ask for the unknown name in
+# Host: Caddy routes by Host, so a real status proves the request reached Caddy and what it served there.
+unknown() { # <host> <label> <pass text>
+  local out
+  out=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -H "Host: $1" "https://${RAKIT_DOMAIN}/" 2>/dev/null)
+  case "$out" in
+    404) pass "$3 ($out)" ;;
+    000|'') bad "$2: no answer from Caddy (${out:-none})" ;;
+    *) bad "$2 answered $out" ;;
+  esac
+}
+unknown "evil-check.${RAKIT_DOMAIN}" "unknown host" "no preview served for unknown host"
+unknown "nope-check.${RAKIT_APPS_DOMAIN}" "unknown apps host" "no app served for unknown apps host"
 [ "$(docker exec ${RAKIT_CADDY_CONTAINER} wget -qO- -S http://runtime:7070/runtime/tls-ask?domain=nope-check.${RAKIT_APPS_DOMAIN} 2>&1 | grep -c '404')" -ge 1 ] \
   && pass "no certificate for unknown apps host" || bad "tls-ask allowed an unknown apps host"
 
