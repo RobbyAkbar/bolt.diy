@@ -9,7 +9,7 @@ export const RAKIT_DIR = fileURLToPath(new URL('..', import.meta.url));
 export const HOST_SCRIPTS = fileURLToPath(new URL('../../../services/runtime/host', import.meta.url));
 
 type Run = { status: number; stdout: string; stderr: string };
-type RunOpts = { env?: Record<string, string>; stdin?: string; fakes?: Record<string, string> };
+type RunOpts = { env?: Record<string, string>; stdin?: string; fakes?: Record<string, string>; release?: string };
 
 let dir = '';
 
@@ -83,7 +83,7 @@ function exec(cmd: string, args: string[], opts: RunOpts): Run {
 
 /** Runs `rakit <args>` with the fakes first in PATH. */
 export function runRakit(args: string[], opts: RunOpts = {}): Run {
-  return exec('/bin/bash', [join(RAKIT_DIR, 'rakit'), ...args], opts);
+  return exec('/bin/bash', [join(opts.release ?? RAKIT_DIR, 'rakit'), ...args], opts);
 }
 
 function runLib(call: string, args: string[], opts: RunOpts): Run {

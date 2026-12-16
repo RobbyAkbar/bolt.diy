@@ -437,13 +437,17 @@ describe('release compose.yaml', () => {
 
   it('keeps the guards locked down and the raw sockets out of app and runtime', () => {
     expect(yaml.match(/network_mode: none/g)?.length).toBe(2);
-    expect(yaml.match(/read_only: true/g)?.length).toBe(2);
+    expect(yaml.match(/read_only: true/g)?.length).toBe(3); // two guards + the read-only root certificate mount
     expect(yaml.match(/no-new-privileges:true/g)?.length).toBe(2);
-    expect(yaml.match(/create_host_path: false/g)?.length).toBe(2);
+    expect(yaml.match(/create_host_path: false/g)?.length).toBe(3);
     expect(yaml).not.toContain('/var/run/docker.sock');
 
     // oauth2-proxy never mounts the volume with Caddy's CA and TLS private keys
     expect(yaml).not.toContain('caddy-data:/caddy-data');
-    expect(yaml).toContain('${RAKIT_CADDY_ROOT_CRT}:/etc/rakit/caddy-root.crt:ro');
+
+    // long syntax with create_host_path false: a premature `up` fails instead of creating a root-owned directory
+    expect(yaml).toMatch(
+      /source: '\$\{RAKIT_CADDY_ROOT_CRT\}'\n\s+target: \/etc\/rakit\/caddy-root\.crt\n\s+read_only: true\n\s+bind:\n\s+create_host_path: false/,
+    );
   });
 });

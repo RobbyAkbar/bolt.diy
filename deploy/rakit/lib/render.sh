@@ -46,7 +46,8 @@ rakit_render() (
   fail() { printf 'rakit: %s\n' "$*" >&2; exit 1; }
   g() { rakit_get "$norm" "$1" || true; }
 
-  [ -r "$hostdir/bolt-sandbox.env" ] && [ -r "$hostdir/bolt-deploy.env" ] || fail "run rakit install first ($hostdir/bolt-sandbox.env or bolt-deploy.env is missing)"
+  # kata writes no bolt-sandbox.env (its daemon is the VM socket); only runc reads it.
+  [ -r "$hostdir/bolt-deploy.env" ] && { [ "$(g RAKIT_ISOLATION)" = kata ] || [ -r "$hostdir/bolt-sandbox.env" ]; } || fail "run rakit install first ($hostdir/bolt-sandbox.env or bolt-deploy.env is missing)"
 
   # The package VERSION file wins; the RAKIT_VERSION environment variable is only a fallback (for tests).
   version=

@@ -163,7 +163,12 @@ services:
     volumes:
       # Caddy's root certificate only (internal TLS + Dex), exported by `rakit install` after Caddy's first start; never
       # the caddy-data volume, which holds the CA and TLS private keys. /dev/null when not needed. Company CA likewise.
-      - ${RAKIT_CADDY_ROOT_CRT}:/etc/rakit/caddy-root.crt:ro
+      - type: bind
+        source: '${RAKIT_CADDY_ROOT_CRT}'
+        target: /etc/rakit/caddy-root.crt
+        read_only: true
+        bind:
+          create_host_path: false
       - ${RAKIT_CA_FILE}:/etc/rakit/ca.pem:ro
     depends_on:
       dex:

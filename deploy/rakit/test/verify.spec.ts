@@ -1,0 +1,130 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { site } from './fixture';
+import { callOrder } from './helpers';
+
+const BASE = (c: string[]) => c[0].split('/').pop() ?? '';
+
+const ran = (name: string, arg?: string) =>
+  callOrder().some((c) => BASE(c) === name && (arg === undefined || c[1] === arg));
+
+function envLine(s: ReturnType<typeof site>, name: string): string {
+  return (
+    readFileSync(join(s.d, 'calls.env'), 'utf8')
+      .split('\n')
+      .find((l) => l.startsWith(`${name}|`)) ?? ''
+  );
+}
+
+describe('rakit verify', () => {
+  it('runs the sandbox, deploy, route, image and service checks', () => {
+    const s = site({ installed: true });
+    const r = s.run(['verify'], { env: { RAKIT_EGRESS_VERIFY: '10.20.5.7:443' } });
+
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('rakit verify: all checks passed');
+    expect(ran('verify-sandbox-host.sh', 'bolt-sandbox') && ran('verify-sandbox-host.sh', 'bolt-deploy')).toBe(true);
+    expect(ran('verify-kata-host.sh')).toBe(false);
+    expect(envLine(s, 'check-caddy-routes.sh')).toContain(
+      'DOMAIN=rakit.example.com|APPS=apps.rakit.example.com|CONTAINER=rakit-caddy-1',
+    );
+    expect(envLine(s, 'verify-sandbox-host.sh|bolt-sandbox')).toContain('EGRESS_VERIFY=10.20.5.7:443');
+
+    const image = callOrder().find((c) => BASE(c) === 'check-image.sh')!;
+    expect(image.slice(1)).toEqual(['bolt-sandbox:site', 'node python']);
+    expect(envLine(s, 'check-image.sh')).toContain('DOCKER_HOST=unix:///run/user/997/docker.sock');
+    expect(r.stdout).toContain('PASS app-prod running');
+  });
+
+  it('kata runs the VM-daemon check against the site image and its socket', () => {
+    const s = site({ installed: true, isolation: 'kata' });
+
+    expect(s.run(['verify']).status).toBe(0);
+    expect(ran('verify-kata-host.sh')).toBe(true);
+    expect(ran('verify-sandbox-host.sh', 'bolt-sandbox')).toBe(false);
+    expect(ran('verify-sandbox-host.sh', 'bolt-deploy')).toBe(true);
+    expect(envLine(s, 'verify-kata-host.sh')).toContain('IMAGE=bolt-sandbox:site');
+    expect(envLine(s, 'check-image.sh')).toContain('DOCKER_HOST=unix:///run/bolt-vm-docker/docker.sock');
+  });
+
+  it('runs every check and fails when one fails', () => {
+    const r = site({ installed: true }).run(['verify'], { env: { FAIL_SCRIPT: 'check-caddy-routes.sh' } });
+
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain('FAIL caddy routes (exit 1)');
+
+    for (const n of ['verify-sandbox-host.sh', 'check-caddy-routes.sh', 'check-image.sh']) {
+      expect(ran(n)).toBe(true);
+    }
+  });
+
+  it('fails when a service is not running (also in the JSON-array form)', () => {
+    const json = JSON.stringify([
+      { Service: 'caddy', State: 'running' },
+      { Service: 'runtime', State: 'restarting' },
+    ]);
+
+    const r = site({ installed: true }).run(['verify'], { env: { PSJSON: json } });
+
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain('FAIL runtime is restarting');
+    expect(r.stdout).toContain('PASS caddy running');
+  });
+
+  it('fails when nothing is running', () => {
+    const r = site({ installed: true }).run(['verify'], { env: { PSJSON: '' } });
+
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain('FAIL no services are running');
+  });
+});
+
+describe('rakit ca', () => {
+  const pem = (s: ReturnType<typeof site>) => readFileSync(s.env.ROOTCRT, 'utf8');
+
+  it('prints only the root certificate read inside the Caddy container', () => {
+    const s = site({ installed: true });
+    const r = s.run(['ca']);
+
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe(pem(s));
+    expect(r.stdout).not.toContain('PRIVATE KEY');
+
+    const exec = callOrder().find((c) => c[0] === 'docker' && c.includes('exec'))!;
+    expect(exec.slice(-4)).toEqual(['-T', 'caddy', 'cat', '/data/caddy/pki/authorities/local/root.crt']);
+  });
+
+  it('writes the certificate to a file when given one', () => {
+    const s = site({ installed: true });
+    const out = join(s.d, 'ca.crt');
+
+    expect(s.run(['ca', out]).status).toBe(0);
+    expect(readFileSync(out, 'utf8')).toBe(pem(s));
+  });
+
+  it.each(['acme', 'provided'])('says there is no internal CA with TLS %s', (mode) => {
+    const s = site({ installed: true, cfg: `RAKIT_TLS=${mode}\n` });
+
+    if (mode === 'provided') {
+      const f = join(s.d, 'x.pem');
+      writeFileSync(f, 'x');
+      writeFileSync(
+        join(s.etc, 'rakit.env'),
+        `${readFileSync(join(s.etc, 'rakit.env'), 'utf8')}RAKIT_TLS_CERT=${f}\nRAKIT_TLS_KEY=${f}\n`,
+      );
+    }
+
+    const r = s.run(['ca']);
+
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(`TLS mode is ${mode}: no internal CA`);
+  });
+
+  it('fails when Caddy is not answering', () => {
+    const r = site({ installed: true }).run(['ca'], { env: { CADDY_EXEC_FAIL: '1' } });
+
+    expect(r.status).toBe(2);
+    expect(r.stdout).toBe('');
+  });
+});

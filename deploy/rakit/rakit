@@ -28,6 +28,21 @@ case $cmd in
     . "$RELEASE/lib/config.sh"
     rakit_validate "$@"
     ;;
+  render | preflight | install | verify | ca)
+    . "$RELEASE/lib/config.sh"
+    . "$RELEASE/lib/render.sh"
+    . "$RELEASE/lib/preflight.sh"
+    . "$RELEASE/lib/init.sh"
+    . "$RELEASE/lib/install.sh"
+    . "$RELEASE/lib/verify.sh"
+    case $cmd in
+      render) rakit_render_cmd "$@" ;;
+      preflight) rakit_preflight "$@" ;;
+      install) rakit_install "$@" ;;
+      verify) rakit_verify "$@" ;;
+      ca) rakit_ca "$@" ;;
+    esac
+    ;;
   help | -h | --help) rakit_help ;;
   *) die "unknown command '$cmd' (try: rakit help)" ;;
 esac
