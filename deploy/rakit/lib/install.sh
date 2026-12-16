@@ -70,7 +70,7 @@ rakit_install() (
   ver=$(head -n 1 "$RELEASE/VERSION" 2>/dev/null) || ver=
   [[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$RELEASE/VERSION is missing or not x.y.z"
   dest=$RAKIT_ROOT/releases/$ver
-  for f in images/host.tar images/sandbox.tar compose.yaml; do
+  for f in images/host.tar images/sandbox.tar images/deploy.tar compose.yaml; do
     [ -f "$RELEASE/$f" ] || die "release is incomplete: no $f"
   done
 

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import {
   existsSync,
   lstatSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   readlinkSync,
@@ -226,7 +227,8 @@ describe('rakit restore', () => {
 
     expect(r.stderr).toBe('');
     expect(r.status).toBe(0);
-    expect(r.stdout).toMatch(/Restored\. Next: rakit verify\n$/);
+    // restore loads no images and sets up no host: install does that (and a new VM needs it)
+    expect(r.stdout).toMatch(/Restored\. Next: rakit install, then rakit verify\n$/);
     expect(readFileSync(join(v, 'compose', 'bolt-usage-d1', 'db.sqlite'), 'utf8')).toBe('usage-data');
     expect(existsSync(join(v, 'compose', 'bolt-usage-d1', 'stray'))).toBe(false);
     expect(readFileSync(join(v, 'sandbox', 'vol1', '_data', 'f'), 'utf8')).toBe('sandbox-data');
@@ -348,5 +350,73 @@ describe('rakit restore', () => {
     expect(r2.stderr).toContain('not valid');
     expect(readFileSync(db, 'utf8')).toBe('live');
     expect(joined().some((c) => c.includes('stop'))).toBe(false);
+  });
+
+  /** The backup unpacked, changed by `edit`, and packed again; the live data is marked so a change shows. */
+  function crafted(edit: (dir: string, s: ReturnType<typeof installed>) => void) {
+    const s = installed();
+    const { archive, key } = makeBackup(s);
+    const db = join(stateDir(s), 'volumes', 'compose', 'bolt-usage-d1', 'db.sqlite');
+    const dir = untar(archive);
+    const out = join(s.d, 'crafted.tar.gz');
+
+    edit(dir, s);
+    execFileSync('tar', ['-czf', out, '-C', dir, 'MANIFEST', 'etc', 'volumes']);
+    writeFileSync(db, 'live');
+    mark();
+
+    const r = s.run(['restore', out, '--master-key', key], { fakes: ALL_PASS });
+
+    return { r, s, live: () => readFileSync(db, 'utf8'), stopped: () => joined().some((c) => c.includes('stop')) };
+  }
+
+  const addConfig = (dir: string, lines: string) =>
+    writeFileSync(join(dir, 'etc', 'rakit.env'), `${readFileSync(join(dir, 'etc', 'rakit.env'), 'utf8')}${lines}`);
+
+  it('refuses, before stopping anything, a backup whose TLS or CA files are neither in it nor on this host', () => {
+    const missing = '/nonexistent-rakit-test';
+
+    for (const lines of [
+      `RAKIT_TLS=provided\nRAKIT_TLS_CERT=${missing}/cert.pem\nRAKIT_TLS_KEY=${missing}/key.pem\n`,
+      `RAKIT_CA_FILE=${missing}/ca.pem\n`,
+    ]) {
+      const { r, live, stopped } = crafted((dir) => addConfig(dir, lines));
+
+      expect(r.status, lines).toBe(1);
+      expect(r.stderr).toContain(`${missing}/`);
+      expect(r.stderr).toContain('nothing was changed');
+      expect(live()).toBe('live');
+      expect(stopped()).toBe(false);
+    }
+  });
+
+  it('accepts TLS files the backup carries in etc/tls and a CA file present on this host', () => {
+    const { r } = crafted((dir, s) => {
+      mkdirSync(join(dir, 'etc', 'tls'), { recursive: true });
+      writeFileSync(join(dir, 'etc', 'tls', 'cert.pem'), 'c');
+      writeFileSync(join(dir, 'etc', 'tls', 'key.pem'), 'k');
+
+      const ca = join(s.d, 'company-ca.pem');
+      writeFileSync(ca, 'ca');
+      addConfig(
+        dir,
+        `RAKIT_TLS=provided\nRAKIT_TLS_CERT=${s.etc}/tls/cert.pem\nRAKIT_TLS_KEY=${s.etc}/tls/key.pem\nRAKIT_CA_FILE=${ca}\n`,
+      );
+    });
+
+    expect(r.stderr).toBe('');
+    expect(r.status).toBe(0);
+  });
+
+  it('refuses an archive with a member that is not a regular file or directory (etc/tls -> /), touching nothing', () => {
+    const { r, live, stopped } = crafted((dir) => {
+      rmSync(join(dir, 'etc', 'tls'), { recursive: true, force: true });
+      symlinkSync('/', join(dir, 'etc', 'tls'));
+    });
+
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('not a regular file or directory');
+    expect(live()).toBe('live');
+    expect(stopped()).toBe(false);
   });
 });

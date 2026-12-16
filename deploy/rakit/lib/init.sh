@@ -118,7 +118,9 @@ rakit_init() {
   init_ask dns "RAKIT_EGRESS_DNS resolver IPs (empty for host default)"
 
   # a wrong IdP answer is caught by the validation below; the hash is only made for dex
-  [ "$idp" != dex ] || hash=$(init_dex_hash "$pw")
+  if [ "$idp" = dex ]; then
+    { hash=$(init_dex_hash "$pw") && [ -n "$hash" ]; } || die "cannot hash the password (is Docker running?)"
+  fi
   pw='' pw2=''
 
   init_tmp

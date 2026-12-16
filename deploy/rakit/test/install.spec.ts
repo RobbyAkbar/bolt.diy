@@ -5,6 +5,7 @@ import {
   lstatSync,
   readFileSync,
   readlinkSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -249,6 +250,16 @@ describe('rakit install', () => {
     writeFileSync(join(s.rel, 'VERSION'), 'next\n');
 
     expect(s.run(['install']).status).toBe(2);
+    expect(callOrder().filter((c) => c[0] === 'docker')).toEqual([]);
+  });
+
+  it.each(['images/host.tar', 'images/sandbox.tar', 'images/deploy.tar'])('refuses a release without %s', (f) => {
+    const s = site();
+    rmSync(join(s.rel, f));
+
+    const r = s.run(['install']);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain(`release is incomplete: no ${f}`);
     expect(callOrder().filter((c) => c[0] === 'docker')).toEqual([]);
   });
 });

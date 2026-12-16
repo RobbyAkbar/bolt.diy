@@ -66,6 +66,14 @@ describe('rakit preflight', () => {
     expect(r.stdout).toMatch(new RegExp(`^FAIL ${check}`, 'm'));
   });
 
+  it('only warns about disk space once RakIT is installed (its own images and data use the space)', () => {
+    const r = site({ installed: true }).run(['preflight'], { env: { DF_KB: '1000' } });
+
+    expect(r.status).toBe(0);
+    expect(r.stdout).toMatch(/^WARN disk: less than 50 GB free on: \/var\/lib\/docker \/home/m);
+    expect(r.stdout).not.toMatch(/^FAIL/m);
+  });
+
   it('fails rootless when dockerd-rootless-setuptool.sh is not on PATH', () => {
     // a PATH without the fakes: nothing named dockerd-rootless-setuptool.sh is found
     const r = site().run(['preflight'], {

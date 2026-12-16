@@ -64,6 +64,17 @@ describe('rakit init', () => {
     expect(calls('docker')[1][2]).toMatch(/images\/host\.tar$/);
   });
 
+  it('says Docker is the problem when the password cannot be hashed, and writes nothing', () => {
+    // the default docker fake fails every call, as a stopped Docker would
+    const r = runRakit(['init'], { stdin: ANSWERS });
+
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('cannot hash the password (is Docker running?)');
+    expect(r.stderr).not.toContain('HASH is required');
+    expect(r.stdout + r.stderr).not.toContain('S3cret-pass');
+    expect(() => statSync(join(etc, 'rakit.env'))).toThrow();
+  });
+
   it('does not write anything when an answer is invalid', () => {
     const bad = ANSWERS.replace('internal\n', 'selfsigned\n');
     const r = runRakit(['init'], { stdin: bad, fakes: { docker: CADDY_HASH_FAKE } });

@@ -45,6 +45,22 @@ _bk_safe_names() {
   printf '%s\n' "$names" | awk '/^\// || /(^|\/)\.\.(\/|$)/ { bad = 1 } END { exit bad }'
 }
 
+# _bk_plain_members <tar options>: every member is a regular file or a directory. The type is the first character of
+# `tar -tv` (GNU tar and bsdtar alike): a link, device or fifo there could point the copy into / later.
+_bk_plain_members() {
+  local list
+  list=$(tar -tv "$@") || return 1
+  printf '%s\n' "$list" | awk 'NF && substr($0, 1, 1) != "-" && substr($0, 1, 1) != "d" { bad = 1 } END { exit bad }'
+}
+
+# _bk_file_ok <path>: the restore brings it back (etc/tls/*, etc/ca.pem from the backup) or this host already has it.
+_bk_file_ok() {
+  case $1 in
+    "$RAKIT_ETC"/tls/* | "$RAKIT_ETC"/ca.pem) [ ! -f "$_bk_tmp/etc/${1#"$RAKIT_ETC"/}" ] || return 0 ;;
+  esac
+  [ -f "$1" ] && [ -r "$1" ]
+}
+
 # _bk_daemons <stop|start> <isolation>: the sandbox and deploy Docker daemons (rootless users, or the Kata daemon).
 _bk_daemons() {
   local act=$1 iso=$2 u uid rc=0 users=bolt-deploy
@@ -274,6 +290,7 @@ rakit_restore() (
 
   # extract first and check everything: a bad archive is found before anything is touched
   _bk_safe_names -zf "$archive" || { echo "rakit: $archive has an absolute or '..' member name; refusing it" >&2; exit 1; }
+  _bk_plain_members -zf "$archive" || { echo "rakit: $archive has a member that is not a regular file or directory; refusing it" >&2; exit 1; }
   _bk_tmp=$(mktemp -d "${RAKIT_TMP:-${TMPDIR:-/var/tmp}}/rakit-restore.XXXXXX") || die "cannot create a temporary directory"
   trap '_bk_finish' EXIT
   chmod 0700 "$_bk_tmp" || die "cannot protect $_bk_tmp"
@@ -284,7 +301,16 @@ rakit_restore() (
   draft=$_bk_tmp/rakit.env.new
   K=${key:-$_BK_PLACEHOLDER_KEY} awk '/^SECRETS_ENCRYPTION_KEY=/ { print "SECRETS_ENCRYPTION_KEY=" ENVIRON["K"]; done=1; next } { print } END { if (!done) print "SECRETS_ENCRYPTION_KEY=" ENVIRON["K"] }' \
     "$_bk_tmp/etc/rakit.env" >"$draft" || die "cannot prepare rakit.env"
-  cfgerr=$(RAKIT_CONFIG_NOFILES=1 rakit_config "$draft" 2>&1 >/dev/null) || { echo "rakit: the backup's rakit.env is not valid ($cfgerr); nothing was changed" >&2; exit 1; }
+  cfgerr=$(RAKIT_CONFIG_NOFILES=1 rakit_config "$draft" 2>&1 >"$_bk_tmp/norm") || { echo "rakit: the backup's rakit.env is not valid ($cfgerr); nothing was changed" >&2; exit 1; }
+  # Files the config names outside the backup (a provided certificate elsewhere, the original RAKIT_CA_FILE) must be on
+  # this host already: found missing after the stop, the volumes would be wiped and the install would fail.
+  need=$(rakit_get "$_bk_tmp/norm" RAKIT_CA_FILE || true)
+  if [ "$(rakit_get "$_bk_tmp/norm" RAKIT_TLS || true)" = provided ]; then
+    need="$need $(rakit_get "$_bk_tmp/norm" RAKIT_TLS_CERT || true) $(rakit_get "$_bk_tmp/norm" RAKIT_TLS_KEY || true)"
+  fi
+  for f in $need; do # config paths are letters, digits and _ . / - only: no splitting surprises
+    _bk_file_ok "$f" || { echo "rakit: the backup's rakit.env names $f, which is neither in the backup nor readable here: copy it to this host first; nothing was changed" >&2; exit 1; }
+  done
   if [ -z "$key" ]; then cp "$_bk_tmp/etc/rakit.env" "$draft" || die "cannot prepare rakit.env"; fi
 
   # every volume: a safe nested tar and a destination Docker can name
@@ -325,13 +351,14 @@ $t:$d"
     rm -f "$RAKIT_ETC/.rakit.env.restore"
     exit 1
   fi
-  if [ -d "$_bk_tmp/etc/tls" ]; then
+  # never through a link (the member check refused them already; this keeps cp and chmod off any other path)
+  if [ -d "$_bk_tmp/etc/tls" ] && [ ! -L "$_bk_tmp/etc/tls" ]; then
     rm -rf "$RAKIT_ETC/tls" || exit 1
     cp -Rp "$_bk_tmp/etc/tls" "$RAKIT_ETC/tls" || exit 1
     chmod 0700 "$RAKIT_ETC/tls" || exit 1
   fi
   for f in ca.pem egress.env generated/caddy-root.crt; do
-    if [ -f "$_bk_tmp/etc/$f" ]; then
+    if [ -f "$_bk_tmp/etc/$f" ] && [ ! -L "$_bk_tmp/etc/$f" ]; then
       mkdir -p "$RAKIT_ETC/$(dirname "$f")" || exit 1
       cp -p "$_bk_tmp/etc/$f" "$RAKIT_ETC/$f" || exit 1
     fi
@@ -349,5 +376,6 @@ $t:$d"
   _bk_stopped=0
   _rakit_compose up -d --remove-orphans || exit 1
   _bk_destructive=0
-  printf 'Restored. Next: rakit verify\n'
+  # restore loads no images and sets up no host (a new VM needs both): install does, then verify checks it all
+  printf 'Restored. Next: rakit install, then rakit verify\n'
 )

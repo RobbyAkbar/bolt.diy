@@ -63,7 +63,8 @@ rakit_config() (
   }
 
   host_re='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
-  url_re='^https?://[^[:space:]]+$'
+  # no quote or backslash: RAKIT_DOCKER_MIRROR is written into daemon.json as a JSON string
+  url_re='^https?://[^[:space:]"\\]+$'
   int_re='^[1-9][0-9]*$'
 
   need RAKIT_DOMAIN
@@ -123,10 +124,12 @@ rakit_config() (
   # The one egress validator is egress-rules.sh; it reads the three keys from a file, as data.
   egress=$RAKIT_HOST_SCRIPTS/egress-rules.sh
   [ -f "$egress" ] || fail "RAKIT_EGRESS_* cannot be checked: $egress not found"
-  tmp=$(mktemp "${TMPDIR:-/tmp}/rakit-egress.XXXXXX")
+  # an empty RAKIT_EGRESS_FILE would make egress-rules skip the draft and check nothing
+  tmp=$(mktemp "${TMPDIR:-/tmp}/rakit-egress.XXXXXX") || fail "RAKIT_EGRESS_* cannot be checked: mktemp failed"
   trap 'rm -f "$tmp"' EXIT
   printf 'RAKIT_EGRESS_ALLOW=%s\nRAKIT_EGRESS_DNS=%s\nRAKIT_EGRESS_INTERNET=%s\n' \
-    "$(v RAKIT_EGRESS_ALLOW)" "$(v RAKIT_EGRESS_DNS)" "$(v RAKIT_EGRESS_INTERNET)" >"$tmp"
+    "$(v RAKIT_EGRESS_ALLOW)" "$(v RAKIT_EGRESS_DNS)" "$(v RAKIT_EGRESS_INTERNET)" >"$tmp" ||
+    fail "RAKIT_EGRESS_* cannot be checked: cannot write $tmp"
   err=$(RAKIT_EGRESS_FILE=$tmp sh "$egress" check 2>&1 >/dev/null) || {
     err=$(printf '%s\n' "$err" | head -n 1)
     fail "RAKIT_EGRESS invalid: ${err#egress: }"

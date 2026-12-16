@@ -4,6 +4,7 @@
 _pf_fail=0
 _pf_ok() { printf 'PASS %s\n' "$1"; }
 _pf_bad() { printf 'FAIL %s: %s\n' "$1" "$2"; _pf_fail=1; }
+_pf_warn() { printf 'WARN %s: %s\n' "$1" "$2"; }
 
 # _pf_ge <have> <major.minor>: true when have (a leading v and a suffix such as -generic are ignored) is >= want.
 _pf_ge() {
@@ -121,7 +122,10 @@ rakit_preflight() (
     kb=$(df -Pk "$q" 2>/dev/null | awk 'NR == 2 { print $4 }')
     [[ $kb =~ ^[0-9]+$ ]] && [ "$kb" -ge 52428800 ] || low="$low $p"
   done
-  if [ -z "$low" ]; then _pf_ok disk; else _pf_bad disk "less than 50 GB free on:$low"; fi
+  # Once installed, RakIT's own images and data use that space: a settings re-install must not be blocked by it.
+  if [ -z "$low" ]; then _pf_ok disk
+  elif [ -e "$RAKIT_ROOT/current" ]; then _pf_warn disk "less than 50 GB free on:$low"
+  else _pf_bad disk "less than 50 GB free on:$low"; fi
 
   if [ "$tls" = provided ]; then
     cert=$(g RAKIT_TLS_CERT)

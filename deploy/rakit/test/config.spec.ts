@@ -71,6 +71,10 @@ describe('rakit_config', () => {
     ['RAKIT_ISOLATION=gvisor', 'RAKIT_ISOLATION'],
     ['RAKIT_NPM_REGISTRY=npm.corp.example', 'RAKIT_NPM_REGISTRY'],
     ['RAKIT_DOCKER_MIRROR=https://a b', 'RAKIT_DOCKER_MIRROR'],
+    // the mirror goes into daemon.json as a JSON string: no quote or backslash may break out of it
+    ['RAKIT_DOCKER_MIRROR=https://a"b', 'RAKIT_DOCKER_MIRROR'],
+    ['RAKIT_DOCKER_MIRROR=https://a\\b', 'RAKIT_DOCKER_MIRROR'],
+    ['RAKIT_DOCKER_MIRROR=https://a\tb', 'RAKIT_DOCKER_MIRROR'],
     ['RAKIT_CA_FILE=relative/ca.pem', 'RAKIT_CA_FILE'],
     ['RAKIT_LDAP_HOST=ldap.corp.example:636', 'RAKIT_LDAP_BIND_DN'],
     ['RAKIT_EGRESS_INTERNET=off', 'RAKIT_EGRESS'],
@@ -86,6 +90,13 @@ describe('rakit_config', () => {
     expect(r.stdout).toBe('');
     expect(r.stderr.trim().split('\n')).toHaveLength(1);
     expect(r.stderr).toContain(mentions);
+  });
+
+  it('fails when it cannot make the egress draft, instead of checking nothing', () => {
+    const r = cfgRun(with3('RAKIT_EGRESS_INTERNET=off'), { env: { TMPDIR: '/nonexistent-rakit-test-tmp' } });
+
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('RAKIT_EGRESS');
   });
 
   it('requires domain, email and every generated secret', () => {
