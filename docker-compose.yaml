@@ -133,10 +133,10 @@ services:
       - RUNTIME_OCI_RUNTIME=${RUNTIME_OCI_RUNTIME:-}
       - RUNTIME_SANDBOX_DNS=${RUNTIME_SANDBOX_DNS:-}
       - PORT=7070
-      - RUNTIME_PREVIEW_DOMAIN=${RUNTIME_PREVIEW_DOMAIN:-rakit.microo.dev}
+      - RUNTIME_PREVIEW_DOMAIN=${RUNTIME_PREVIEW_DOMAIN:-}
       # Deployed apps run on a second rootless daemon (`setup-sandbox-host.sh bolt-deploy`, /etc/bolt-deploy.env).
       - RUNTIME_DEPLOY_DOCKER_SOCKET=/deploy/docker.sock
-      - RUNTIME_APPS_DOMAIN=${RUNTIME_APPS_DOMAIN:-apps.microo.dev}
+      - RUNTIME_APPS_DOMAIN=${RUNTIME_APPS_DOMAIN:-}
       # Every sandbox, exec and preview request is authorized by the app.
       - RAKIT_APP_URL=${RAKIT_APP_URL:-http://app-prod:5173}
     # RAKIT_INTERNAL_SECRET is read from .env.runtime too and must equal the app's value in .env.local.

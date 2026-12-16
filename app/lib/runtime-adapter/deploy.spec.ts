@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { deployProject, listDeployments, removeDeployment, suggestAppName } from './deploy';
+import { deployProject, getDeployConfig, listDeployments, removeDeployment, suggestAppName } from './deploy';
 
 const APP_NAME = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/;
 
@@ -25,6 +25,14 @@ describe('suggestAppName', () => {
 });
 
 describe('deploy client', () => {
+  it('reads the apps domain from the runtime', async () => {
+    const fetch = respond(200, { appsDomain: 'apps.rakit.example.com' });
+    vi.stubGlobal('fetch', fetch);
+
+    expect(await getDeployConfig()).toEqual({ appsDomain: 'apps.rakit.example.com' });
+    expect(fetch).toHaveBeenCalledWith('/runtime/deploy-config');
+  });
+
   it('deploys a sandbox under a name', async () => {
     const fetch = respond(200, { url: 'https://todo.apps.microo.dev', name: 'todo', port: 80 });
     vi.stubGlobal('fetch', fetch);
