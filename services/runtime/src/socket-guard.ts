@@ -30,9 +30,11 @@ type Route = {
   method: string;
   path: RegExp;
   check?: Check;
+
   /** The exact `Upgrade` header value the route accepts. */
   upgrade?: string;
   stream?: boolean;
+
   /** Docker reads the name from the query; dockerode also echoes it as a top-level `name` in the body, which the daemon ignores. */
   queryName?: boolean;
 };
@@ -73,6 +75,7 @@ const CHECKED_KEYS = [
   'BindOptions', 'TmpfsOptions', 'DriverConfig', 'NoCopy', 'Name', 'Driver', 'Options', 'Container',
   'NetworkingConfig', 'EndpointsConfig', 'Labels',
 ];
+
 /** The body without its top-level `name` (exact spelling only: `NAME`/`Name` still meet `checkKeys`). */
 function withoutQueryName(body: unknown): unknown {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -528,8 +531,11 @@ export function createGuard(upstreamSocket: string, policy: GuardPolicy) {
         const text = body.toString('utf8');
         const repeated = body.length ? duplicateKey(text) : undefined;
         const parsed = body.length ? JSON.parse(text) : {};
-        const problem = (repeated && `key ${JSON.stringify(repeated)} is repeated`) ||
-          checkKeys(route.queryName ? withoutQueryName(parsed) : parsed) ||
+        const keys = route.queryName ? withoutQueryName(parsed) : parsed;
+
+        const problem =
+          (repeated && `key ${JSON.stringify(repeated)} is repeated`) ||
+          checkKeys(keys) ||
           route.check(parsed, url, policy);
 
         if (problem) {

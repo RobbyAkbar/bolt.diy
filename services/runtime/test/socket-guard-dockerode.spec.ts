@@ -1,5 +1,5 @@
-import http from 'node:http';
 import { mkdtempSync } from 'node:fs';
+import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Docker from 'dockerode';
@@ -12,6 +12,7 @@ import { createGuard, listenGuard, type GuardPolicy } from '../src/socket-guard.
  * `createContainer({ name })` and `rename({ name })` carry a lowercase `name` the guard must not refuse.
  */
 const dir = mkdtempSync(join(tmpdir(), 'guardk-'));
+
 let counter = 0;
 
 async function withDocker<T>(policy: GuardPolicy, fn: (docker: Docker, seen: string[]) => Promise<T>) {
@@ -19,16 +20,18 @@ async function withDocker<T>(policy: GuardPolicy, fn: (docker: Docker, seen: str
   const upstreamPath = join(dir, `u${id}.sock`);
   const guardPath = join(dir, `g${id}.sock`);
   const seen: string[] = [];
+
   const upstream = http.createServer((req, res) => {
     req.resume();
     req.on('end', () => {
       seen.push(`${req.method} ${(req.url ?? '').split('?')[0]}`);
-      res.writeHead(req.url?.includes('/rename') ? 204 : 201, { 'content-type': 'application/json' }).end(
-        req.url?.includes('/rename') ? undefined : JSON.stringify({ Id: 'abc123' }),
-      );
+      res
+        .writeHead(req.url?.includes('/rename') ? 204 : 201, { 'content-type': 'application/json' })
+        .end(req.url?.includes('/rename') ? undefined : JSON.stringify({ Id: 'abc123' }));
     });
   });
   await new Promise<void>((r) => upstream.listen(upstreamPath, r));
+
   const guard = createGuard(upstreamPath, policy);
   await listenGuard(guard, guardPath);
 
@@ -61,7 +64,9 @@ describe('guard with the real dockerode client', () => {
           NetworkMode: 'bolt-sb-abc',
         },
       });
-      await expect(docker.getContainer('abc123').rename({ name: 'bolt-sb-other' })).rejects.toMatchObject({ statusCode: 403 });
+      await expect(docker.getContainer('abc123').rename({ name: 'bolt-sb-other' })).rejects.toMatchObject({
+        statusCode: 403,
+      });
       expect(seen).toEqual(['POST /networks/create', 'POST /containers/create']);
     });
   });
@@ -113,7 +118,11 @@ describe('guard with the real dockerode client', () => {
         docker.createContainer({ NAME: 'bolt-apps-edge', name: 'bolt-apps-edge', Image: EDGE_IMAGE } as never),
       ).rejects.toMatchObject({ statusCode: 403 });
       await expect(
-        docker.createContainer({ name: 'bolt-apps-edge', Image: EDGE_IMAGE, hostconfig: { Privileged: true } } as never),
+        docker.createContainer({
+          name: 'bolt-apps-edge',
+          Image: EDGE_IMAGE,
+          hostconfig: { Privileged: true },
+        } as never),
       ).rejects.toMatchObject({ statusCode: 403 });
     });
   });
