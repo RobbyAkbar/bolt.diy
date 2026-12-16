@@ -64,6 +64,13 @@ describe('rakit init', () => {
     expect(calls('docker')[1][2]).toMatch(/images\/host\.tar$/);
   });
 
+  it('tells an air-gapped install to turn internet egress off and name its resolvers', () => {
+    const r = runRakit(['init'], { stdin: ANSWERS, fakes: { docker: CADDY_HASH_FAKE } });
+
+    expect(r.stderr).toContain('RAKIT_EGRESS_INTERNET on|off|proxy:http(s)://host:port (air-gapped: off)');
+    expect(r.stderr).toContain('RAKIT_EGRESS_DNS resolver IPs (needed with off; empty for host default)');
+  });
+
   it('says Docker is the problem when the password cannot be hashed, and writes nothing', () => {
     // the default docker fake fails every call, as a stopped Docker would
     const r = runRakit(['init'], { stdin: ANSWERS });

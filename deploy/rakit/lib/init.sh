@@ -113,9 +113,9 @@ rakit_init() {
       ;;
   esac
   init_ask isolation "RAKIT_ISOLATION runc|kata" runc
-  init_ask internet "RAKIT_EGRESS_INTERNET on|off|proxy:http(s)://host:port" on
+  init_ask internet "RAKIT_EGRESS_INTERNET on|off|proxy:http(s)://host:port (air-gapped: off)" on
   init_ask allow "RAKIT_EGRESS_ALLOW CIDR[:port],... (empty for none)"
-  init_ask dns "RAKIT_EGRESS_DNS resolver IPs (empty for host default)"
+  init_ask dns "RAKIT_EGRESS_DNS resolver IPs (needed with off; empty for host default)"
 
   # a wrong IdP answer is caught by the validation below; the hash is only made for dex
   if [ "$idp" = dex ]; then
