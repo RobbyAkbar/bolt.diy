@@ -440,6 +440,8 @@ describe('release compose.yaml', () => {
 
     expect(yaml).not.toMatch(/\.env\.(local|runtime|auth)/);
     expect(yaml).toContain('format: raw');
+    // oidc mode renders no dex.env, and Compose may read the env_files of a profile-disabled service
+    expect(yaml).toMatch(/- path: \/etc\/rakit\/generated\/dex\.env\n\s+format: raw\n\s+required: false\n/);
     expect(yaml).toContain('/etc/rakit/generated/Caddyfile:/etc/caddy/Caddyfile:ro');
     expect(yaml).toContain('/etc/rakit/generated/dex.yaml:/etc/dex/config.yaml:ro');
     expect(yaml).toContain('${RAKIT_TLS_DIR}:/etc/rakit/tls:ro');

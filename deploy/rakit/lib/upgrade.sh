@@ -119,6 +119,8 @@ rakit_upgrade() (
 
   back() { # <step>
     echo "rakit: Upgrade failed at $1. To go back: $rel/$old/rakit restore $bfile --master-key $kfile" >&2
+    # after a failed verify the new version is installed and running: a check may fail for a reason that breaks nothing
+    [ "$1" != verify ] || echo "rakit: If RakIT works anyway, nothing needs doing; restore only a broken system." >&2
     exit 1
   }
   bash "$dest/rakit" install --from-upgrade || back install

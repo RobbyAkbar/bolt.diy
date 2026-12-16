@@ -134,6 +134,7 @@ describe('rakit upgrade', () => {
       `Upgrade failed at install. To go back: ${s.root}/releases/0.1.0/rakit restore ${backupFile(s)} --master-key ${keyFile(s)}`,
     );
     expect(current()).toBe(join(s.root, 'releases', '0.2.0'));
+    expect(r.stderr).not.toContain('nothing needs doing');
   });
 
   it('reports a failing verify the same way', () => {
@@ -146,6 +147,8 @@ describe('rakit upgrade', () => {
 
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('Upgrade failed at verify. To go back:');
+    // the new version is installed and may work: the restore is only for a broken system
+    expect(r.stderr).toContain('If RakIT works anyway, nothing needs doing; restore only a broken system.');
   });
 });
 

@@ -185,9 +185,11 @@ services:
     environment:
       - RAKIT_DOMAIN=${RAKIT_DOMAIN}
     # OAUTH2_PROXY_CLIENT_SECRET, DEX_ADMIN_EMAIL, DEX_ADMIN_PASSWORD_HASH, LDAP_* (only what dex.yaml reads).
+    # Not required: oidc mode renders no dex.env, and Compose may read the env_files of a profile-disabled service.
     env_file:
       - path: /etc/rakit/generated/dex.env
         format: raw
+        required: false
     volumes:
       - /etc/rakit/generated/dex.yaml:/etc/dex/config.yaml:ro
       - dex-data:/var/dex
