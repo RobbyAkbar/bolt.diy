@@ -1031,7 +1031,7 @@ export function serverConfig(env: NodeJS.ProcessEnv): { previewDomain: string; a
   const appsDomain = env.RUNTIME_APPS_DOMAIN?.trim();
 
   if (!appsDomain) {
-    throw new Error('RUNTIME_APPS_DOMAIN is required when RUNTIME_DEPLOY_DOCKER_SOCKET is set');
+    throw new Error('RUNTIME_APPS_DOMAIN is required');
   }
 
   return { previewDomain, appsDomain };

@@ -4,8 +4,10 @@ import { serverConfig } from '../src/server.js';
 
 describe('serverConfig', () => {
   it('requires the preview domain', () => {
-    expect(() => serverConfig({})).toThrow('RUNTIME_PREVIEW_DOMAIN is required');
-    expect(() => serverConfig({ RUNTIME_PREVIEW_DOMAIN: '  ' })).toThrow('RUNTIME_PREVIEW_DOMAIN is required');
+    expect(() => serverConfig({})).toThrow(new Error('RUNTIME_PREVIEW_DOMAIN is required'));
+    expect(() => serverConfig({ RUNTIME_PREVIEW_DOMAIN: '  ' })).toThrow(
+      new Error('RUNTIME_PREVIEW_DOMAIN is required'),
+    );
   });
 
   it('requires the apps domain only when a deploy daemon is configured', () => {
@@ -17,7 +19,7 @@ describe('serverConfig', () => {
         RUNTIME_PREVIEW_DOMAIN: 'rakit.example.com',
         RUNTIME_DEPLOY_DOCKER_SOCKET: '/deploy/docker.sock',
       }),
-    ).toThrow('RUNTIME_APPS_DOMAIN is required');
+    ).toThrow(new Error('RUNTIME_APPS_DOMAIN is required'));
     expect(
       serverConfig({
         RUNTIME_PREVIEW_DOMAIN: ' rakit.example.com ',
