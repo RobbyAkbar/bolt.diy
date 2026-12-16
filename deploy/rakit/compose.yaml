@@ -1,0 +1,198 @@
+# RakIT release compose: the stack `rakit install` brings up. Run it as
+#   docker compose --env-file /etc/rakit/generated/compose.env -f compose.yaml up -d
+# Every value comes from the files `rakit render` writes under /etc/rakit/generated (compose.env for interpolation,
+# <service>.env for the containers). Images are loaded from the release package: nothing is built or pulled
+# (pull_policy: never). `format: raw` keeps `$` in values (bcrypt hashes) literal; it needs Docker Compose 2.30 or newer.
+# The repository's docker-compose.yaml stays the git-checkout (dev) compose; keep the security settings in step with it.
+services:
+  app-prod:
+    image: rakit/app:${RAKIT_VERSION}
+    pull_policy: never
+    restart: unless-stopped
+    ports:
+      # Loopback only: the public entry is Caddy, which forwards the authenticated user in X-Auth-User.
+      # A public port would let anyone forge that header.
+      - '127.0.0.1:5173:5173'
+    env_file:
+      - path: /etc/rakit/generated/app.env
+        format: raw
+    environment:
+      - NODE_ENV=production
+      - PORT=5173
+      - RUNNING_IN_DOCKER=true
+    volumes:
+      # Per-user token usage (D1) and chat history blobs (R2), persisted by miniflare.
+      - bolt-usage-d1:/app/.wrangler/state/v3/d1
+      - bolt-history-r2:/app/.wrangler/state/v3/r2
+      # Company CA (/dev/null when RAKIT_CA_FILE is unset).
+      - ${RAKIT_CA_FILE}:/etc/rakit/ca.pem:ro
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    # The worker (workerd) does not see container env vars; build/server/.dev.vars is how the preview passes values in
+    # (same list as the repository docker-compose.yaml).
+    command: >-
+      sh -c 'printf "AUTH_USER_HEADER=%s\nADMIN_USERS=%s\nSECRETS_ENCRYPTION_KEY=%s\nVITE_PUBLIC_APP_URL=%s\nGIT_PROXY_ALLOWED_HOSTS=%s\nMCP_ALLOW_STDIO=%s\nAUTH_PROVIDER=%s\nAUTH_LOGOUT_URL=%s\nRAKIT_RUNTIME_MODE=%s\nRAKIT_INTERNAL_SECRET=%s\nRAKIT_EGRESS_ALLOW=%s\nRAKIT_EGRESS_DNS=%s\nRAKIT_EGRESS_INTERNET=%s\n" "$${AUTH_USER_HEADER:-}" "$${ADMIN_USERS:-}" "$${SECRETS_ENCRYPTION_KEY:-}" "$${VITE_PUBLIC_APP_URL:-}" "$${GIT_PROXY_ALLOWED_HOSTS:-}" "$${MCP_ALLOW_STDIO:-}" "$${AUTH_PROVIDER:-}" "$${AUTH_LOGOUT_URL:-}" "$${RAKIT_RUNTIME_MODE:-}" "$${RAKIT_INTERNAL_SECRET:-}" "$${RAKIT_EGRESS_ALLOW:-}" "$${RAKIT_EGRESS_DNS:-}" "$${RAKIT_EGRESS_INTERNET:-}" > build/server/.dev.vars
+      && exec pnpm run dockerstart'
+    profiles:
+      - production
+
+  # Sandbox orchestrator. It only talks to the sandbox and deploy daemons through the two guards below.
+  runtime:
+    image: rakit/runtime:${RAKIT_VERSION}
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      - RUNTIME_DOCKER_SOCKET=/guard/docker.sock
+      - RUNTIME_DEPLOY_DOCKER_SOCKET=/deploy-guard/docker.sock
+      - PORT=7070
+      - RAKIT_APP_URL=http://app-prod:5173
+    # RUNTIME_PROXY_SECRET lives here, shared only with Caddy (caddy.env). Not in app.env: nothing running in the
+    # app should be able to call the service directly.
+    env_file:
+      - path: /etc/rakit/generated/runtime.env
+        format: raw
+    volumes:
+      - runtime-guard:/guard
+      - runtime-deploy-guard:/deploy-guard
+    depends_on:
+      - runtime-docker-guard
+      - runtime-deploy-guard
+    ports:
+      - '127.0.0.1:7070:7070'
+    profiles:
+      - production
+
+  # Docker API proxy that only allows what sandboxes need (no privileged containers, host mounts, builds or other
+  # runtimes). For the Kata daemon the raw socket would be host root.
+  runtime-docker-guard:
+    image: rakit/runtime:${RAKIT_VERSION}
+    pull_policy: never
+    command: ['node', 'dist/socket-guard.js']
+    environment:
+      - GUARD_UPSTREAM_SOCKET=/sandbox/docker.sock
+      - GUARD_LISTEN_SOCKET=/guard/docker.sock
+      - RUNTIME_OCI_RUNTIME=${RUNTIME_OCI_RUNTIME:-}
+      - RUNTIME_IMAGE=bolt-sandbox:site
+    volumes:
+      # Never let Docker create the path: at boot it may not exist yet, and a directory there breaks the daemon.
+      # The container just restarts until the socket appears.
+      - type: bind
+        source: '${RUNTIME_DOCKER_SOCKET_HOST}'
+        target: /sandbox/docker.sock
+        bind:
+          create_host_path: false
+      - runtime-guard:/guard
+    group_add:
+      - '${RUNTIME_DOCKER_GID}'
+    network_mode: none
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    profiles:
+      - production
+
+  # The same proxy in front of the deploy daemon (GUARD_MODE=deploy): only app builds, bolt-app-*/bolt-db-*
+  # containers, their networks and volumes, the database images and the edge. The deploy daemon's raw socket is
+  # never mounted into `runtime`.
+  runtime-deploy-guard:
+    image: rakit/runtime:${RAKIT_VERSION}
+    pull_policy: never
+    command: ['node', 'dist/socket-guard.js']
+    environment:
+      - GUARD_MODE=deploy
+      - GUARD_UPSTREAM_SOCKET=/upstream/docker.sock
+      - GUARD_LISTEN_SOCKET=/guard/docker.sock
+    volumes:
+      - type: bind
+        source: '${RUNTIME_DEPLOY_DOCKER_SOCKET_HOST}'
+        target: /upstream/docker.sock
+        bind:
+          create_host_path: false
+      - runtime-deploy-guard:/guard
+    group_add:
+      - '${RUNTIME_DEPLOY_DOCKER_GID}'
+    network_mode: none
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    profiles:
+      - production
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    pull_policy: never
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    environment:
+      - RAKIT_DOMAIN=${RAKIT_DOMAIN}
+      - RUNTIME_APPS_DOMAIN=${RUNTIME_APPS_DOMAIN}
+      # X-Auth-Request-Email only for the basic-auth migration mode; never empty.
+      - AUTH_USER_SOURCE_HEADER=X-Auth-Request-User
+    # RUNTIME_PROXY_SECRET only.
+    env_file:
+      - path: /etc/rakit/generated/caddy.env
+        format: raw
+    volumes:
+      - /etc/rakit/generated/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${RAKIT_TLS_DIR}:/etc/rakit/tls:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      default:
+        # oauth2-proxy reaches the issuer https://<app host>/dex here, not via public DNS (NAT hairpin).
+        aliases: ['${RAKIT_DOMAIN}']
+    profiles:
+      - production
+
+  oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.12.0
+    pull_policy: never
+    restart: unless-stopped
+    env_file:
+      - path: /etc/rakit/generated/auth.env
+        format: raw
+    volumes:
+      # The Caddy root CA (internal TLS + Dex) and the company CA, for the issuer's certificate.
+      - caddy-data:/caddy-data:ro
+      - ${RAKIT_CA_FILE}:/etc/rakit/ca.pem:ro
+    depends_on:
+      dex:
+        condition: service_started
+        required: false
+    profiles:
+      - production
+
+  dex:
+    image: ghcr.io/dexidp/dex:v2.44.0
+    pull_policy: never
+    restart: unless-stopped
+    command: ['dex', 'serve', '/etc/dex/config.yaml']
+    environment:
+      - RAKIT_DOMAIN=${RAKIT_DOMAIN}
+    # OAUTH2_PROXY_CLIENT_SECRET, DEX_ADMIN_EMAIL, DEX_ADMIN_PASSWORD_HASH, LDAP_*.
+    env_file:
+      - path: /etc/rakit/generated/auth.env
+        format: raw
+    volumes:
+      - /etc/rakit/generated/dex.yaml:/etc/dex/config.yaml:ro
+      - dex-data:/var/dex
+    profiles: [dex]
+
+volumes:
+  bolt-usage-d1:
+  bolt-history-r2:
+  # Hold the guards' sockets, shared with the runtime service only.
+  runtime-guard:
+  runtime-deploy-guard:
+  caddy-data:
+  caddy-config:
+  dex-data:

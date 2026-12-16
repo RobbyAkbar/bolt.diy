@@ -1,0 +1,244 @@
+# rakit render: turns the validated, normalized rakit.env into the files compose and Caddy read. Sourced, not executed.
+# Needs lib/common.sh and lib/config.sh (rakit_get). Values are data: written with printf '%s' only, never eval'd.
+
+RAKIT_VM_SOCKET=/run/bolt-vm-docker/docker.sock
+RAKIT_CA_IN_CONTAINER=/etc/rakit/ca.pem
+RAKIT_CADDY_ROOT_CA=/caddy-data/caddy/pki/authorities/local/root.crt
+
+# _kv <key> <value>: one env-file line.
+_kv() { printf '%s=%s\n' "$1" "$2"; }
+
+# _hostenv <file> <KEY>: value of KEY in a host env file (data, not sourced); empty when absent.
+_hostenv() {
+  local line
+  line=$(grep -m1 "^$2=" "$1" 2>/dev/null) || true
+  printf '%s' "${line#*=}"
+}
+
+# rakit_render_egress <normalized> <egress-file>: the three egress keys (0644) the host firewalls read, as in S4a.
+rakit_render_egress() (
+  norm=${1:?rakit_render_egress <normalized> <file>}
+  dest=${2:?rakit_render_egress <normalized> <file>}
+  inet=$(rakit_get "$norm" RAKIT_EGRESS_INTERNET)
+  tmp=$(mktemp "$dest.XXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  {
+    _kv RAKIT_EGRESS_ALLOW "$(rakit_get "$norm" RAKIT_EGRESS_ALLOW)"
+    _kv RAKIT_EGRESS_DNS "$(rakit_get "$norm" RAKIT_EGRESS_DNS)"
+    _kv RAKIT_EGRESS_INTERNET "${inet:-on}"
+  } >"$tmp"
+  chmod 0644 "$tmp"
+  mv "$tmp" "$dest"
+)
+
+# rakit_render <normalized> <out-dir> <release-dir>
+#   out-dir (0700) gets compose.env app.env runtime.env auth.env caddy.env (0600), Caddyfile (0644) and, with dex, dex.yaml (0644).
+#   Every file is written to a temp dir inside out-dir first and moved into place only when all of them succeeded.
+#   Exit 1 with `run rakit install first` when /etc/bolt-sandbox.env or /etc/bolt-deploy.env is missing
+#   (RAKIT_HOST_ENV_DIR moves them, RAKIT_VM_DOCKER_GID overrides the bolt-vm-docker gid, RAKIT_VERSION the release version).
+rakit_render() (
+  norm=${1:?rakit_render <normalized> <out-dir> <release-dir>}
+  out=${2:?rakit_render <normalized> <out-dir> <release-dir>}
+  rel=${3:?rakit_render <normalized> <out-dir> <release-dir>}
+  hostdir=${RAKIT_HOST_ENV_DIR:-/etc}
+  fail() { printf 'rakit: %s\n' "$*" >&2; exit 1; }
+  g() { rakit_get "$norm" "$1" || true; }
+
+  [ -r "$hostdir/bolt-sandbox.env" ] && [ -r "$hostdir/bolt-deploy.env" ] || fail "run rakit install first ($hostdir/bolt-sandbox.env or bolt-deploy.env is missing)"
+
+  version=${RAKIT_VERSION:-}
+  [ -n "$version" ] || { [ -r "$rel/VERSION" ] && version=$(head -n 1 "$rel/VERSION"); } || true
+  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "release version unknown (no valid $rel/VERSION)"
+
+  domain=$(g RAKIT_DOMAIN)
+  apps=$(g RAKIT_APPS_DOMAIN)
+  tls=$(g RAKIT_TLS)
+  idp=$(g RAKIT_IDP)
+  iso=$(g RAKIT_ISOLATION)
+  ca=$(g RAKIT_CA_FILE)
+  inet=$(g RAKIT_EGRESS_INTERNET)
+  inet=${inet:-on}
+  ldap=$(g RAKIT_LDAP_HOST)
+
+  # Sandbox daemon: the VM daemon with kata, else the rootless bolt-sandbox one. Deploy daemon: always bolt-deploy.
+  if [ "$iso" = kata ]; then
+    sock=$RAKIT_VM_SOCKET
+    gid=${RAKIT_VM_DOCKER_GID:-$(getent group bolt-vm-docker 2>/dev/null | cut -d: -f3)}
+  else
+    sock=$(_hostenv "$hostdir/bolt-sandbox.env" RUNTIME_DOCKER_SOCKET_HOST)
+    gid=$(_hostenv "$hostdir/bolt-sandbox.env" RUNTIME_DOCKER_GID)
+  fi
+  dsock=$(_hostenv "$hostdir/bolt-deploy.env" RUNTIME_DOCKER_SOCKET_HOST)
+  dgid=$(_hostenv "$hostdir/bolt-deploy.env" RUNTIME_DOCKER_GID)
+  [[ $sock =~ ^/[A-Za-z0-9_./-]+$ && $dsock =~ ^/[A-Za-z0-9_./-]+$ ]] || fail "run rakit install first (no docker socket recorded)"
+  [[ $gid =~ ^[0-9]+$ && $dgid =~ ^[0-9]+$ ]] || fail "run rakit install first (no docker group recorded)"
+
+  # Caddy mounts the directory holding the certificate and key; the Caddyfile names them inside /etc/rakit/tls.
+  tlsdir=/etc/rakit/tls
+  cert=
+  key=
+  if [ "$tls" = provided ]; then
+    c=$(g RAKIT_TLS_CERT)
+    k=$(g RAKIT_TLS_KEY)
+    tlsdir=$(dirname "$c")
+    [ "$tlsdir" = "$(dirname "$k")" ] || fail "RAKIT_TLS_CERT and RAKIT_TLS_KEY must be in the same directory"
+    cert=/etc/rakit/tls/$(basename "$c")
+    key=/etc/rakit/tls/$(basename "$k")
+  fi
+
+  mkdir -p "$out"
+  chmod 0700 "$out"
+  stage=$(mktemp -d "$out/.render.XXXXXX")
+  trap 'rm -rf "$stage"' EXIT
+
+  profiles=production
+  [ "$idp" = dex ] && profiles=production,dex
+
+  {
+    _kv RAKIT_VERSION "$version"
+    _kv RAKIT_DOMAIN "$domain"
+    _kv RUNTIME_APPS_DOMAIN "$apps"
+    _kv RUNTIME_OCI_RUNTIME "$([ "$iso" = kata ] && echo kata || true)"
+    _kv RUNTIME_DOCKER_SOCKET_HOST "$sock"
+    _kv RUNTIME_DOCKER_GID "$gid"
+    _kv RUNTIME_DEPLOY_DOCKER_SOCKET_HOST "$dsock"
+    _kv RUNTIME_DEPLOY_DOCKER_GID "$dgid"
+    _kv RAKIT_TLS_DIR "$tlsdir"
+    _kv RAKIT_CA_FILE "${ca:-/dev/null}"
+    _kv COMPOSE_PROFILES "$profiles"
+  } >"$stage/compose.env"
+
+  {
+    _kv AUTH_USER_HEADER X-Auth-User
+    _kv AUTH_PROVIDER oidc
+    _kv AUTH_LOGOUT_URL '/oauth2/sign_out?rd=%2F'
+    _kv ADMIN_USERS "$(g RAKIT_ADMIN_EMAIL)"
+    _kv SECRETS_ENCRYPTION_KEY "$(g SECRETS_ENCRYPTION_KEY)"
+    _kv VITE_PUBLIC_APP_URL "https://$domain"
+    _kv ALLOWED_HOSTS "$domain,app-prod"
+    _kv RAKIT_RUNTIME_MODE remote-only
+    _kv RAKIT_INTERNAL_SECRET "$(g RAKIT_INTERNAL_SECRET)"
+    _kv RAKIT_EGRESS_ALLOW "$(g RAKIT_EGRESS_ALLOW)"
+    _kv RAKIT_EGRESS_DNS "$(g RAKIT_EGRESS_DNS)"
+    _kv RAKIT_EGRESS_INTERNET "$inet"
+    [ -z "$ca" ] || _kv NODE_EXTRA_CA_CERTS "$RAKIT_CA_IN_CONTAINER"
+  } >"$stage/app.env"
+
+  {
+    _kv RUNTIME_PROXY_SECRET "$(g RUNTIME_PROXY_SECRET)"
+    _kv RAKIT_INTERNAL_SECRET "$(g RAKIT_INTERNAL_SECRET)"
+    _kv RUNTIME_PREVIEW_DOMAIN "$domain"
+    _kv RUNTIME_APPS_DOMAIN "$apps"
+    _kv RUNTIME_OCI_RUNTIME "$([ "$iso" = kata ] && echo kata || true)"
+    _kv RUNTIME_IMAGE bolt-sandbox:site
+    _kv RUNTIME_CPUS "$(g RAKIT_SANDBOX_CPUS)"
+    _kv RUNTIME_MEMORY_MB "$(g RAKIT_SANDBOX_MEMORY_MB)"
+    _kv RUNTIME_PIDS "$(g RAKIT_SANDBOX_PIDS)"
+    _kv RUNTIME_MAX_PER_USER "$(g RAKIT_SANDBOX_MAX_PER_USER)"
+    _kv RUNTIME_MAX_GLOBAL "$(g RAKIT_SANDBOX_MAX_GLOBAL)"
+    _kv RAKIT_NPM_REGISTRY "$(g RAKIT_NPM_REGISTRY)"
+    _kv RAKIT_PIP_INDEX_URL "$(g RAKIT_PIP_INDEX_URL)"
+    _kv RAKIT_EGRESS_ALLOW "$(g RAKIT_EGRESS_ALLOW)"
+    _kv RAKIT_EGRESS_DNS "$(g RAKIT_EGRESS_DNS)"
+    _kv RAKIT_EGRESS_INTERNET "$inet"
+  } >"$stage/runtime.env"
+
+  # Caddy needs only the shared proxy secret, not the rest of runtime.env.
+  _kv RUNTIME_PROXY_SECRET "$(g RUNTIME_PROXY_SECRET)" >"$stage/caddy.env"
+
+  cafiles=
+  if [ "$idp" = dex ] && [ "$tls" = internal ]; then
+    cafiles=$RAKIT_CADDY_ROOT_CA
+  fi
+  if [ -n "$ca" ]; then
+    cafiles=${cafiles:+$cafiles,}$RAKIT_CA_IN_CONTAINER
+  fi
+
+  {
+    _kv OAUTH2_PROXY_HTTP_ADDRESS 0.0.0.0:4180
+    _kv OAUTH2_PROXY_PROVIDER oidc
+    if [ "$idp" = dex ]; then
+      _kv OAUTH2_PROXY_OIDC_ISSUER_URL "https://$domain/dex"
+      _kv OAUTH2_PROXY_CLIENT_ID rakit
+      _kv OAUTH2_PROXY_CLIENT_SECRET "$(g RAKIT_OAUTH2_CLIENT_SECRET)"
+      _kv OAUTH2_PROXY_SCOPE 'openid profile email groups'
+      _kv OAUTH2_PROXY_OIDC_GROUPS_CLAIM groups
+    else
+      _kv OAUTH2_PROXY_OIDC_ISSUER_URL "$(g RAKIT_OIDC_ISSUER)"
+      _kv OAUTH2_PROXY_CLIENT_ID "$(g RAKIT_OIDC_CLIENT_ID)"
+      _kv OAUTH2_PROXY_CLIENT_SECRET "$(g RAKIT_OIDC_CLIENT_SECRET)"
+      _kv OAUTH2_PROXY_SCOPE "$(g RAKIT_OIDC_SCOPE)"
+      _kv OAUTH2_PROXY_OIDC_GROUPS_CLAIM "$(g RAKIT_OIDC_GROUPS_CLAIM)"
+    fi
+    _kv OAUTH2_PROXY_COOKIE_SECRET "$(g RAKIT_OAUTH2_COOKIE_SECRET)"
+    _kv OAUTH2_PROXY_REDIRECT_URL "https://$domain/oauth2/callback"
+    _kv OAUTH2_PROXY_EMAIL_DOMAINS '*'
+    _kv OAUTH2_PROXY_UPSTREAMS static://202
+    _kv OAUTH2_PROXY_SET_XAUTHREQUEST true
+    _kv OAUTH2_PROXY_REVERSE_PROXY true
+    _kv OAUTH2_PROXY_SKIP_PROVIDER_BUTTON true
+    _kv OAUTH2_PROXY_APPROVAL_PROMPT auto
+    _kv OAUTH2_PROXY_COOKIE_NAME __Host-rakit_session
+    _kv OAUTH2_PROXY_COOKIE_SECURE true
+    _kv OAUTH2_PROXY_COOKIE_HTTPONLY true
+    _kv OAUTH2_PROXY_COOKIE_SAMESITE lax
+    [ -z "$cafiles" ] || _kv OAUTH2_PROXY_PROVIDER_CA_FILES "$cafiles"
+    if [ "$idp" = dex ]; then
+      _kv DEX_ADMIN_EMAIL "$(g RAKIT_ADMIN_EMAIL)"
+      _kv DEX_ADMIN_PASSWORD_HASH "$(g RAKIT_DEX_ADMIN_PASSWORD_HASH)"
+      if [ -n "$ldap" ]; then
+        _kv LDAP_HOST "$ldap"
+        _kv LDAP_BIND_DN "$(g RAKIT_LDAP_BIND_DN)"
+        _kv LDAP_BIND_PW "$(g RAKIT_LDAP_BIND_PW)"
+        _kv LDAP_USER_BASE_DN "$(g RAKIT_LDAP_USER_BASE_DN)"
+        _kv LDAP_GROUP_BASE_DN "$(g RAKIT_LDAP_GROUP_BASE_DN)"
+      fi
+    fi
+  } >"$stage/auth.env"
+
+  # Caddyfile: a marker line (`# @NAME@`) is replaced by the text in -v, or dropped when it is empty.
+  ask='{
+	on_demand_tls {
+		# Certificates only for previews and deployed apps the runtime knows about.
+		ask http://{$RUNTIME_UPSTREAM:runtime:7070}/runtime/tls-ask
+	}
+}'
+  case $tls in
+    acme)
+      app_tls= wild_tls='tls {
+		on_demand
+	}' global=$ask ;;
+    internal)
+      app_tls='tls internal' wild_tls='tls internal {
+		on_demand
+	}' global=$ask ;;
+    *)
+      app_tls="tls $cert $key" wild_tls=$app_tls global= ;;
+  esac
+  # ENVIRON, not -v: BSD awk rejects a newline in -v and -v processes backslashes.
+  GLOBAL=$global APP=$app_tls WILD=$wild_tls awk '
+    function put(s) { if (s != "") print s }
+    /^[ \t]*# @GLOBAL@[ \t]*$/ { put(ENVIRON["GLOBAL"]); next }
+    /^[ \t]*# @TLS_APP@[ \t]*$/ { put((ENVIRON["APP"] == "") ? "" : "\t" ENVIRON["APP"]); next }
+    /^[ \t]*# @TLS_WILDCARD@[ \t]*$/ { put((ENVIRON["WILD"] == "") ? "" : "\t" ENVIRON["WILD"]); next }
+    { print }' "$rel/templates/Caddyfile" >"$stage/Caddyfile"
+
+  if [ "$idp" = dex ]; then
+    tpl=$rel/templates/dex.yaml
+    [ -r "$tpl" ] || tpl=$rel/../auth/dex.example.yaml
+    [ -r "$tpl" ] || fail "dex template not found"
+    OPEN=$([ -n "$ldap" ] && echo 1 || echo 0) awk '
+      /--- END LDAP ---/ { inb = 0 }
+      inb && ENVIRON["OPEN"] == 1 { sub(/^# ?/, "") }
+      /--- BEGIN LDAP ---/ { inb = 1 }
+      { print }' "$tpl" >"$stage/dex.yaml"
+  fi
+
+  for f in compose.env app.env runtime.env auth.env caddy.env; do chmod 0600 "$stage/$f"; done
+  chmod 0644 "$stage/Caddyfile"
+  [ ! -f "$stage/dex.yaml" ] || chmod 0644 "$stage/dex.yaml"
+
+  # Files of an earlier render that this one does not produce (dex.yaml after a switch to oidc) must not linger.
+  [ -f "$stage/dex.yaml" ] || rm -f "$out/dex.yaml"
+  for f in "$stage"/*; do mv -f "$f" "$out/$(basename "$f")"; done
+)
