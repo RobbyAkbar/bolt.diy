@@ -26,6 +26,7 @@ APP_IMG_TARGET=bolt-ai-production
 HOST_IMAGES_3P="caddy:2.10.2-alpine quay.io/oauth2-proxy/oauth2-proxy:v7.12.0 ghcr.io/dexidp/dex:v2.44.0"
 DEPLOY_IMAGES_3P="postgres:16-alpine mariadb:11 mcr.microsoft.com/mssql/server:2022-latest node:22-slim nginx:alpine python:3.12-slim"
 EDGE_IMG=bolt-apps-edge:1
+PLAT=linux/amd64 # the Kata tarball and the customer hosts are amd64; an arm64 build Mac must not leak arm64 images
 
 [ $# -ge 1 ] || usage
 VERSION=$1; shift
@@ -55,7 +56,8 @@ for f in deploy/auth/dex.example.yaml services/runtime/image/check-image.sh serv
   services/runtime/host/lib-offline.sh; do [ -f "$REPO/$f" ] || die "missing input: $f"; done
 
 DIRTY=$(cd "$REPO" && git status --porcelain) || die "git status failed"
-[ -z "$DIRTY" ] || die "working tree is not clean; commit or stash first"
+[ -z "$DIRTY" ] || die "working tree is not clean (untracked files count: docker build sends them into the context). Commit, stash or move:
+$DIRTY"
 
 # The edge Dockerfile lives in the runtime source (one place); \n is a literal escape inside the TS string.
 EDGE_DF=$(sed -n "s/^export const EDGE_DOCKERFILE = '\(.*\)';\$/\1/p" "$REPO/services/runtime/src/deploy-target.ts") || die "cannot read EDGE_DOCKERFILE"
@@ -63,7 +65,8 @@ EDGE_DF=$(sed -n "s/^export const EDGE_DOCKERFILE = '\(.*\)';\$/\1/p" "$REPO/ser
 
 KSH=$REPO/services/runtime/host/kata/setup-kata-host.sh
 KATA_VERSION=$(sed -n 's/^KATA_VERSION=//p' "$KSH") || die "cannot read KATA_VERSION"
-KATA_SHA256=${RAKIT_BUILD_KATA_SHA256:-$(sed -n 's/^KATA_SHA256=//p' "$KSH")} # env override is a test hook
+KATA_SHA256=$(sed -n 's/^KATA_SHA256=//p' "$KSH")
+[ -z "${RAKIT_BUILD_KATA_SHA256:-}" ] || { [ "${RAKIT_BUILD_TEST:-}" = 1 ] && KATA_SHA256=$RAKIT_BUILD_KATA_SHA256 || die "RAKIT_BUILD_KATA_SHA256 is a test hook (needs RAKIT_BUILD_TEST=1); unset it"; }
 [ -n "$KATA_VERSION" ] && [ -n "$KATA_SHA256" ] || die "KATA_VERSION/KATA_SHA256 not found in setup-kata-host.sh"
 KATA_FILE=kata-static-$KATA_VERSION-amd64.tar.zst
 KATA_URL=https://github.com/kata-containers/kata-containers/releases/download/$KATA_VERSION/$KATA_FILE
@@ -79,13 +82,18 @@ S=$WORK/$PKG
 mkdir -p "$S/images" "$S/kata" "$S/templates" "$S/host" || die "cannot create the staging directory"
 
 echo "== images: build"
-docker build --target "$APP_IMG_TARGET" -t "$APP" "$REPO" || die "docker build $APP failed"
-docker build -t "$RUNTIME" "$REPO/services/runtime" || die "docker build $RUNTIME failed"
-docker build --build-arg "TOOLCHAINS=$TC" -t "$SANDBOX" "$REPO/services/runtime/image" || die "docker build $SANDBOX failed"
-printf '%b\n' "$EDGE_DF" | docker build -t "$EDGE_IMG" - || die "docker build $EDGE_IMG failed"
+docker build --platform "$PLAT" --target "$APP_IMG_TARGET" -t "$APP" "$REPO" || die "docker build $APP failed"
+docker build --platform "$PLAT" -t "$RUNTIME" "$REPO/services/runtime" || die "docker build $RUNTIME failed"
+docker build --platform "$PLAT" --build-arg "TOOLCHAINS=$TC" -t "$SANDBOX" "$REPO/services/runtime/image" || die "docker build $SANDBOX failed"
+printf '%b\n' "$EDGE_DF" | docker build --platform "$PLAT" -t "$EDGE_IMG" - || die "docker build $EDGE_IMG failed"
 
 echo "== images: pull"
-for i in $HOST_IMAGES_3P $DEPLOY_IMAGES_3P; do docker pull "$i" || die "docker pull $i failed"; done
+for i in $HOST_IMAGES_3P $DEPLOY_IMAGES_3P; do docker pull --platform "$PLAT" "$i" || die "docker pull $i failed"; done
+
+for i in $APP $RUNTIME $SANDBOX $EDGE_IMG $HOST_IMAGES_3P $DEPLOY_IMAGES_3P; do
+  arch=$(docker image inspect -f '{{.Architecture}}' "$i") || die "docker image inspect $i failed"
+  [ "$arch" = amd64 ] || die "image $i is $arch, not amd64"
+done
 
 echo "== sandbox image check"
 sh "$REPO/services/runtime/image/check-image.sh" "$SANDBOX" "$TC" || die "sandbox image check failed"
@@ -114,6 +122,8 @@ printf '%s\n' "$TC" > "$S/TOOLCHAINS"
 
 # Dotenv files, dev overrides and dev docs never ship (the template env files are *.example, which stay).
 find "$S" \( -name '.env*' -o -name 'node_modules' -o -name '.superpowers' -o -name 'superpowers' -o -name 'docker-compose.override.yml' -o -name '.DS_Store' \) -prune -exec rm -rf {} + || die "cleanup failed"
+LINKS=$(find "$S" -type l) || die "symlink scan failed"
+[ -z "$LINKS" ] || die "symlinks in the package (they would not be in SHA256SUMS): $LINKS"
 chmod -R u+rwX,go+rX,go-w "$S" || die "chmod failed"
 
 echo "== SHA256SUMS"

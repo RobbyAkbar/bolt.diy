@@ -1,6 +1,15 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -19,6 +28,7 @@ const FAKES = {
   docker: `case "$1" in
   save) printf 'tar of %s\\n' "\${*:4}" > "$3" ;;
   build) case " $* " in *" - "*) cat > "$CALLS.edge" ;; esac ;;
+  image) echo "\${ARCH:-amd64}" ;;
   run) exit \${CHECK_RC:-0} ;;
 esac`,
   curl: `while [ $# -gt 0 ]; do [ "$1" = -o ] && printf '%s' '${KATA}' > "$2"; shift; done`,
@@ -31,14 +41,15 @@ function build(
   args: string[] = [],
   over: Record<string, string> = {},
   env: Record<string, string> = {},
+  script = SCRIPT,
 ): Built {
   tmpEtc();
 
   const out = mkdtempSync(join(tmpdir(), 'rakit-out-'));
 
-  const r = runScript(SCRIPT, [version, '--out', out, ...args], {
+  const r = runScript(script, [version, '--out', out, ...args], {
     fakes: { ...FAKES, ...over },
-    env: { RAKIT_BUILD_KATA_SHA256: KATA_SHA, ...env },
+    env: { RAKIT_BUILD_TEST: '1', RAKIT_BUILD_KATA_SHA256: KATA_SHA, ...env },
   });
 
   return { status: r.status, stderr: r.stderr, out };
@@ -106,11 +117,103 @@ describe('build-package.sh', () => {
     }
   });
 
-  it('ships no secrets, dotenv files, dev docs or override files', () => {
-    const files = tarList(pkg(build('0.1.0'), '0.1.0'));
-    const bad = files.filter((f) => /\/\.env|node_modules|superpowers|docker-compose\.override|\.pem$|\.key$/.test(f));
-    expect(bad).toEqual([]);
-    expect(files).toContain('rakit-0.1.0/rakit.env.example');
+  it('pins every build and pull to linux/amd64 and refuses other architectures', () => {
+    build('0.1.0');
+
+    const d = calls('docker').filter((c) => c[0] === 'build' || c[0] === 'pull');
+    expect(d.length).toBeGreaterThan(10);
+
+    for (const c of d) {
+      expect(c.join(' ')).toContain('--platform linux/amd64');
+    }
+
+    const b = build('0.1.0', [], {}, { ARCH: 'arm64' });
+    expect(b.status).not.toBe(0);
+    expect(b.stderr).toContain('not amd64');
+    expect(existsSync(pkg(b, '0.1.0'))).toBe(false);
+  });
+
+  it('ignores no test hook outside test mode', () => {
+    const b = build('0.1.0', [], {}, { RAKIT_BUILD_TEST: '0' });
+    expect(b.status).not.toBe(0);
+    expect(b.stderr).toContain('test hook');
+  });
+
+  it('lists the offending paths of a dirty tree', () => {
+    const b = build('0.1.0', [], { git: 'echo "?? stray.txt"' });
+    expect(b.stderr).toContain('stray.txt');
+  });
+
+  describe('never ships dotenv files, dev docs or links', () => {
+    // A scratch copy of the repo parts the script reads, with forbidden files planted; the script is run from that copy.
+    function scratch(): string {
+      const repo = mkdtempSync(join(tmpdir(), 'rakit-repo-'));
+
+      const cp = (rel: string) => {
+        mkdirSync(join(repo, rel, '..'), { recursive: true });
+        cpSync(join(RAKIT_DIR, '../..', rel), join(repo, rel), { recursive: true });
+      };
+
+      cp('Dockerfile');
+      cp('deploy/auth/dex.example.yaml');
+      cp('services/runtime/Dockerfile');
+      cp('services/runtime/image');
+      cp('services/runtime/src/deploy-target.ts');
+      cp('services/runtime/host');
+
+      mkdirSync(join(repo, 'deploy/rakit'), { recursive: true });
+
+      for (const f of readdirSync(RAKIT_DIR).filter((n) => n !== 'test')) {
+        cpSync(join(RAKIT_DIR, f), join(repo, 'deploy/rakit', f), { recursive: true });
+      }
+
+      mkdirSync(join(repo, 'deploy/rakit/docs/superpowers'), { recursive: true });
+      mkdirSync(join(repo, 'deploy/rakit/node_modules'), { recursive: true });
+      writeFileSync(join(repo, 'deploy/rakit/docs/superpowers/x.md'), 'x');
+      writeFileSync(join(repo, 'deploy/rakit/node_modules/x'), 'x');
+      writeFileSync(join(repo, 'deploy/rakit/lib/.env.local'), 'SECRET=1');
+      writeFileSync(join(repo, 'services/runtime/host/.env'), 'SECRET=1');
+      writeFileSync(join(repo, 'services/runtime/host/docker-compose.override.yml'), 'x');
+
+      return repo;
+    }
+
+    const planted = /\/\.env|node_modules|superpowers|docker-compose\.override/;
+
+    it('prunes them', () => {
+      const repo = scratch();
+      const b = build('0.1.0', [], {}, {}, join(repo, 'deploy/rakit/build-package.sh'));
+      expect(b.stderr).toBe('');
+      expect(b.status).toBe(0);
+
+      const files = tarList(pkg(b, '0.1.0'));
+      expect(files.filter((f) => planted.test(f))).toEqual([]);
+      expect(files).toContain('rakit-0.1.0/rakit.env.example');
+      expect(files).toContain('rakit-0.1.0/host/egress.env.example');
+    });
+
+    it('stops at the final guard when the prune is bypassed', () => {
+      const repo = scratch();
+      const sp = join(repo, 'deploy/rakit/build-package.sh');
+      const src = readFileSync(sp, 'utf8');
+      const pruned = src.split('\n').filter((l) => !l.startsWith('find "$S" \\( -name \'.env*\''));
+      expect(pruned.length).toBe(src.split('\n').length - 1);
+      writeFileSync(sp, pruned.join('\n'));
+
+      const b = build('0.1.0', [], {}, {}, sp);
+      expect(b.status).not.toBe(0);
+      expect(b.stderr).toContain('forbidden file');
+      expect(existsSync(pkg(b, '0.1.0'))).toBe(false);
+    });
+
+    it('refuses a symlink in the package', () => {
+      const repo = scratch();
+      symlinkSync('/etc/hosts', join(repo, 'deploy/rakit/lib/link.sh'));
+
+      const b = build('0.1.0', [], {}, {}, join(repo, 'deploy/rakit/build-package.sh'));
+      expect(b.status).not.toBe(0);
+      expect(b.stderr).toContain('symlinks');
+    });
   });
 
   it('saves every image the install needs into the right tar', () => {
