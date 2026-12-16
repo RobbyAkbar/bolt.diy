@@ -116,6 +116,62 @@ describe('rakit backup', () => {
     );
   });
 
+  const tlsMembers = (archive: string) =>
+    execFileSync('tar', ['-tvzf', archive], { encoding: 'utf8' })
+      .split('\n')
+      .filter((l) => / etc\/tls(\/| ->|$)/.test(l));
+
+  const restoresCleanly = (s: ReturnType<typeof installed>, archive: string, key: string) => {
+    const r = s.run(['restore', archive, '--master-key', key], { fakes: ALL_PASS });
+
+    expect(r.stderr).not.toMatch(/not a regular file|unsafe|refus/i);
+    expect(r.status, r.stderr).toBe(0);
+  };
+
+  it('backs up a tls folder that holds a symlink as a regular file and restores it', () => {
+    const s = installed();
+
+    symlinkSync('cert.pem', join(s.etc, 'tls', 'cert1.pem'));
+
+    const { archive, key } = makeBackup(s);
+    const members = tlsMembers(archive);
+
+    expect(members.length).toBeGreaterThan(1);
+    expect(members.every((l) => l[0] === '-' || l[0] === 'd')).toBe(true);
+    expect(readFileSync(join(untar(archive), 'etc/tls/cert1.pem'), 'utf8')).toBe('tls-cert');
+    restoresCleanly(s, archive, key);
+  });
+
+  it('backs up a tls folder that is itself a symlink to a directory', () => {
+    const s = installed();
+    const real = join(s.d, 'real-tls');
+
+    mkdirSync(real);
+    writeFileSync(join(real, 'cert.pem'), 'tls-cert');
+    rmSync(join(s.etc, 'tls'), { recursive: true });
+    symlinkSync(real, join(s.etc, 'tls'));
+
+    const { archive, key } = makeBackup(s);
+    const members = tlsMembers(archive);
+
+    expect(members.length).toBeGreaterThan(1);
+    expect(members.every((l) => l[0] === '-' || l[0] === 'd')).toBe(true);
+    expect(readFileSync(join(untar(archive), 'etc/tls/cert.pem'), 'utf8')).toBe('tls-cert');
+    restoresCleanly(s, archive, key);
+  });
+
+  it('fails a backup with a clear message when a tls link dangles, leaving no archive', () => {
+    const s = installed();
+
+    symlinkSync('missing.pem', join(s.etc, 'tls', 'bad.pem'));
+
+    const r = s.run(['backup', '--out', outDir(s)], { fakes: ALL_PASS });
+
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toMatch(/tls/i);
+    expect(listOut(s, /rakit-(backup|masterkey)/)).toEqual([]);
+  });
+
   it('never follows symlinks in volume data: links stay links and pull in nothing else', () => {
     const s = installed();
     const vol = join(stateDir(s), 'volumes', 'sandbox', 'vol1', '_data');

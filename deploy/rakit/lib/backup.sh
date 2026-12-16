@@ -56,7 +56,13 @@ _bk_plain_members() {
 # _bk_file_ok <path>: the restore brings it back (etc/tls/*, etc/ca.pem from the backup) or this host already has it.
 _bk_file_ok() {
   case $1 in
-    "$RAKIT_ETC"/tls/* | "$RAKIT_ETC"/ca.pem) [ ! -f "$_bk_tmp/etc/${1#"$RAKIT_ETC"/}" ] || return 0 ;;
+    "$RAKIT_ETC"/tls/*)
+      # the archive's tls folder replaces the host's: a path missing from it is missing after the restore too
+      if [ -d "$_bk_tmp/etc/tls" ]; then [ -f "$_bk_tmp/etc/${1#"$RAKIT_ETC"/}" ]; return; fi
+      ;;
+  esac
+  case $1 in
+    "$RAKIT_ETC"/ca.pem) [ ! -f "$_bk_tmp/etc/${1#"$RAKIT_ETC"/}" ] || return 0 ;;
   esac
   [ -f "$1" ] && [ -r "$1" ]
 }
@@ -174,7 +180,13 @@ $w:$w:$d"
 
   # etc/: the master key stays out of the archive
   awk '/^SECRETS_ENCRYPTION_KEY=/ { print "SECRETS_ENCRYPTION_KEY="; next } { print }' "$RAKIT_ETC/rakit.env" >"$stage/etc/rakit.env" || die "cannot copy rakit.env"
-  if [ -d "$RAKIT_ETC/tls" ]; then cp -Rp "$RAKIT_ETC/tls" "$stage/etc/tls" || die "cannot copy tls/"; fi
+  if [ -d "$RAKIT_ETC/tls" ]; then
+    # dereferenced (-L): the archive holds only regular files and directories, which restore insists on.
+    # "/." also copies the contents when tls itself is a symlink to a directory. A dangling link makes cp fail.
+    mkdir -p "$stage/etc/tls" || die "cannot create tls/ in the stage"
+    cp -RLp "$RAKIT_ETC/tls/." "$stage/etc/tls" || die "cannot copy tls/ (a broken symlink in $RAKIT_ETC/tls?)"
+    [ -z "$(find "$stage/etc/tls" ! -type f ! -type d)" ] || die "tls/ holds a link to something other than a file or a directory"
+  fi
   for f in ca.pem egress.env generated/caddy-root.crt; do
     if [ -f "$RAKIT_ETC/$f" ]; then
       mkdir -p "$stage/etc/$(dirname "$f")" || die "cannot create a directory in the stage"
