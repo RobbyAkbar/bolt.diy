@@ -16,10 +16,18 @@ internet=$(printf '%s\n' "$check" | sed -n 's/^internet //p')
 case $internet in proxy\ *) mode=proxy proxy_url=${internet##* } ;; *) mode=$internet ;; esac
 
 fail=0
-run() { sudo -u "$U" env XDG_RUNTIME_DIR="/run/user/$(id -u "$U")" \
-  docker -H "unix://$RUNTIME_DOCKER_SOCKET" run --rm curlimages/curl:8.11.1 "$@"; }
+# The probe image ships in sandbox.tar and deploy.tar (build-package.sh reads this line).
+PROBE_IMAGE=curlimages/curl:8.11.1
+dock() { sudo -u "$U" env XDG_RUNTIME_DIR="/run/user/$(id -u "$U")" docker -H "unix://$RUNTIME_DOCKER_SOCKET" "$@"; }
+run() { dock run --rm "$PROBE_IMAGE" "$@"; }
 pass() { echo "PASS $1"; }
 bad() { echo "FAIL $1"; fail=1; }
+
+# Without the probe image every network probe below would fail to start (offline: no pull), which proves nothing.
+if dock image inspect "$PROBE_IMAGE" >/dev/null 2>&1; then probes=1; else
+  probes=0
+  bad "probe image $PROBE_IMAGE missing on $U (rakit install loads it from images/); network checks skipped"
+fi
 
 # curl exit 7 = connection refused/rejected, 28 = timeout: blocked. Any other failure (docker 125-127, DNS 6, ...)
 # proves nothing, so it is an error, never a pass.
@@ -32,23 +40,31 @@ npm_blocked() {
     *) bad "could not test that $1 (curl/docker exit $rc, got '$code')" ;;
   esac
 }
-case $mode in
-  off) npm_blocked "internet not reachable (egress is off)" ;;
-  proxy)
-    npm_code -x "$proxy_url"
-    [ "$code" = 200 ] && pass "internet reachable through the proxy" || bad "proxy $proxy_url not usable (got '$code', exit $rc)"
-    npm_blocked "internet blocked without the proxy"
-    ;;
-  *)
-    npm_code
-    [ "$code" = 200 ] && pass "internet reachable" || bad "internet not reachable (got '$code', exit $rc)"
-    ;;
-esac
+if [ "$probes" = 1 ]; then
+  case $mode in
+    off) npm_blocked "internet not reachable (egress is off)" ;;
+    proxy)
+      npm_code -x "$proxy_url"
+      [ "$code" = 200 ] && pass "internet reachable through the proxy" || bad "proxy $proxy_url not usable (got '$code', exit $rc)"
+      npm_blocked "internet blocked without the proxy"
+      ;;
+    *)
+      npm_code
+      [ "$code" = 200 ] && pass "internet reachable" || bad "internet not reachable (got '$code', exit $rc)"
+      ;;
+  esac
+fi
 
 # Targets that really listen (sshd on 0.0.0.0:22), so a PASS means the firewall blocked it, not that nothing was there.
 blocked() {
+  [ "$probes" = 1 ] || return 0
   run -sS --connect-timeout 5 -o /dev/null "$1" >/dev/null 2>&1
-  case $? in 7|28) pass "blocked $1" ;; *) bad "reached $1" ;; esac
+  rc=$?
+  case $rc in
+    7|28) pass "blocked $1" ;;
+    125|126|127) bad "could not run the probe container for $1 (docker exit $rc)" ;;
+    *) bad "reached $1" ;;
+  esac
 }
 host_ip=$(hostname -I | cut -d' ' -f1)
 ts_ip=$(ip -4 -o addr show tailscale0 2>/dev/null | awk '{print $4}' | cut -d/ -f1)
@@ -59,7 +75,7 @@ for ip in "$host_ip" 10.0.2.2 172.17.0.1 ${ts_ip:+"$ts_ip"}; do blocked "http://
 
 # Optional: an allowlisted ip:port that really listens must connect. Only curl 0/1/52/56 mean a TCP connection was
 # made; 7/28 mean blocked, anything else (docker failure, ...) proves nothing.
-if [ -n "${RAKIT_EGRESS_VERIFY:-}" ]; then
+if [ "$probes" = 1 ] && [ -n "${RAKIT_EGRESS_VERIFY:-}" ]; then
   run -sS -m 10 --connect-timeout 5 -o /dev/null "http://$RAKIT_EGRESS_VERIFY/" >/dev/null 2>&1
   rc=$?
   case $rc in

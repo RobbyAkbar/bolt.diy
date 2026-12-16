@@ -54,7 +54,7 @@ for f in rakit compose.yaml rakit.env.example templates/Caddyfile; do [ -f "$HER
 [ -f "$HERE/docs/INSTALL.md" ] || die "missing input: deploy/rakit/docs (INSTALL.md)"
 for f in deploy/auth/dex.example.yaml services/runtime/image/check-image.sh services/runtime/image/Dockerfile \
   services/runtime/Dockerfile Dockerfile services/runtime/src/deploy-target.ts services/runtime/host/kata/setup-kata-host.sh \
-  services/runtime/host/lib-offline.sh; do [ -f "$REPO/$f" ] || die "missing input: $f"; done
+  services/runtime/host/lib-offline.sh services/runtime/host/verify-sandbox-host.sh; do [ -f "$REPO/$f" ] || die "missing input: $f"; done
 
 DIRTY=$(cd "$REPO" && git status --porcelain) || die "git status failed"
 [ -z "$DIRTY" ] || die "working tree is not clean (untracked files count: docker build sends them into the context). Commit, stash or move:
@@ -71,6 +71,10 @@ KATA_SHA256=$(sed -n 's/^KATA_SHA256=//p' "$KSH")
 [ -n "$KATA_VERSION" ] && [ -n "$KATA_SHA256" ] || die "KATA_VERSION/KATA_SHA256 not found in setup-kata-host.sh"
 KATA_FILE=kata-static-$KATA_VERSION-amd64.tar.zst
 KATA_URL=https://github.com/kata-containers/kata-containers/releases/download/$KATA_VERSION/$KATA_FILE
+
+# verify's probe image (one place: verify-sandbox-host.sh); it runs on both rootless daemons, so both tars carry it.
+PROBE_IMG=$(sed -n 's/^PROBE_IMAGE=//p' "$REPO/services/runtime/host/verify-sandbox-host.sh") || die "cannot read PROBE_IMAGE"
+[ -n "$PROBE_IMG" ] || die "PROBE_IMAGE not found in services/runtime/host/verify-sandbox-host.sh"
 
 APP=rakit/app:$VERSION
 RUNTIME=rakit/runtime:$VERSION
@@ -89,9 +93,9 @@ docker build --platform "$PLAT" --build-arg "TOOLCHAINS=$TC" -t "$SANDBOX" "$REP
 printf '%b\n' "$EDGE_DF" | docker build --platform "$PLAT" -t "$EDGE_IMG" - || die "docker build $EDGE_IMG failed"
 
 echo "== images: pull"
-for i in $HOST_IMAGES_3P $DEPLOY_IMAGES_3P; do docker pull --platform "$PLAT" "$i" || die "docker pull $i failed"; done
+for i in $HOST_IMAGES_3P $DEPLOY_IMAGES_3P $PROBE_IMG; do docker pull --platform "$PLAT" "$i" || die "docker pull $i failed"; done
 
-for i in $APP $RUNTIME $SANDBOX $EDGE_IMG $HOST_IMAGES_3P $DEPLOY_IMAGES_3P; do
+for i in $APP $RUNTIME $SANDBOX $EDGE_IMG $HOST_IMAGES_3P $DEPLOY_IMAGES_3P $PROBE_IMG; do
   arch=$(docker image inspect -f '{{.Architecture}}' "$i") || die "docker image inspect $i failed"
   [ "$arch" = amd64 ] || die "image $i is $arch, not amd64"
 done
@@ -102,9 +106,9 @@ sh "$REPO/services/runtime/image/check-image.sh" "$SANDBOX" "$TC" || die "sandbo
 echo "== images: save"
 # shellcheck disable=SC2086
 docker save -o "$S/images/host.tar" "$APP" "$RUNTIME" $HOST_IMAGES_3P || die "docker save host.tar failed"
-docker save -o "$S/images/sandbox.tar" "$SANDBOX" || die "docker save sandbox.tar failed"
+docker save -o "$S/images/sandbox.tar" "$SANDBOX" "$PROBE_IMG" || die "docker save sandbox.tar failed"
 # shellcheck disable=SC2086
-docker save -o "$S/images/deploy.tar" "$EDGE_IMG" $DEPLOY_IMAGES_3P || die "docker save deploy.tar failed"
+docker save -o "$S/images/deploy.tar" "$EDGE_IMG" $DEPLOY_IMAGES_3P "$PROBE_IMG" || die "docker save deploy.tar failed"
 
 echo "== kata $KATA_VERSION"
 curl -fsSL -o "$S/kata/$KATA_FILE" "$KATA_URL" || die "download of $KATA_URL failed"

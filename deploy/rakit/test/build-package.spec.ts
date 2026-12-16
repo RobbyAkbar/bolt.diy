@@ -129,6 +129,9 @@ describe('build-package.sh', () => {
       expect(c.join(' ')).toContain('--platform linux/amd64');
     }
 
+    expect(d.some((c) => c[0] === 'pull' && c.includes('curlimages/curl:8.11.1'))).toBe(true);
+    expect(calls('docker').some((c) => c[0] === 'image' && c.includes('curlimages/curl:8.11.1'))).toBe(true);
+
     const b = build('0.1.0', [], {}, { ARCH: 'arm64' });
     expect(b.status).not.toBe(0);
     expect(b.stderr).toContain('not amd64');
@@ -238,10 +241,12 @@ describe('build-package.sh', () => {
         'ghcr.io/dexidp/dex:v2.44.0',
       ].sort(),
     );
-    expect(saved('sandbox.tar')).toEqual(['bolt-sandbox:0.1.0']);
+    // verify's probe image runs on both rootless daemons, so each tar carries it.
+    expect(saved('sandbox.tar').sort()).toEqual(['bolt-sandbox:0.1.0', 'curlimages/curl:8.11.1'].sort());
     expect(saved('deploy.tar').sort()).toEqual(
       [
         'bolt-apps-edge:1',
+        'curlimages/curl:8.11.1',
         'postgres:16-alpine',
         'mariadb:11',
         'mcr.microsoft.com/mssql/server:2022-latest',
