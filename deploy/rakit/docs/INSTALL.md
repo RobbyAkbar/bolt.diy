@@ -83,6 +83,9 @@ Rules for `provided`:
   otherwise, and also when the key does not match the certificate. The key must not be password protected.
 - The certificate (full chain) and the key must sit **together in a directory of their own**: Caddy mounts the whole
   directory. Paths may contain only letters, digits and `_ . / -`.
+- A certificate that **your company CA** signed also needs `RAKIT_CA_FILE` set to that CA (section 6). The server does
+  not trust your company CA by itself: without it the sign-in proxy cannot reach Dex at `https://rakit.example.com/dex`
+  and `rakit verify` cannot check the routes. A purchased certificate from a public CA needs nothing extra.
 
 For `internal`, previews and deployed apps use certificates that Caddy's own CA signs on demand, so every client
 must trust that CA. Print it and give it to your users or push it with your device management:
@@ -203,10 +206,15 @@ Notes:
   the runtime already use those names.
 - **Never edit or share the secrets.** `SECRETS_ENCRYPTION_KEY` is the master key that encrypts the users' stored API
   keys: if you lose it (and your backup of it), those keys cannot be read again. See [OPERATIONS.md](OPERATIONS.md).
-- `RAKIT_CA_FILE` is your company CA (the one that signs your LDAP server, mirrors or proxy). It is copied to
-  `/etc/rakit/ca.pem` (readable by everyone, because the sandbox users need it) and trusted by the sign-in proxy, the
-  app, the sandboxes and the package tools in them. A file that has a private key is refused.
+- `RAKIT_CA_FILE` is your company CA (the one that signs your LDAP server, mirrors, proxy or a `provided` certificate).
+  `rakit install` copies it to `/etc/rakit/ca.pem` (readable by everyone, because the sandbox users need it); the
+  services use that copy, so your original may stay readable by root only, and `rakit backup` keeps the copy. It is
+  trusted by the sign-in proxy (in addition to the public CAs), the app, the sandboxes and the package tools in them.
+  A file that has a private key is refused.
 - `RAKIT_EGRESS_*` and the mirrors are explained in [NETWORK.md](NETWORK.md) and [OPERATIONS.md](OPERATIONS.md).
+- **Air-gapped server:** set `RAKIT_EGRESS_INTERNET=off` and `RAKIT_EGRESS_DNS` to your internal resolvers (for example
+  `10.0.0.2`). The default `on` means sandboxes are expected to reach the internet, so on a server without internet
+  `rakit verify` fails its internet check.
 - If the egress proxy is a host name, it must resolve when the configuration is checked; with DNS down, `rakit init`
   and `rakit validate` refuse the file (fail closed).
 

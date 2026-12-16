@@ -56,8 +56,12 @@ On a new VM:
 
 ```
 sudo rakit restore /var/backups/rakit/rakit-backup-0.1.0-20270101T020000Z.tar.gz --master-key /safe/rakit-masterkey-0.1.0-20270101T020000Z.txt
+sudo rakit install
 sudo rakit verify
 ```
+
+The restore ends with `Restored. Next: rakit install, then rakit verify`. Run both: the restore puts data and settings
+back but does not load images or set up the host, which `rakit install` does.
 
 Use `--without-master-key` instead of `--master-key FILE` when the key is lost: a new key is created and users must
 enter their API keys again. You must choose one of the two.
@@ -65,7 +69,11 @@ enter their API keys again. You must choose one of the two.
 How it behaves:
 
 - It checks the archive, the version, the manifest and the configuration **before it stops anything**. A bad or
-  partial archive (a missing volume, a path outside the archive) is refused and nothing is changed.
+  partial archive (a missing volume, a path outside the archive, a link or other special file) is refused and nothing
+  is changed.
+- Files that `rakit.env` names outside the backup must already be on this server: a `provided` certificate and key
+  outside `/etc/rakit/tls`, and the original `RAKIT_CA_FILE` outside `/etc/rakit`. Copy them to the same paths first;
+  otherwise the restore refuses before it changes anything.
 - It needs about twice the data size free in `/var/tmp` (or in `RAKIT_TMP`) for unpacking; it does not check this.
 - It replaces the current data and `rakit.env` with the backup's.
 - **If it fails after it has started replacing data, it leaves the stack STOPPED on purpose** (only the sandbox daemons
@@ -89,9 +97,12 @@ images into the three Docker daemons, switch `/opt/rakit/current`, run `rakit in
 - A failure **before** `/opt/rakit/current` moves changes nothing and the running version keeps running.
 - A failure after it prints the way back, with the exact paths:
   `rakit: Upgrade failed at <step>. To go back: /opt/rakit/releases/<old>/rakit restore <backup> --master-key <key file>`.
-  Run that command. There is **no automatic rollback** and no `rakit rollback`: going back means restoring the backup
-  that the upgrade made, because database schemas move forward only and the newer version may already have changed
-  data. Anything users did after the upgrade started is lost by going back.
+  Run that command, then `rakit install` and `rakit verify` from the old release (the restore says so). There is **no
+  automatic rollback** and no `rakit rollback`: going back means restoring the backup that the upgrade made, because
+  database schemas move forward only and the newer version may already have changed data. Anything users did after
+  the upgrade started is lost by going back.
+- When it failed at `verify`, the new version is installed and running. If RakIT works anyway (for example a check that
+  cannot pass in your network), nothing needs doing: the restore is only for a broken system.
 - Keep the old package; the old release directory stays under `/opt/rakit/releases`.
 
 ## Support bundle
@@ -105,7 +116,8 @@ Writes `rakit-support-<time>.tar.gz` (mode 0600): versions of the OS, Docker and
 `rakit.env` and the generated files. Keys, certificates and the Caddy data are never collected. Secrets are removed
 in three passes: `KEY=value` lines whose key looks secret become `KEY=***`, patterns for passwords, tokens, cookies and
 `user:password@` in URLs are masked everywhere, and every secret value of `rakit.env` is removed wherever it appears.
-Values shorter than 8 characters and secrets under keys that do not look secret (no SECRET, PASSWORD, KEY, HASH, TOKEN in the name) are not removed by the value pass. This is pattern matching: **read the bundle before you send it**, because a secret in a log line that matches no
+Values shorter than 8 characters and secrets under keys that do not look secret (no SECRET, PASSWORD, `_KEY`, HASH,
+BIND_PW, TOKEN in the name) are not removed by the value pass. This is pattern matching: **read the bundle before you send it**, because a secret in a log line that matches no
 pattern (for example a password a user typed into an app that printed it) is not found.
 
 ## Mirrors and the company CA
@@ -213,3 +225,12 @@ lab. `rakit` is `/opt/rakit/current/rakit`.
   refusing to extract through a symlink.
 - A real package build, then the package listing matches the layout (it contains `docs/INSTALL.md`).
 - Dex sign-in with a password hash that `rakit init` created with `caddy hash-password`.
+- `docker compose config` in `RAKIT_IDP=oidc` mode (no `dex.env`; the `required: false` env file must be accepted).
+- A full install, deploy and upgrade cycle with `RAKIT_TLS=internal` (Caddy's root reaches oauth2-proxy and
+  `rakit verify`, and the unknown-host route checks get a 404 from Caddy, not a TLS failure).
+- A restore onto a new VM with a `provided` certificate outside `/etc/rakit` (copied there first; without it the
+  restore refuses before stopping anything).
+- Offline, BuildKit uses only local images for the site image build and for deploy builds (nothing is pulled).
+- workerd honours `NODE_EXTRA_CA_CERTS` (an app preview calls an internal HTTPS service signed by `RAKIT_CA_FILE`).
+- `rakit verify` on an offline runc install: the probe image `curlimages/curl` is loaded from the package into both
+  rootless daemons.
