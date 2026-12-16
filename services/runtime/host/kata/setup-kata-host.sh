@@ -5,6 +5,8 @@
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run as root"; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd)
+HOST_DIR=$HERE/..
+. "$HOST_DIR/lib-offline.sh"
 SANDBOX_IMAGE=${SANDBOX_IMAGE:-bolt-sandbox:latest}
 
 # Kata 4.4.0 (2026-11-17), checksum from the GitHub release asset digest.
@@ -17,7 +19,8 @@ KATA_URL=https://github.com/kata-containers/kata-containers/releases/download/$K
 if [ "$(cat /opt/kata/VERSION 2>/dev/null)" != "$KATA_VERSION" ]; then
   tmp=$(mktemp -d)
   trap 'rm -r -f "${tmp:?}"' EXIT
-  curl -fsSL -o "$tmp/kata.tar.zst" "$KATA_URL"
+  # KATA_TARBALL: the packaged copy, for hosts without internet. Still checksummed below.
+  if [ -n "${KATA_TARBALL:-}" ]; then cp "$KATA_TARBALL" "$tmp/kata.tar.zst"; else curl -fsSL -o "$tmp/kata.tar.zst" "$KATA_URL"; fi
   echo "$KATA_SHA256  $tmp/kata.tar.zst" | sha256sum -c -
   [ -d /opt/kata ] && mv /opt/kata "/opt/kata.old-$(date +%s)"
   tar --zstd -xf "$tmp/kata.tar.zst" -C / --no-same-owner
@@ -66,9 +69,15 @@ systemctl enable --now bolt-vm-docker.service
 # The daemon has no build network on purpose; reuse the image built for the rootless sandbox daemon.
 VM_DOCKER="docker -H unix:///run/bolt-vm-docker/docker.sock"
 for _ in $(seq 1 30); do $VM_DOCKER info >/dev/null 2>&1 && break; sleep 1; done
-SRC_SOCK=${SRC_SOCK:-/run/user/$(id -u bolt-sandbox)/docker.sock}
-if [ -S "$SRC_SOCK" ]; then
-  docker -H "unix://$SRC_SOCK" save "$SANDBOX_IMAGE" | $VM_DOCKER load
+VM_SOCK=unix:///run/bolt-vm-docker/docker.sock
+if [ -n "${RAKIT_IMAGES_DIR:-}" ]; then
+  sandbox_image "$VM_SOCK" "$RAKIT_IMAGES_DIR"
+else
+  SRC_SOCK=${SRC_SOCK:-/run/user/$(id -u bolt-sandbox)/docker.sock}
+  if [ -S "$SRC_SOCK" ]; then
+    docker -H "unix://$SRC_SOCK" save "$SANDBOX_IMAGE" | $VM_DOCKER load
+  fi
+  site_image "$VM_SOCK" "$SANDBOX_IMAGE"
 fi
 
 echo "Kata sandbox daemon ready: socket /run/bolt-vm-docker/docker.sock, group bolt-vm-docker (gid $(getent group bolt-vm-docker | cut -d: -f3))"
