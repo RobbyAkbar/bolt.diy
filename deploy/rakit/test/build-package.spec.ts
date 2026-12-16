@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -91,6 +92,7 @@ describe('build-package.sh', () => {
       'host/check-image.sh',
       'host/check-caddy-routes.sh',
       'host/kata/setup-kata-host.sh',
+      'docs/INSTALL.md',
       'SHA256SUMS',
     ]) {
       expect(files).toContain(`rakit-0.1.0/${f}`);
@@ -204,6 +206,15 @@ describe('build-package.sh', () => {
       expect(b.status).not.toBe(0);
       expect(b.stderr).toContain('forbidden file');
       expect(existsSync(pkg(b, '0.1.0'))).toBe(false);
+    });
+
+    it('refuses to build without the docs directory', () => {
+      const repo = scratch();
+      rmSync(join(repo, 'deploy/rakit/docs'), { recursive: true });
+
+      const b = build('0.1.0', [], {}, {}, join(repo, 'deploy/rakit/build-package.sh'));
+      expect(b.status).not.toBe(0);
+      expect(b.stderr).toContain('missing input: deploy/rakit/docs');
     });
 
     it('refuses a symlink in the package', () => {

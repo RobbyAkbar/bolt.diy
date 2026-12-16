@@ -1,5 +1,8 @@
 # RakIT single sign-on (example)
 
+For a packaged install (the offline release package), see `deploy/rakit/README.md`: `rakit init` and `rakit install`
+produce this setup from one file, `/etc/rakit/rakit.env`. This page explains the pieces and the git-checkout setup.
+
 Caddy asks **oauth2-proxy** about every request (`forward_auth`); oauth2-proxy is an OIDC client of **Dex**,
 which signs users in with a static login or your LDAP / Active Directory. The app trusts only the identity
 headers Caddy sets: `X-Auth-User`, `X-Auth-Email`, `X-Auth-Name`, `X-Auth-Groups`.

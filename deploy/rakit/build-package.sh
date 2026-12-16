@@ -12,7 +12,7 @@
 #   host/       services/runtime/host/* plus check-image.sh (from services/runtime/image)
 #   images/     host.tar sandbox.tar deploy.tar
 #   kata/       kata-static-<ver>-amd64.tar.zst (sha256 checked against setup-kata-host.sh)
-#   docs/       deploy/rakit/docs when present
+#   docs/       deploy/rakit/docs (required)
 #   SHA256SUMS  every other file, `sha256sum -c` format
 set -euo pipefail
 
@@ -51,6 +51,7 @@ else die "need sha256sum or shasum"; fi
 # Inputs first: a missing one must fail before any slow docker work.
 for f in rakit compose.yaml rakit.env.example templates/Caddyfile; do [ -f "$HERE/$f" ] || die "missing input: deploy/rakit/$f"; done
 [ -d "$HERE/lib" ] || die "missing input: deploy/rakit/lib"
+[ -f "$HERE/docs/INSTALL.md" ] || die "missing input: deploy/rakit/docs (INSTALL.md)"
 for f in deploy/auth/dex.example.yaml services/runtime/image/check-image.sh services/runtime/image/Dockerfile \
   services/runtime/Dockerfile Dockerfile services/runtime/src/deploy-target.ts services/runtime/host/kata/setup-kata-host.sh \
   services/runtime/host/lib-offline.sh; do [ -f "$REPO/$f" ] || die "missing input: $f"; done
@@ -116,7 +117,7 @@ cp "$HERE/templates/Caddyfile" "$S/templates/" || die "copy Caddyfile failed"
 cp "$REPO/deploy/auth/dex.example.yaml" "$S/templates/dex.yaml" || die "copy dex.yaml failed"
 cp -R "$REPO/services/runtime/host/." "$S/host/" || die "copy host failed"
 cp "$REPO/services/runtime/image/check-image.sh" "$S/host/check-image.sh" || die "copy check-image.sh failed"
-if [ -d "$HERE/docs" ]; then cp -R "$HERE/docs" "$S/docs" || die "copy docs failed"; fi
+cp -R "$HERE/docs" "$S/docs" || die "copy docs failed"
 printf '%s\n' "$VERSION" > "$S/VERSION"
 printf '%s\n' "$TC" > "$S/TOOLCHAINS"
 
