@@ -1,4 +1,15 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { callOrder, valueOf } from './helpers';
@@ -78,28 +89,67 @@ describe('rakit backup', () => {
     expect(key.replace('masterkey', 'backup').replace(/\.txt$/, '.tar.gz')).toBe(archive);
   });
 
-  it('archives the manifest, etc and every volume directory', () => {
+  it('archives the manifest, etc and one nested tar per volume', () => {
     const s = installed();
     const { archive } = makeBackup(s);
     const dir = untar(archive);
-    const all = files(dir);
 
     expect(readFileSync(join(dir, 'MANIFEST'), 'utf8')).toMatch(
-      /^version=0\.1\.0\ncreated=\d{8}T\d{6}Z\nisolation=runc\ndomain=rakit\.example\.com\n$/,
+      /^version=0\.1\.0\ncreated=\d{8}T\d{6}Z\nisolation=runc\ndomain=rakit\.example\.com\nvolumes=bolt-usage-d1,bolt-history-r2,caddy-data,dex-data,sandbox,deploy\n$/,
     );
-    expect(all).toEqual(
+    expect(files(dir)).toEqual(
       expect.arrayContaining([
         'etc/rakit.env',
         'etc/tls/cert.pem',
         'etc/ca.pem',
-        'volumes/compose/bolt-usage-d1/db.sqlite',
-        'volumes/compose/bolt-history-r2/obj',
-        'volumes/compose/dex-data/dex.db',
-        'volumes/compose/caddy-data/caddy/pki/root.key',
-        'volumes/sandbox/vol1/_data/f',
-        'volumes/deploy/vol2/_data/f',
+        'volumes/compose/bolt-usage-d1.tar',
+        'volumes/compose/bolt-history-r2.tar',
+        'volumes/compose/dex-data.tar',
+        'volumes/compose/caddy-data.tar',
+        'volumes/sandbox.tar',
+        'volumes/deploy.tar',
       ]),
     );
+    expect(execFileSync('tar', ['-tf', join(dir, 'volumes/sandbox.tar')], { encoding: 'utf8' })).toContain(
+      'vol1/_data/f',
+    );
+  });
+
+  it('never follows symlinks in volume data: links stay links and pull in nothing else', () => {
+    const s = installed();
+    const vol = join(stateDir(s), 'volumes', 'sandbox', 'vol1', '_data');
+
+    symlinkSync(join(s.etc, 'rakit.env'), join(vol, 'abs'));
+    symlinkSync('f', join(vol, 'rel'));
+    symlinkSync('/nonexistent/target', join(vol, 'dangling'));
+    symlinkSync('/', join(vol, 'root'));
+    symlinkSync('loop', join(vol, 'loop'));
+
+    const { archive } = makeBackup(s);
+    const dir = untar(archive);
+
+    for (const f of files(dir)) {
+      expect(readFileSync(join(dir, f)).includes(KEY), f).toBe(false);
+    }
+
+    expect(execFileSync('tar', ['-tvf', join(dir, 'volumes/sandbox.tar')], { encoding: 'utf8' })).toMatch(/rel -> f/);
+    expect(statSync(join(dir, 'volumes/sandbox.tar')).size).toBeLessThan(200_000);
+  });
+
+  it('refuses when an expected volume is missing, before stopping anything', () => {
+    const s = installed();
+
+    rmSync(join(stateDir(s), 'volumes', 'compose', 'bolt-history-r2'), { recursive: true });
+
+    const r = s.run(['backup', '--out', outDir(s)], { fakes: ALL_PASS });
+
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('bolt-history-r2');
+    expect(joined().some((c) => c.includes('stop'))).toBe(false);
+    expect(listOut(s, /rakit-(backup|masterkey)/)).toEqual([]);
+
+    rmSync(join(stateDir(s), 'volumes', 'deploy'), { recursive: true });
+    expect(s.run(['backup', '--out', outDir(s)], { fakes: ALL_PASS }).status).not.toBe(0);
   });
 
   it('prints both paths and the key warning, never the key', () => {
@@ -239,5 +289,64 @@ describe('rakit restore', () => {
     expect(r.stderr).toMatch(/restore did not complete/i);
     expect(joined().some((c) => c.includes('compose') && (c.includes(' up') || c.includes(' start')))).toBe(false);
     expect(joined().filter((c) => c.includes('start docker')).length).toBeGreaterThan(0);
+  });
+
+  it('brings symlinks in volume data back as symlinks', () => {
+    const s = installed();
+    const vol = join(stateDir(s), 'volumes', 'sandbox', 'vol1', '_data');
+
+    symlinkSync('f', join(vol, 'rel'));
+    symlinkSync('/nonexistent/target', join(vol, 'dangling'));
+
+    const { archive, key } = makeBackup(s);
+
+    rmSync(join(vol, 'rel'));
+    writeFileSync(join(vol, 'stray'), 'x');
+
+    const r = s.run(['restore', archive, '--master-key', key], { fakes: ALL_PASS });
+
+    expect(r.status, r.stderr).toBe(0);
+    expect(lstatSync(join(vol, 'rel')).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(join(vol, 'rel'))).toBe('f');
+    expect(readlinkSync(join(vol, 'dangling'))).toBe('/nonexistent/target');
+    expect(existsSync(join(vol, 'stray'))).toBe(false);
+  });
+
+  it('refuses an archive whose MANIFEST lacks a volume, or whose rakit.env is invalid, and touches nothing', () => {
+    const s = installed();
+    const { archive, key } = makeBackup(s);
+    const db = join(stateDir(s), 'volumes', 'compose', 'bolt-usage-d1', 'db.sqlite');
+
+    writeFileSync(db, 'live');
+    mark();
+
+    const dir = untar(archive);
+
+    const repack = (name: string) => {
+      const out = join(s.d, name);
+
+      execFileSync('tar', ['-czf', out, '-C', dir, 'MANIFEST', 'etc', 'volumes']);
+
+      return out;
+    };
+
+    const manifest = readFileSync(join(dir, 'MANIFEST'), 'utf8');
+
+    writeFileSync(join(dir, 'MANIFEST'), manifest.replace('bolt-history-r2,', ''));
+
+    const r1 = s.run(['restore', repack('a.tar.gz'), '--master-key', key], { fakes: ALL_PASS });
+
+    expect(r1.status).toBe(1);
+    expect(r1.stderr).toContain('partial');
+
+    writeFileSync(join(dir, 'MANIFEST'), manifest);
+    writeFileSync(join(dir, 'etc', 'rakit.env'), 'RAKIT_DOMAIN=NOT A HOST\n');
+
+    const r2 = s.run(['restore', repack('b.tar.gz'), '--master-key', key], { fakes: ALL_PASS });
+
+    expect(r2.status).toBe(1);
+    expect(r2.stderr).toContain('not valid');
+    expect(readFileSync(db, 'utf8')).toBe('live');
+    expect(joined().some((c) => c.includes('stop'))).toBe(false);
   });
 });

@@ -47,15 +47,17 @@ _inst_fetch_root() {
 _inst_release() {
   local ver=$1 rel=$RAKIT_ROOT/releases tmp
   { [ ! -e "$RAKIT_ROOT/current" ] || [ -L "$RAKIT_ROOT/current" ]; } || die "$RAKIT_ROOT/current exists and is not a symlink; move it away first"
-  mkdir -p "$rel"
-  chmod 0755 "$RAKIT_ROOT" "$rel"
+  # every step checks itself: callers may run this under `||` or `if`, where errexit is off
+  mkdir -p "$rel" || die "cannot create $rel"
+  chmod 0755 "$RAKIT_ROOT" "$rel" || die "cannot set the mode of $rel"
   if [ "$(cd -P "$RELEASE" && pwd)" != "$(cd -P "$rel" && pwd)/$ver" ]; then
-    tmp=$(mktemp -d "$rel/.$ver.XXXXXX")
+    tmp=$(mktemp -d "$rel/.$ver.XXXXXX") || die "cannot create a directory in $rel"
+    [ -n "$tmp" ] && [ -d "$tmp" ] || die "cannot create a directory in $rel"
     { cp -R "$RELEASE/." "$tmp/" && chmod -R go+rX,go-w "$tmp"; } || { rm -rf "$tmp"; die "cannot copy the release to $rel"; }
-    rm -rf "${rel:?}/$ver"
-    mv "$tmp" "$rel/$ver"
+    rm -rf "${rel:?}/$ver" || { rm -rf "$tmp"; die "cannot replace $rel/$ver"; }
+    mv "$tmp" "$rel/$ver" || { rm -rf "$tmp"; die "cannot place $rel/$ver"; }
   fi
-  ln -sfn "$rel/$ver" "$RAKIT_ROOT/current"
+  ln -sfn "$rel/$ver" "$RAKIT_ROOT/current" || die "cannot point current at $rel/$ver"
 }
 
 rakit_install() (
@@ -77,7 +79,7 @@ rakit_install() (
     _inst_release "$ver"
   fi
   docker load -i "$dest/images/host.tar" >/dev/null
-  (rakit_init) || exit $?
+  (rakit_init)
 
   norm=$(mktemp)
   trap 'rm -f "$norm"' EXIT

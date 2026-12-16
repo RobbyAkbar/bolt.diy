@@ -16,6 +16,8 @@ for a in "$@"; do case "$a" in
         echo "cookie: _oauth2_proxy=zzzzcookievalue1234"
         echo "cfg client_secret=plantedsecret99 password=PlantedPw12345"
         echo "leaked $(grep '^RUNTIME_PROXY_SECRET=' "$RAKIT_ETC/rakit.env" | cut -d= -f2)"
+        echo "dl https://tokenonly7788@registry.corp.example/x apikey=ak1234567890 x-api-key: xk1234567890"
+        echo '{"apiKey":"jsonkey1234567"}'
         echo "plain log line stays"; exit 0 ;;
   ps) echo "NAME STATUS"; exit 0 ;;
 esac; done
@@ -62,6 +64,10 @@ describe('rakit support-bundle', () => {
       'abc123def456ghi789',
       'zzzzcookievalue1234',
       'plantedsecret99',
+      'tokenonly7788',
+      'ak1234567890',
+      'xk1234567890',
+      'jsonkey1234567',
       'PlantedPw12345',
       'KEYMATERIAL',
       'caddy-data-secret',

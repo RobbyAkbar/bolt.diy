@@ -24,10 +24,10 @@ _sb_scrub() {
     /^[A-Za-z0-9_]+=/ { k = $0; sub(/=.*/, "", k); if (k ~ re) { print k "=***"; next } }
     { print }' "$f" >"$t" || { rm -f "$t"; return 1; }
   sed -E \
-    -e 's#(://)[^/@[:space:]]+:[^/@[:space:]]+@#\1***@#g' \
-    -e 's/(([Pp]roxy-)?[Aa]uthorization|[Ss]et-[Cc]ookie|[Cc]ookie)[":= ]+.*/\1: ***/' \
-    -e 's/([A-Za-z0-9_.-]*([Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo]?[Rr]?[Dd]|[Tt][Oo][Kk][Ee][Nn]|[Hh][Aa][Ss][Hh]|_[Kk][Ee][Yy])[A-Za-z0-9_.-]*)=[^[:space:]&"]+/\1=***/g' \
-    -e 's/("[A-Za-z_]*([Ss]ecret|[Pp]assword|[Tt]oken)[A-Za-z_]*"[[:space:]]*:[[:space:]]*)"[^"]*"/\1"***"/g' \
+    -e 's#(://)[^/@[:space:]]+@#\1***@#g' \
+    -e 's/(([Pp]roxy-)?[Aa]uthorization|[Ss]et-[Cc]ookie|[Cc]ookie|[Xx]-[Aa][Pp][Ii]-[Kk][Ee][Yy])[":= ]+.*/\1: ***/' \
+    -e 's/([A-Za-z0-9_.-]*([Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo]?[Rr]?[Dd]|[Tt][Oo][Kk][Ee][Nn]|[Hh][Aa][Ss][Hh]|[Aa][Pp][Ii][-_]?[Kk][Ee][Yy]|_[Kk][Ee][Yy])[A-Za-z0-9_.-]*)=[^[:space:]&"]+/\1=***/g' \
+    -e 's/("[A-Za-z_]*([Ss]ecret|[Pp]assword|[Tt]oken|[Aa]pi[_-]?[Kk]ey)[A-Za-z_]*"[[:space:]]*:[[:space:]]*)"[^"]*"/\1"***"/g' \
     "$t" >"$f" || { rm -f "$t"; return 1; }
   rm -f "$t"
 }

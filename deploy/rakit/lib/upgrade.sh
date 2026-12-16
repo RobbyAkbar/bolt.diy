@@ -34,11 +34,14 @@ _up_load() {
 rakit_upgrade() (
   [ $# -eq 1 ] || die "usage: rakit upgrade <package.tar.gz>"
   pkg=$1
-  [ "$(id -u)" -eq 0 ] || die "run as root"
+  [ "$(id -u)" -eq 0 ] || die "run as root (try: sudo rakit upgrade ...)"
   [ -f "$pkg" ] || { echo "rakit: $pkg is not a file" >&2; exit 1; }
   cur=$RAKIT_ROOT/current
   old=$(head -n 1 "$cur/VERSION" 2>/dev/null) || old=
   [[ $old =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "no installed release at $cur: run rakit install first"
+
+  [ "$(cd -P "$RELEASE" && pwd)" = "$(cd -P "$cur" && pwd)" ] ||
+    die "run the upgrade from the installed release: $cur/rakit upgrade <package>"
 
   work=$(mktemp -d "${RAKIT_TMP:-${TMPDIR:-/var/tmp}}/rakit-upgrade.XXXXXX") || die "cannot create a temporary directory"
   trap 'rm -rf "$work"' EXIT
@@ -90,8 +93,9 @@ rakit_upgrade() (
 
   norm=$work/norm
   _rakit_norm "$norm" || { rm -rf "$dest"; exit 1; }
+  iso=$(rakit_get "$norm" RAKIT_ISOLATION) || { rm -rf "$dest"; die "cannot read RAKIT_ISOLATION"; }
   hostenv=${RAKIT_HOST_ENV_DIR:-/etc}
-  if [ "$(rakit_get "$norm" RAKIT_ISOLATION)" = kata ]; then
+  if [ "$iso" = kata ]; then
     ssock=${RAKIT_VM_SOCKET:-/run/bolt-vm-docker/docker.sock}
     suser=root
   else

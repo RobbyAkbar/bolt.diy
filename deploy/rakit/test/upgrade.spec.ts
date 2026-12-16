@@ -1,7 +1,8 @@
-import { existsSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, lstatSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { callOrder, calls } from './helpers';
+import { callOrder, calls, runRakit } from './helpers';
 import { ALL_PASS as PASS, LOGGED_TAR, backupFile, installed, keyFile, listOut, outDir, packageOf } from './ops';
 
 const joined = () => callOrder().map((c) => c.join(' '));
@@ -32,6 +33,22 @@ describe('rakit upgrade', () => {
     expect(existsSync(join(s.root, 'releases', '0.2.0'))).toBe(false);
     expect(listOut(s, /^rakit-backup/)).toEqual([]);
     expect(calls('docker').some((c) => c[0] === 'load')).toBe(false);
+  });
+
+  it('refuses to run from a release that is not the installed one', () => {
+    const { s, env } = setup();
+    const other = join(s.d, 'other');
+
+    execFileSync('cp', ['-R', s.rel, other]);
+
+    const r = runRakit(['upgrade', packageOf(s, '0.2.0')], {
+      env: { ...s.env, ...env },
+      fakes: { ...s.fakes, ...ALL_PASS },
+      release: other,
+    });
+
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('installed release');
   });
 
   it('says why: checksum and version messages', () => {
@@ -140,5 +157,15 @@ describe('rakit install --from-upgrade', () => {
     expect(r.status).toBe(0);
     expect(joined().some((c) => c.startsWith('docker version'))).toBe(false);
     expect(readlinkSync(join(s.root, 'current'))).toBe(join(s.root, 'releases', '0.1.0'));
+
+    // the release copy was skipped: releases/0.1.0 is still the fixture's symlink, not a fresh copy
+    expect(lstatSync(join(s.root, 'releases', '0.1.0')).isSymbolicLink()).toBe(true);
+  });
+
+  it('does not skip the release copy without the flag', () => {
+    const s = installed();
+
+    s.run(['install'], { fakes: ALL_PASS });
+    expect(lstatSync(join(s.root, 'releases', '0.1.0')).isSymbolicLink()).toBe(false);
   });
 });
