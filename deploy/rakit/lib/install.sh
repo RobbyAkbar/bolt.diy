@@ -24,13 +24,13 @@ _rakit_norm() {
 # never mounted elsewhere), written to <dest> atomically with mode 0644. One try per second.
 _inst_fetch_root() {
   local dest=$1 tries=$2 i=0 tmp
-  tmp=$(mktemp "$dest.XXXXXX")
+  tmp=$(mktemp "$dest.XXXXXX") || die "cannot create a temporary file next to $dest"
   while :; do
     if _rakit_compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt >"$tmp" 2>/dev/null &&
       openssl x509 -noout -in "$tmp" >/dev/null 2>&1; then
-      chmod 0644 "$tmp"
-      mv "$tmp" "$dest"
-      return 0
+      chmod 0644 "$tmp" && mv "$tmp" "$dest" && return 0
+      rm -f "$tmp"
+      die "cannot write $dest"
     fi
     i=$((i + 1))
     if [ "$i" -ge "$tries" ]; then
@@ -42,15 +42,16 @@ _inst_fetch_root() {
 }
 
 # _inst_release <version>: copy the unpacked release to releases/<version> and point current at it.
+# A same-version reinstall removes the old copy before the move (a short window without it).
 # ponytail: ln -sfn is unlink + symlink (a moment without `current`); a rename-based swap is not portable to this Mac's tests.
 _inst_release() {
   local ver=$1 rel=$RAKIT_ROOT/releases tmp
+  { [ ! -e "$RAKIT_ROOT/current" ] || [ -L "$RAKIT_ROOT/current" ]; } || die "$RAKIT_ROOT/current exists and is not a symlink; move it away first"
   mkdir -p "$rel"
   chmod 0755 "$RAKIT_ROOT" "$rel"
   if [ "$(cd -P "$RELEASE" && pwd)" != "$(cd -P "$rel" && pwd)/$ver" ]; then
     tmp=$(mktemp -d "$rel/.$ver.XXXXXX")
-    cp -R "$RELEASE/." "$tmp/"
-    chmod -R go+rX,go-w "$tmp"
+    { cp -R "$RELEASE/." "$tmp/" && chmod -R go+rX,go-w "$tmp"; } || { rm -rf "$tmp"; die "cannot copy the release to $rel"; }
     rm -rf "${rel:?}/$ver"
     mv "$tmp" "$rel/$ver"
   fi
@@ -71,20 +72,26 @@ rakit_install() (
   rakit_preflight || exit 1
   _inst_release "$ver"
   docker load -i "$dest/images/host.tar" >/dev/null
-  rakit_init
+  (rakit_init) || exit $?
 
   norm=$(mktemp)
   trap 'rm -f "$norm"' EXIT
   _rakit_norm "$norm"
-  chmod 0755 "$RAKIT_ETC"
+  # 0711: the sandbox users only reach ca.pem by its path; nothing else in here is readable for them.
+  chmod 0711 "$RAKIT_ETC"
   rakit_render_egress "$norm" "$RAKIT_ETC/egress.env"
 
   ca=$(rakit_get "$norm" RAKIT_CA_FILE || true)
   if [ -n "$ca" ]; then
+    # ca.pem is world-readable: only a certificate bundle goes in, never a key
+    openssl x509 -noout -in "$ca" >/dev/null 2>&1 || die "RAKIT_CA_FILE is not a PEM certificate"
+    ! grep -q 'PRIVATE KEY' "$ca" || die "RAKIT_CA_FILE contains a private key; refusing to publish it"
     cp "$ca" "$RAKIT_ETC/ca.pem.new"
     chmod 0644 "$RAKIT_ETC/ca.pem.new"
     mv "$RAKIT_ETC/ca.pem.new" "$RAKIT_ETC/ca.pem"
     ca=$RAKIT_ETC/ca.pem
+  else
+    rm -f "$RAKIT_ETC/ca.pem"
   fi
 
   host=$(_rakit_host_dir "$dest")
@@ -106,6 +113,7 @@ rakit_install() (
   setup setup-sandbox-host.sh bolt-deploy
 
   mkdir -p "$RAKIT_ETC/tls"
+  chmod 0700 "$RAKIT_ETC/tls"
   rakit_render "$norm" "$RAKIT_ETC/generated" "$dest"
 
   # Internal TLS with Dex: oauth2-proxy trusts Caddy's root certificate, which exists only after Caddy has started.

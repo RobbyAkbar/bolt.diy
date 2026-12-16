@@ -39,17 +39,26 @@ rakit_verify() (
   }
   step "sandbox image" check_image
 
+  # Expected services come from the host's own compose (`config --services` honours COMPOSE_PROFILES from compose.env, so
+  # dex is expected only with RAKIT_IDP=dex). `ps -a` also lists exited containers; a service with no container is missing.
   services() {
-    local json bad=0 line svc state
-    json=$(_rakit_compose ps --format json) || { echo "FAIL docker compose ps failed"; return 1; }
+    local want json line svc state health bad=0 seen=
+    want=$(_rakit_compose config --services) && [ -n "$want" ] || { echo "FAIL cannot list the compose services"; return 1; }
+    json=$(_rakit_compose ps -a --format json) || { echo "FAIL docker compose ps failed"; return 1; }
     json=$(printf '%s\n' "$json" | awk '{ gsub(/\},[ ]*\{/, "}\n{"); print }')
-    [ -n "$json" ] || { echo "FAIL no services are running"; return 1; }
     while IFS= read -r line; do
       case $line in *'"State"'*) ;; *) continue ;; esac
       svc=$(printf '%s' "$line" | sed -n 's/.*"Service":"\([^"]*\)".*/\1/p')
       state=$(printf '%s' "$line" | sed -n 's/.*"State":"\([^"]*\)".*/\1/p')
-      if [ "$state" = running ]; then echo "PASS $svc running"; else echo "FAIL $svc is $state"; bad=1; fi
+      health=$(printf '%s' "$line" | sed -n 's/.*"Health":"\([^"]*\)".*/\1/p')
+      seen="$seen $svc "
+      if [ "$state" != running ]; then echo "FAIL $svc is $state"; bad=1
+      elif [ -n "$health" ] && [ "$health" != healthy ]; then echo "FAIL $svc is $health"; bad=1
+      else echo "PASS $svc running"; fi
     done <<<"$json"
+    for svc in $want; do
+      case $seen in *" $svc "*) ;; *) echo "FAIL $svc has no container"; bad=1 ;; esac
+    done
     return "$bad"
   }
   step "services" services

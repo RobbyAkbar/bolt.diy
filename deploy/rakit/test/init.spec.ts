@@ -1,4 +1,4 @@
-import { chmodSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { VALID, calls, cfgRun, runRakit, tmpEtc, valueOf, withoutKey } from './helpers';
@@ -90,6 +90,9 @@ describe('rakit init', () => {
     expect(r.status).toBe(0);
     expect(r.stdout).toContain('nothing to add');
     expect(readFileSync(join(etc, 'rakit.env'), 'utf8')).toBe(before);
+
+    // no draft copy of the secrets stays behind, whichever way init returns
+    expect(readdirSync(etc).filter((f) => f.startsWith('.rakit.env.'))).toEqual([]);
   });
 
   it('a second init adds only a missing secret', () => {

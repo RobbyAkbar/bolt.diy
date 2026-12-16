@@ -39,7 +39,10 @@ case "$1" in
     for a in "$@"; do case "$a" in
       version) echo "v\${COMPOSE_VERSION:-2.30.1}"; exit 0 ;;
       exec) [ -z "\${CADDY_EXEC_FAIL:-}" ] || exit 1; cat "$ROOTCRT"; exit 0 ;;
-      ps) printf '%s' "$PSJSON"; exit 0 ;;
+      config) printf '%s\n' \${SERVICES:-caddy app-prod}; exit 0 ;;
+      ps) all=; for b in "$@"; do [ "$b" != -a ] || all=1; done
+          # without -a only running containers are listed, as in real compose
+          if [ -n "$all" ]; then printf '%s' "$PSJSON"; else printf '%s' "$PSJSON" | grep '"running"'; fi; exit 0 ;;
     esac; done ;;
 esac
 exit 0`,

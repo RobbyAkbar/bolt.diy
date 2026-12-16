@@ -65,18 +65,43 @@ describe('rakit verify', () => {
       { Service: 'runtime', State: 'restarting' },
     ]);
 
-    const r = site({ installed: true }).run(['verify'], { env: { PSJSON: json } });
+    const r = site({ installed: true }).run(['verify'], { env: { PSJSON: json, SERVICES: 'caddy runtime' } });
 
     expect(r.status).toBe(1);
     expect(r.stdout).toContain('FAIL runtime is restarting');
     expect(r.stdout).toContain('PASS caddy running');
   });
 
+  it('fails for an exited service, which only `ps -a` lists', () => {
+    const psjson = '{"Service":"caddy","State":"running"}\n{"Service":"app-prod","State":"exited"}\n';
+    const r = site({ installed: true }).run(['verify'], { env: { PSJSON: psjson } });
+
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain('FAIL app-prod is exited');
+    expect(callOrder().some((c) => c[0] === 'docker' && c.includes('ps') && c.includes('-a'))).toBe(true);
+  });
+
+  it('fails for a service that has no container, and for an unhealthy one', () => {
+    const s = site({ installed: true });
+    const missing = s.run(['verify'], { env: { SERVICES: 'caddy app-prod dex' } });
+
+    expect(missing.status).toBe(1);
+    expect(missing.stdout).toContain('FAIL dex has no container');
+
+    const sick = s.run(['verify'], {
+      env: {
+        PSJSON:
+          '{"Service":"caddy","State":"running","Health":"unhealthy"}\n{"Service":"app-prod","State":"running"}\n',
+      },
+    });
+    expect(sick.stdout).toContain('FAIL caddy is unhealthy');
+  });
+
   it('fails when nothing is running', () => {
     const r = site({ installed: true }).run(['verify'], { env: { PSJSON: '' } });
 
     expect(r.status).toBe(1);
-    expect(r.stdout).toContain('FAIL no services are running');
+    expect(r.stdout).toContain('FAIL caddy has no container');
   });
 });
 

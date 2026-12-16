@@ -25,6 +25,12 @@ init_ask() {
 # A 0600 draft next to rakit.env; removed on any exit that did not move it into place.
 INIT_TMP=
 INIT_TMP2=
+# Removes the drafts on every return path, so no caller's trap matters (install replaces the EXIT trap).
+init_cleanup() {
+  rm -f "$INIT_TMP" "$INIT_TMP2"
+  INIT_TMP=
+  INIT_TMP2=
+}
 init_tmp() {
   INIT_TMP=$(mktemp "$RAKIT_ETC/.rakit.env.XXXXXX")
   trap 'rm -f "$INIT_TMP" "$INIT_TMP2"' EXIT
@@ -63,13 +69,14 @@ init_existing() {
     added="$added${added:+ }$k"
   done
   if [ -z "$added" ]; then
+    init_cleanup
     echo "rakit.env exists; nothing to add"
     return 0
   fi
   RAKIT_CONFIG_NOFILES=1 rakit_config "$tmp2" >/dev/null || exit 2
   chmod 600 "$tmp2"
   mv "$tmp2" "$file"
-  INIT_TMP2=
+  init_cleanup
   echo "rakit.env exists; added: $added"
 }
 
@@ -136,7 +143,7 @@ rakit_init() {
   RAKIT_CONFIG_NOFILES=1 rakit_config "$tmp" >/dev/null || exit 2
   chmod 600 "$tmp"
   mv "$tmp" "$file"
-  INIT_TMP=
+  init_cleanup
   echo "rakit.env written to $file"
   [ "$tls" != provided ] || echo "put the certificate and key at RAKIT_TLS_CERT / RAKIT_TLS_KEY before rakit install"
 }

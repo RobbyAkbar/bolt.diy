@@ -1,4 +1,13 @@
-import { existsSync, lstatSync, readFileSync, readlinkSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  lstatSync,
+  readFileSync,
+  readlinkSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { site } from './fixture';
@@ -61,13 +70,60 @@ describe('rakit install', () => {
     expect(existsSync(join(s.etc, 'tls'))).toBe(true);
   });
 
+  it('leaves no draft copy of rakit.env behind, on a first or a second install', () => {
+    const s = site();
+    const leftovers = () => readdirSync(s.etc).filter((f) => f.startsWith('.rakit.env.'));
+
+    expect(s.run(['install']).status).toBe(0);
+    expect(leftovers()).toEqual([]);
+    expect(s.run(['install']).status).toBe(0);
+    expect(leftovers()).toEqual([]);
+    expect(statSync(s.etc).mode & 0o777).toBe(0o711);
+    expect(statSync(join(s.etc, 'tls')).mode & 0o777).toBe(0o700);
+  });
+
+  it('refuses a company CA file that is not a certificate or holds a private key, and drops a stale ca.pem', () => {
+    const s = site();
+    const rakitEnv = readFileSync(join(s.etc, 'rakit.env'), 'utf8');
+    const bad = join(s.d, 'bad.pem');
+
+    writeFileSync(bad, 'not a cert');
+    writeFileSync(join(s.etc, 'rakit.env'), `${rakitEnv}RAKIT_CA_FILE=${bad}\n`);
+    expect(s.run(['install']).stderr).toContain('not a PEM certificate');
+
+    writeFileSync(
+      bad,
+      `${readFileSync(s.env.ROOTCRT, 'utf8')}-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n`,
+    );
+
+    const r = s.run(['install']);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('private key');
+    expect(existsSync(join(s.etc, 'ca.pem'))).toBe(false);
+
+    writeFileSync(join(s.etc, 'ca.pem'), 'stale');
+    writeFileSync(join(s.etc, 'rakit.env'), rakitEnv);
+    expect(s.run(['install']).status).toBe(0);
+    expect(existsSync(join(s.etc, 'ca.pem'))).toBe(false);
+  });
+
+  it('refuses a real directory where current should be a symlink', () => {
+    const s = site();
+    mkdirSync(join(s.root, 'current'), { recursive: true });
+
+    const r = s.run(['install']);
+
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('not a symlink');
+  });
+
   it('runs the host setup with the images, mirror and company CA', () => {
     const s = site({
       cfg: `RAKIT_DOCKER_MIRROR=http://10.0.0.9:3128\nRAKIT_NUGET_SOURCE=https://nuget.corp.example/v3\nRAKIT_MAVEN_MIRROR=https://maven.corp.example\nRAKIT_CA_FILE=${'/placeholder'}\n`,
     });
 
     const corp = join(s.d, 'corp.pem');
-    writeFileSync(corp, 'PEM');
+    writeFileSync(corp, readFileSync(s.env.ROOTCRT));
     writeFileSync(
       join(s.etc, 'rakit.env'),
       readFileSync(join(s.etc, 'rakit.env'), 'utf8').replace('/placeholder', corp),
@@ -81,7 +137,7 @@ describe('rakit install', () => {
     expect(fieldOf(sandbox, 'NUGET')).toBe('https://nuget.corp.example/v3');
     expect(fieldOf(sandbox, 'MAVEN')).toBe('https://maven.corp.example');
     expect(fieldOf(sandbox, 'CA')).toBe(join(s.etc, 'ca.pem'));
-    expect(readFileSync(join(s.etc, 'ca.pem'), 'utf8')).toBe('PEM');
+    expect(readFileSync(join(s.etc, 'ca.pem'), 'utf8')).toBe(readFileSync(corp, 'utf8'));
     expect(statSync(join(s.etc, 'ca.pem')).mode & 0o777).toBe(0o644);
   });
 

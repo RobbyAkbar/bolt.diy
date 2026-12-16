@@ -130,7 +130,7 @@ rakit_preflight() (
       _pf_bad tls "$cert is not a certificate"
     elif ! _pf_san_has "$cert" "$domain" "*.$domain" "*.$apps"; then
       _pf_bad tls "the certificate must list $domain, *.$domain and *.$apps"
-    elif [ "$(openssl x509 -noout -pubkey -in "$cert" 2>/dev/null)" != "$(openssl pkey -pubout -in "$key" 2>/dev/null)" ]; then
+    elif [ "$(openssl x509 -noout -pubkey -in "$cert" 2>/dev/null)" != "$(openssl pkey -passin pass: -pubout -in "$key" 2>/dev/null)" ]; then
       _pf_bad tls "the key does not match the certificate"
     else
       _pf_ok tls
