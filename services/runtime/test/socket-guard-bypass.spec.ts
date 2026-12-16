@@ -101,13 +101,15 @@ describe('upgrade routes never tunnel to the daemon', () => {
     expect(answered).toContain('403');
   });
 
-  it('refuses Transfer-Encoding on an upgrade request', async () => {
+  it('re-serializes a chunked upgrade request, so the daemon never sees the client framing', async () => {
     const { seen } = await tunnel(
       'POST /exec/abc/start HTTP/1.1\r\nHost: d\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n',
       failure,
     );
 
-    expect(seen).toBe('');
+    expect(seen.toLowerCase()).not.toContain('transfer-encoding');
+    expect(seen.toLowerCase()).toContain('content-length: 0');
+    expect(seen).not.toContain('containers/create');
   });
 });
 

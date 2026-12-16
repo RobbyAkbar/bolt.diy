@@ -50,9 +50,12 @@ const ROUTES: Route[] = [
 
 /*
  * The daemon decodes JSON keys case-insensitively (Go's encoding/json), so `privileged` or `binds` would reach the
- * daemon as `Privileged`/`Binds` while a check on the exact spelling saw nothing. Any key that folds to a field
- * checked here must therefore be spelled exactly, and no two keys of one object may fold alike. Non-ASCII keys are
- * refused too (Go also folds `ſ` to `s`). Labels and EndpointsConfig are maps of user-chosen names: left alone.
+ * daemon as `Privileged`/`Binds` while a check on the exact spelling saw nothing. So: any key that folds to a field
+ * checked here must be spelled exactly (`checkKeys`), and non-ASCII keys are refused (Go also folds `ſ` to `s`);
+ * Labels and EndpointsConfig are maps of user-chosen names and exempt from the spelling rule.
+ * Separately, JSON.parse keeps the last of two equal keys but Go merges both into the same struct or map, so the
+ * raw text is scanned first and an object with two keys that fold alike, at any depth and in any map, is refused
+ * (`duplicateKey`).
  */
 const CHECKED_KEYS = [
   'HostConfig', 'Image', 'Privileged', 'Binds', 'Devices', 'DeviceRequests', 'DeviceCgroupRules', 'CapAdd',
@@ -63,6 +66,101 @@ const CHECKED_KEYS = [
 ];
 const CANONICAL = new Map(CHECKED_KEYS.map((key) => [key.toLowerCase(), key]));
 const OPAQUE_MAPS = new Set(['Labels', 'EndpointsConfig']);
+
+/** The first key repeated (compared case-folded) within one object of the JSON `text`, if any. */
+export function duplicateKey(text: string): string | undefined {
+  let i = 0;
+  const fail = () => {
+    throw new Error('invalid JSON');
+  };
+  const skip = () => {
+    while (i < text.length && ' \t\n\r'.includes(text[i])) {
+      i++;
+    }
+  };
+  const string = (): string => {
+    const start = i++;
+
+    while (text[i] !== '"') {
+      if (i >= text.length) {
+        fail();
+      }
+
+      i += text[i] === '\\' ? 2 : 1;
+    }
+
+    return JSON.parse(text.slice(start, ++i));
+  };
+  const value = (): string | undefined => {
+    skip();
+
+    if (text[i] === '"') {
+      string();
+
+      return undefined;
+    }
+
+    if (text[i] !== '{' && text[i] !== '[') {
+      while (i < text.length && !',]} \t\n\r'.includes(text[i])) {
+        i++;
+      }
+
+      return undefined;
+    }
+
+    const object = text[i++] === '{';
+    const close = object ? '}' : ']';
+    const seen = new Set<string>();
+    skip();
+
+    if (text[i] === close) {
+      i++;
+
+      return undefined;
+    }
+
+    for (;;) {
+      if (object) {
+        skip();
+
+        if (text[i] !== '"') {
+          fail();
+        }
+
+        const key = string();
+
+        if (seen.has(key.toLowerCase())) {
+          return key;
+        }
+
+        seen.add(key.toLowerCase());
+        skip();
+
+        if (text[i++] !== ':') {
+          fail();
+        }
+      }
+
+      const found = value();
+
+      if (found) {
+        return found;
+      }
+
+      skip();
+
+      if (text[i] === ',') {
+        i++;
+      } else if (text[i++] !== close) {
+        fail();
+      } else {
+        return undefined;
+      }
+    }
+  };
+
+  return value();
+}
 
 export function checkKeys(value: unknown): string | undefined {
   if (Array.isArray(value)) {
@@ -407,8 +505,10 @@ export function createGuard(upstreamSocket: string, policy: GuardPolicy) {
       try {
         body = await readBody(req);
 
-        const parsed = body.length ? JSON.parse(body.toString('utf8')) : {};
-        const problem = checkKeys(parsed) ?? route.check(parsed, url, policy);
+        const text = body.toString('utf8');
+        const repeated = body.length ? duplicateKey(text) : undefined;
+        const parsed = body.length ? JSON.parse(text) : {};
+        const problem = (repeated && `key ${JSON.stringify(repeated)} is repeated`) || checkKeys(parsed) || route.check(parsed, url, policy);
 
         if (problem) {
           return deny(req, res, problem);
@@ -444,10 +544,6 @@ export function createGuard(upstreamSocket: string, policy: GuardPolicy) {
       return refuse(`${req.method} ${url.pathname} is not allowed`);
     }
 
-    if (req.headers['transfer-encoding']) {
-      return refuse('Transfer-Encoding is not allowed on an upgrade');
-    }
-
     if (String(req.headers.upgrade).trim().toLowerCase() !== route.upgrade) {
       return refuse(`Upgrade must be ${route.upgrade}`);
     }
@@ -471,16 +567,21 @@ export function createGuard(upstreamSocket: string, policy: GuardPolicy) {
         const daemon = net.connect(upstreamSocket, () => {
           const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
 
+          // The body was de-chunked by Node's parser: send it sized, never with the client's own framing.
           for (let i = 0; i < req.rawHeaders.length; i += 2) {
-            lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+            if (!/^(transfer-encoding|content-length)$/i.test(req.rawHeaders[i])) {
+              lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+            }
           }
 
+          lines.push(`Content-Length: ${body.length}`);
           daemon.write(`${lines.join('\r\n')}\r\n\r\n`);
           daemon.write(body);
         });
         upstream = daemon;
 
         let answer = Buffer.alloc(0);
+        let upgraded = false;
         const onData = (chunk: Buffer) => {
           answer = Buffer.concat([answer, chunk]);
           const eol = answer.indexOf('\r\n');
@@ -492,6 +593,7 @@ export function createGuard(upstreamSocket: string, policy: GuardPolicy) {
           daemon.off('data', onData);
 
           if (eol !== -1 && /^HTTP\/1\.1 101( |$)/.test(answer.subarray(0, eol).toString('latin1'))) {
+            upgraded = true;
             socket.write(answer);
             daemon.write(head);
             socket.pipe(daemon);
@@ -507,7 +609,8 @@ export function createGuard(upstreamSocket: string, policy: GuardPolicy) {
         };
         daemon.on('data', onData);
         daemon.on('error', () => socket.destroy());
-        daemon.on('close', () => socket.destroy());
+        // After the 101 the pipe ends the client socket once the daemon's output is flushed; destroying it would cut the tail.
+        daemon.on('close', () => !upgraded && socket.destroy());
       },
       () => socket.destroy(),
     );
