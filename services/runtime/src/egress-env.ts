@@ -176,3 +176,12 @@ export function proxyEnv(env: NodeJS.ProcessEnv): Record<string, string> {
     no_proxy: noProxy,
   };
 }
+
+/** Package mirrors of the client (RAKIT_NPM_REGISTRY, RAKIT_PIP_INDEX_URL) as the variables npm and pip read. */
+export function mirrorEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const url = (value: string | undefined) => (value && /^https?:\/\/\S+$/.test(value) ? value : undefined);
+  const npm = url(env.RAKIT_NPM_REGISTRY);
+  const pip = url(env.RAKIT_PIP_INDEX_URL);
+
+  return { ...(npm && { npm_config_registry: npm }), ...(pip && { PIP_INDEX_URL: pip }) };
+}

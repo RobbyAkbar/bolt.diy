@@ -8,7 +8,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { DeployRequestError, createDeployService, type DeployService } from './deploy-service.js';
 import { DeployTarget } from './deploy-target.js';
 import { DockerProvider } from './docker-provider.js';
-import { proxyEnv, sandboxDns } from './egress-env.js';
+import { mirrorEnv, proxyEnv, sandboxDns } from './egress-env.js';
 import { allows, createAuthorize, MAX_RECHECK_FAILURES, type Authorize, type Grant } from './authorize.js';
 import { CapacityError, NotFoundError, SandboxManager } from './manager.js';
 import { installRunner } from './runner-install.js';
@@ -1045,8 +1045,8 @@ export async function main() {
   }
 
   const ociRuntime = process.env.RUNTIME_OCI_RUNTIME || undefined;
-  const egressProxy = proxyEnv(process.env);
-  const provider = new DockerProvider(socketPath, { ociRuntime, dns: sandboxDns(process.env), env: egressProxy });
+  const containerEnv = { ...proxyEnv(process.env), ...mirrorEnv(process.env) };
+  const provider = new DockerProvider(socketPath, { ociRuntime, dns: sandboxDns(process.env), env: containerEnv });
   console.log(`[runtime] sandboxes run on ${ociRuntime ?? 'the daemon default runtime (runc)'}`);
   const internalSecret = process.env.RAKIT_INTERNAL_SECRET;
 
@@ -1096,7 +1096,7 @@ export async function main() {
   let deploy: DeployService | undefined;
 
   if (deploySocket) {
-    const target = new DeployTarget(new Docker({ socketPath: deploySocket }), { env: egressProxy });
+    const target = new DeployTarget(new Docker({ socketPath: deploySocket }), { env: containerEnv });
     target.ensureEdge().catch((error) => console.error('[runtime] deploy edge', error));
     deploy = createDeployService(
       target,

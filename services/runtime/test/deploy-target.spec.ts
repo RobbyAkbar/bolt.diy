@@ -1,6 +1,6 @@
 import { PassThrough, Readable } from 'node:stream';
-import { describe, expect, it } from 'vitest';
-import { DeployTarget } from '../src/deploy-target.js';
+import { describe, expect, it, vi } from 'vitest';
+import { DeployTarget, EDGE_DOCKERFILE, EDGE_IMAGE } from '../src/deploy-target.js';
 
 /** Just enough of a Docker client for `deploy()` to reach the build. */
 function fakeDocker(seen: { build?: any; container?: any } = {}) {
@@ -76,5 +76,92 @@ describe('DeployTarget build context limit', () => {
     expect(seen.container.Env).toContain('HTTPS_PROXY=http://10.0.0.9:3128');
     expect(seen.container.Env).toContain('FOO=bar');
     expect(seen.container.Env).not.toContain('HTTPS_PROXY=x');
+  });
+});
+
+/** A daemon with a given set of local images; containers listed in `containers` exist (stopped), others 404. */
+function offlineDocker(images: string[], containers: string[] = []) {
+  const notFound = () => Object.assign(new Error('no such'), { statusCode: 404 });
+  const stream = new PassThrough();
+  const docker = {
+    ...fakeDocker(),
+    pull: vi.fn(async () => {
+      stream.end();
+
+      return stream;
+    }),
+    buildImage: vi.fn(async () => {
+      const progress = new PassThrough();
+      progress.end(JSON.stringify({ aux: { ID: 'sha256:x' } }));
+
+      return progress;
+    }),
+    getImage: (name: string) => ({
+      inspect: async () => {
+        if (!images.includes(name)) {
+          throw notFound();
+        }
+
+        return { Config: {} };
+      },
+    }),
+    getContainer: (name: string) => ({
+      inspect: async () => {
+        if (!containers.includes(name)) {
+          throw notFound();
+        }
+
+        return { State: { Running: true }, Config: { Labels: {} } };
+      },
+      start: async () => undefined,
+    }),
+    createContainer: vi.fn(async () => {
+      throw new Error('stop here');
+    }),
+    createNetwork: async () => undefined,
+    getNetwork: () => ({ connect: async () => undefined }),
+    listNetworks: async () => [],
+    listContainers: async () => [],
+  };
+
+  return docker;
+}
+
+const deployWithDb = (docker: ReturnType<typeof offlineDocker>) =>
+  new DeployTarget(docker as never)
+    .deploy({
+      name: 'todo',
+      owner: 'robby',
+      context: Readable.from([Buffer.from('x')]),
+      env: {},
+      database: 'postgres',
+    })
+    .catch(() => undefined);
+
+describe('DeployTarget offline images', () => {
+  it('uses a managed database image that is already present without pulling', async () => {
+    const docker = offlineDocker([EDGE_IMAGE, 'postgres:16-alpine'], [`bolt-apps-edge`]);
+    await deployWithDb(docker);
+    expect(docker.pull).not.toHaveBeenCalled();
+  });
+
+  it('pulls a database image only when it is missing', async () => {
+    const docker = offlineDocker([EDGE_IMAGE], ['bolt-apps-edge']);
+    await deployWithDb(docker);
+    expect(docker.pull).toHaveBeenCalledWith('postgres:16-alpine');
+  });
+
+  it('never rebuilds the edge image when it is present', async () => {
+    const docker = offlineDocker([EDGE_IMAGE]);
+    await new DeployTarget(docker as never).ensureEdge().catch(() => undefined);
+    expect(docker.buildImage).not.toHaveBeenCalled();
+    expect(docker.createContainer).toHaveBeenCalled();
+  });
+
+  it('builds the edge image from EDGE_DOCKERFILE when it is missing', async () => {
+    const docker = offlineDocker([]);
+    await new DeployTarget(docker as never).ensureEdge().catch(() => undefined);
+    expect(docker.buildImage).toHaveBeenCalled();
+    expect(EDGE_DOCKERFILE).toBe('FROM alpine:3.20\nRUN apk add --no-cache socat');
   });
 });
