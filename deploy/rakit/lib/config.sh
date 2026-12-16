@@ -11,20 +11,10 @@ RAKIT_EGRESS_ALLOW RAKIT_EGRESS_DNS RAKIT_EGRESS_INTERNET
 RAKIT_NPM_REGISTRY RAKIT_PIP_INDEX_URL RAKIT_NUGET_SOURCE RAKIT_MAVEN_MIRROR RAKIT_DOCKER_MIRROR RAKIT_CA_FILE
 RAKIT_INTERNAL_SECRET RUNTIME_PROXY_SECRET SECRETS_ENCRYPTION_KEY RAKIT_OAUTH2_COOKIE_SECRET RAKIT_OAUTH2_CLIENT_SECRET"
 
-# rakit_config <file>
-#   stdout: every key as KEY=value (quotes removed, defaults filled), nothing at all when invalid
-#   exit 2: one stderr line, `rakit.env line <n>: <msg>` or `rakit.env: <KEY> <msg>` (never a value)
-#   RAKIT_CONFIG_NOFILES=1 skips the "file is readable" checks (rakit init validates before the TLS files exist)
-rakit_config() (
-  file=${1:?rakit_config <file>}
-  fail() {
-    printf 'rakit.env: %s\n' "$*" >&2
-    exit 2
-  }
-  [ -f "$file" ] && [ -r "$file" ] || fail "$file not found or not readable (run: rakit init)"
-
-  # Line shape and key names in one awk pass; it prints KEY=value (one quote pair removed) or exits 2 with the line number.
-  parsed=$(awk -v keys="${RAKIT_KEYS//$'\n'/ }" '
+# rakit_parse <file>: the shape/known-key pass only. Prints KEY=value (one quote pair removed) for every key line, or
+# exits 2 with `rakit.env line <n>: <msg>`. Missing keys are not an error here. Used by rakit_config and rakit init.
+rakit_parse() {
+  awk -v keys="${RAKIT_KEYS//$'\n'/ }" '
     BEGIN { n = split(keys, a, " "); for (i = 1; i <= n; i++) known[a[i]] = 1 }
     function bad(m) { printf "rakit.env line %d: %s\n", NR, m > "/dev/stderr"; exit 2 }
     /^[ \t]*$/ { next }
@@ -39,7 +29,22 @@ rakit_config() (
       l = length(v); c = substr(v, 1, 1)
       if (l >= 2 && (c == "\"" || c == "\047") && substr(v, l, 1) == c) v = substr(v, 2, l - 2)
       print k "=" v
-    }' "$file") || exit 2
+    }' "${1:?rakit_parse <file>}"
+}
+
+# rakit_config <file>
+#   stdout: every key as KEY=value (quotes removed, defaults filled), nothing at all when invalid
+#   exit 2: one stderr line, `rakit.env line <n>: <msg>` or `rakit.env: <KEY> <msg>` (never a value)
+#   RAKIT_CONFIG_NOFILES=1 skips the "file is readable" checks (rakit init validates before the TLS files exist)
+rakit_config() (
+  file=${1:?rakit_config <file>}
+  fail() {
+    printf 'rakit.env: %s\n' "$*" >&2
+    exit 2
+  }
+  [ -f "$file" ] && [ -r "$file" ] || fail "$file not found or not readable (run: rakit init)"
+
+  parsed=$(rakit_parse "$file") || exit 2
 
   while IFS= read -r line; do
     [ -n "$line" ] || continue

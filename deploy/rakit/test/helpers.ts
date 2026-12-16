@@ -19,6 +19,9 @@ function fresh(): string {
   mkdirSync(join(dir, 'bin'));
   writeFileSync(join(dir, 'calls'), '');
 
+  // An unnamed docker must never reach the real one; real openssl stays (init's secret generation relies on it).
+  writeFake('docker', 'echo "unexpected docker call" >&2; exit 99');
+
   return dir;
 }
 

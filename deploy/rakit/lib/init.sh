@@ -24,42 +24,59 @@ init_ask() {
 
 # A 0600 draft next to rakit.env; removed on any exit that did not move it into place.
 INIT_TMP=
+INIT_TMP2=
 init_tmp() {
   INIT_TMP=$(mktemp "$RAKIT_ETC/.rakit.env.XXXXXX")
-  trap '[ -z "$INIT_TMP" ] || rm -f "$INIT_TMP"' EXIT
+  trap 'rm -f "$INIT_TMP" "$INIT_TMP2"' EXIT
 }
 
-# The file exists: ask nothing, add only the secrets it lacks.
+# The file exists: ask nothing, add only the secrets it lacks. The original is never rewritten lossily: every check
+# that fails leaves it untouched.
 init_existing() {
-  local file=$1 idp k added='' tmp
-  idp=$(grep '^RAKIT_IDP=' "$file" | tail -n 1 | cut -d= -f2- | tr -d "\"'") || idp=
+  local file=$1 idp k s added='' tmp tmp2 drop parsed
+  [ -f "$file" ] && [ -r "$file" ] || die "$file is not a readable file; nothing changed"
+  # a NUL byte (e.g. a UTF-16 file) would make the line tools below silently drop text
+  tr -d '\000' <"$file" | cmp -s - "$file" || die "$file contains a NUL byte (wrong encoding?); nothing changed"
+  # the same shape and key rules as rakit_config; a missing secret is fine here
+  parsed=$(rakit_parse "$file") || exit 2
+  idp=$(printf '%s\n' "$parsed" | sed -n 's/^RAKIT_IDP=//p' | tail -n 1)
+
   init_tmp
   tmp=$INIT_TMP
-  # an empty `KEY=` counts as missing and is replaced
-  grep -v -e '^\(RAKIT_INTERNAL_SECRET\|RUNTIME_PROXY_SECRET\|SECRETS_ENCRYPTION_KEY\|RAKIT_OAUTH2_COOKIE_SECRET\|RAKIT_OAUTH2_CLIENT_SECRET\)=$' "$file" >"$tmp" || true
-  [ ! -s "$tmp" ] || [ -z "$(tail -c 1 "$tmp")" ] || echo >>"$tmp"
+  cp "$file" "$tmp" || die "cannot read $file; nothing changed"
+  cmp -s "$file" "$tmp" || die "cannot copy $file exactly; nothing changed"
+  [ -z "$(tail -c 1 "$tmp")" ] || echo >>"$tmp"
+
+  # an empty `KEY=` counts as missing and is replaced; only those lines may be dropped, and two tools must agree
+  drop='^(RAKIT_INTERNAL_SECRET|RUNTIME_PROXY_SECRET|SECRETS_ENCRYPTION_KEY|RAKIT_OAUTH2_COOKIE_SECRET|RAKIT_OAUTH2_CLIENT_SECRET)=$'
+  tmp2=$(mktemp "$RAKIT_ETC/.rakit.env.XXXXXX")
+  INIT_TMP2=$tmp2
+  awk -v re="$drop" '$0 !~ re' "$tmp" >"$tmp2" || die "cannot read $file; nothing changed"
+  cmp -s "$tmp2" <(sed -e '/^RAKIT_INTERNAL_SECRET=$/d' -e '/^RUNTIME_PROXY_SECRET=$/d' -e '/^SECRETS_ENCRYPTION_KEY=$/d' \
+    -e '/^RAKIT_OAUTH2_COOKIE_SECRET=$/d' -e '/^RAKIT_OAUTH2_CLIENT_SECRET=$/d' "$tmp") || die "cannot copy $file exactly; nothing changed"
+
   for k in $INIT_SECRET_KEYS; do
     [ "$k" != RAKIT_OAUTH2_CLIENT_SECRET ] || [ "${idp:-dex}" = dex ] || continue
-    ! grep -q "^$k=." "$tmp" || continue
-    printf '%s=%s\n' "$k" "$(init_secret "$k")" >>"$tmp"
+    ! grep -q "^$k=." "$tmp2" || continue
+    s=$(init_secret "$k") && [ -n "$s" ] || die "cannot generate $k; nothing changed"
+    printf '%s=%s\n' "$k" "$s" >>"$tmp2"
     added="$added${added:+ }$k"
   done
   if [ -z "$added" ]; then
-    rm -f "$tmp"
-    INIT_TMP=
     echo "rakit.env exists; nothing to add"
     return 0
   fi
-  chmod 600 "$tmp"
-  mv "$tmp" "$file"
-  INIT_TMP=
+  RAKIT_CONFIG_NOFILES=1 rakit_config "$tmp2" >/dev/null || exit 2
+  chmod 600 "$tmp2"
+  mv "$tmp2" "$file"
+  INIT_TMP2=
   echo "rakit.env exists; added: $added"
 }
 
 init_dex_hash() {
   docker image inspect "$CADDY_IMAGE" >/dev/null 2>&1 || docker load -i "$RELEASE/images/host.tar" >/dev/null
   # the password only ever travels on stdin
-  printf '%s\n%s\n' "$1" "$1" | docker run -i --rm "$CADDY_IMAGE" caddy hash-password | tail -n 1
+  printf '%s\n%s\n' "$1" "$1" | docker run --pull never -i --rm "$CADDY_IMAGE" caddy hash-password | tail -n 1
 }
 
 rakit_init() {

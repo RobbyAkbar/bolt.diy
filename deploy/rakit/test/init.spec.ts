@@ -114,4 +114,68 @@ describe('rakit init', () => {
     runRakit(['init'], { stdin: '' });
     expect(cfgRun(readFileSync(join(etc, 'rakit.env'), 'utf8')).status).toBe(0);
   });
+
+  describe('on an existing file, a failure leaves it untouched', () => {
+    const put = (content: string) => {
+      writeFileSync(join(etc, 'rakit.env'), content, { mode: 0o600 });
+
+      return () => readFileSync(join(etc, 'rakit.env'), 'utf8');
+    };
+
+    it('unreadable file', () => {
+      const read = put(withoutKey(VALID, 'RUNTIME_PROXY_SECRET'));
+      const before = read();
+      chmodSync(join(etc, 'rakit.env'), 0o000);
+
+      const r = runRakit(['init'], { stdin: '' });
+      chmodSync(join(etc, 'rakit.env'), 0o600);
+      expect(r.status).not.toBe(0);
+      expect(r.stdout).not.toContain('added');
+      expect(read()).toBe(before);
+    });
+
+    it('export-prefixed or indented secret line is refused, not duplicated', () => {
+      for (const bad of ['export SECRETS_ENCRYPTION_KEY=abc', ' SECRETS_ENCRYPTION_KEY=abc']) {
+        const read = put(`${withoutKey(VALID, 'SECRETS_ENCRYPTION_KEY')}${bad}\n`);
+        const before = read();
+        const r = runRakit(['init'], { stdin: '' });
+        expect(r.status).toBe(2);
+        expect(r.stderr).toContain('rakit.env line');
+        expect(read()).toBe(before);
+      }
+    });
+
+    it('failing openssl', () => {
+      const read = put(withoutKey(VALID, 'RUNTIME_PROXY_SECRET'));
+      const before = read();
+
+      const r = runRakit(['init'], { stdin: '', fakes: { openssl: 'exit 1' } });
+      expect(r.status).not.toBe(0);
+      expect(r.stdout).not.toContain('added');
+      expect(read()).toBe(before);
+    });
+
+    it('a NUL byte', () => {
+      const read = put(VALID);
+      writeFileSync(join(etc, 'rakit.env'), `${VALID}\0`);
+
+      const before = read();
+      const r = runRakit(['init'], { stdin: '' });
+      expect(r.status).not.toBe(0);
+      expect(read()).toBe(before);
+    });
+
+    it('replaces only an empty secret line and keeps the rest byte for byte', () => {
+      const read = put(VALID.replace(/RUNTIME_PROXY_SECRET=.*/, 'RUNTIME_PROXY_SECRET='));
+
+      const r = runRakit(['init'], { stdin: '' });
+      expect(r.stdout).toContain('added: RUNTIME_PROXY_SECRET');
+      expect(
+        read()
+          .split('\n')
+          .filter((l) => !l.startsWith('RUNTIME_PROXY_SECRET=')),
+      ).toEqual(VALID.split('\n').filter((l) => !l.startsWith('RUNTIME_PROXY_SECRET=')));
+      expect(valueOf(read(), 'RUNTIME_PROXY_SECRET')).toMatch(/^[0-9a-f]{64}$/);
+    });
+  });
 });
