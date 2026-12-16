@@ -123,7 +123,8 @@ rakit_render() (
     _kv RUNTIME_DEPLOY_DOCKER_SOCKET_HOST "$dsock"
     _kv RUNTIME_DEPLOY_DOCKER_GID "$dgid"
     _kv RAKIT_TLS_DIR "$tlsdir"
-    _kv RAKIT_CA_FILE "${ca:-/dev/null}"
+    # The checked 0644 copy install makes (and backup keeps), never the admin's original path.
+    if [ -n "$ca" ]; then _kv RAKIT_CA_FILE "$RAKIT_ETC/ca.pem"; else _kv RAKIT_CA_FILE /dev/null; fi
     _kv RAKIT_CADDY_ROOT_CRT "$rootcrt"
     _kv COMPOSE_PROFILES "$profiles"
   } >"$stage/compose.env" || fail "cannot write compose.env"
@@ -194,7 +195,11 @@ rakit_render() (
     _kv OAUTH2_PROXY_COOKIE_SECURE true
     _kv OAUTH2_PROXY_COOKIE_HTTPONLY true
     _kv OAUTH2_PROXY_COOKIE_SAMESITE lax
-    [ -z "$cafiles" ] || _kv OAUTH2_PROXY_PROVIDER_CA_FILES "$cafiles"
+    # CA files alone replace oauth2-proxy's system trust store (a public IdP or ACME certificate would then fail).
+    if [ -n "$cafiles" ]; then
+      _kv OAUTH2_PROXY_PROVIDER_CA_FILES "$cafiles"
+      _kv OAUTH2_PROXY_USE_SYSTEM_TRUST_STORE true
+    fi
   } >"$stage/auth.env" || fail "cannot write auth.env"
 
   # Dex gets only what its template reads (DEX_*, LDAP_*, the static client's secret), oauth2-proxy none of the DEX/LDAP secrets.

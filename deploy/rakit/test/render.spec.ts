@@ -1,8 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RAKIT_DIR, VALID, cfgRun, tmpDir, tmpEtc, withoutKey } from './helpers';
+
+// Each case spawns bash several times; under parallel load the 5 s default flakes (dex with LDAP renders twice).
+vi.setConfig({ testTimeout: 20_000 });
 
 const REPO_COMPOSE = join(RAKIT_DIR, 'compose.yaml');
 
@@ -244,8 +247,10 @@ describe('rakit_render', () => {
 
     const read = (f: string) => readFileSync(join(ca.out, f), 'utf8');
     expect(read('app.env')).toContain('NODE_EXTRA_CA_CERTS=/etc/rakit/ca.pem\n');
-    expect(read('compose.env')).toMatch(/^RAKIT_CA_FILE=.*ca\.pem$/m);
+    // compose mounts the checked 0644 copy install made in RAKIT_ETC (backed up), never the admin's original
+    expect(read('compose.env')).toContain(`RAKIT_CA_FILE=${join(ca.d, 'etc', 'ca.pem')}\n`);
     expect(read('auth.env')).toContain('OAUTH2_PROXY_PROVIDER_CA_FILES=/etc/rakit/caddy-root.crt,/etc/rakit/ca.pem\n');
+    expect(read('auth.env')).toContain('OAUTH2_PROXY_USE_SYSTEM_TRUST_STORE=true\n');
   });
 
   it('values reach the files literally', () => {
@@ -320,6 +325,13 @@ describe('rakit_render hardening', () => {
     expect(render('RAKIT_TLS=acme\n').file('compose.env')).toContain('RAKIT_CADDY_ROOT_CRT=/dev/null\n');
     expect(render(`${OIDC}\n`).file('compose.env')).toContain('RAKIT_CADDY_ROOT_CRT=/dev/null\n');
     expect(render('RAKIT_TLS=acme\n').file('auth.env')).not.toContain('PROVIDER_CA_FILES');
+  });
+
+  it('custom CA files add to the system trust store, never replace it', () => {
+    // dex + internal sets Caddy's root as a CA file: the system store must stay on too
+    expect(render('').file('auth.env')).toContain('OAUTH2_PROXY_USE_SYSTEM_TRUST_STORE=true\n');
+    expect(render('RAKIT_TLS=acme\n').file('auth.env')).not.toContain('USE_SYSTEM_TRUST_STORE');
+    expect(render(`${OIDC}\n`).file('auth.env')).not.toContain('USE_SYSTEM_TRUST_STORE');
   });
 
   it('never creates caddy-root.crt and leaves one an installer put there alone', () => {
