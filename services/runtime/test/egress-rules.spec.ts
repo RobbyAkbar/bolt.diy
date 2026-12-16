@@ -836,6 +836,7 @@ describe('verify scripts', () => {
       ip: 'case "$*" in "link show docker0") exit 0 ;; *"scope global"*) echo "2: eth0 inet 10.0.0.4/24 brd 10.0.0.255 scope global eth0" ;; *) exit 1 ;; esac',
       docker: [
         `printf '%s\\n' "$*" >> "${log}"`,
+
         // Only curl -w prints the status code.
         'w() { case "$*" in *http_code*) printf "$1" ;; esac; }',
         'case "$*" in',
@@ -878,6 +879,7 @@ describe('verify scripts', () => {
       ),
       encoding: 'utf8',
     });
+
     let calls = '';
 
     try {
@@ -987,9 +989,9 @@ describe('verify scripts', () => {
         expect(r.fails.join('\n'), rc).toContain('could not run the probe container');
       }
 
-      expect(verify(script, ['bolt-sandbox'], '', { FAKE_NPM_RC: '0', FAKE_NPM_CODE: '200', FAKE_BLOCKED_RC: '0' }).out).toContain(
-        'FAIL reached http://169.254.169.254/',
-      );
+      expect(
+        verify(script, ['bolt-sandbox'], '', { FAKE_NPM_RC: '0', FAKE_NPM_CODE: '200', FAKE_BLOCKED_RC: '0' }).out,
+      ).toContain('FAIL reached http://169.254.169.254/');
     });
   });
 

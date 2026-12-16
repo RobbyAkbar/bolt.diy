@@ -227,6 +227,7 @@ describe('rakit restore', () => {
 
     expect(r.stderr).toBe('');
     expect(r.status).toBe(0);
+
     // restore loads no images and sets up no host: install does that (and a new VM needs it)
     expect(r.stdout).toMatch(/Restored\. Next: rakit install, then rakit verify\n$/);
     expect(readFileSync(join(v, 'compose', 'bolt-usage-d1', 'db.sqlite'), 'utf8')).toBe('usage-data');

@@ -103,6 +103,7 @@ describe('rakit upgrade', () => {
     expect(existsSync(join(s.root, 'releases', '0.1.0'))).toBe(true);
     expect(readFileSync(join(s.etc, 'rakit.env'), 'utf8')).toBe(rakitEnv);
     expect(readFileSync(crt, 'utf8')).toBe(crtText);
+
     // exactly one read of the root: verify's, for curl's CA bundle; install did not fetch it again
     expect(joined().filter((c) => c.includes('compose') && c.includes(' exec'))).toHaveLength(1);
     expect(joined().some((c) => c.startsWith('docker version'))).toBe(false);
@@ -147,6 +148,7 @@ describe('rakit upgrade', () => {
 
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('Upgrade failed at verify. To go back:');
+
     // the new version is installed and may work: the restore is only for a broken system
     expect(r.stderr).toContain('If RakIT works anyway, nothing needs doing; restore only a broken system.');
   });

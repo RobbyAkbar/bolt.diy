@@ -71,6 +71,7 @@ describe('rakit_config', () => {
     ['RAKIT_ISOLATION=gvisor', 'RAKIT_ISOLATION'],
     ['RAKIT_NPM_REGISTRY=npm.corp.example', 'RAKIT_NPM_REGISTRY'],
     ['RAKIT_DOCKER_MIRROR=https://a b', 'RAKIT_DOCKER_MIRROR'],
+
     // the mirror goes into daemon.json as a JSON string: no quote or backslash may break out of it
     ['RAKIT_DOCKER_MIRROR=https://a"b', 'RAKIT_DOCKER_MIRROR'],
     ['RAKIT_DOCKER_MIRROR=https://a\\b', 'RAKIT_DOCKER_MIRROR'],

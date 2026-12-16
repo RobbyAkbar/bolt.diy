@@ -241,6 +241,7 @@ describe('build-package.sh', () => {
         'ghcr.io/dexidp/dex:v2.44.0',
       ].sort(),
     );
+
     // verify's probe image runs on both rootless daemons, so each tar carries it.
     expect(saved('sandbox.tar').sort()).toEqual(['bolt-sandbox:0.1.0', 'curlimages/curl:8.11.1'].sort());
     expect(saved('deploy.tar').sort()).toEqual(

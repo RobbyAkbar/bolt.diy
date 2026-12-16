@@ -124,7 +124,7 @@ describe('rakit verify: the CA bundle for the caddy routes check', () => {
     return s;
   }
 
-  it('internal: trusts Caddy\'s root, read inside the container, and removes the temp file afterwards', () => {
+  it("internal: trusts Caddy's root, read inside the container, and removes the temp file afterwards", () => {
     const s = site({ installed: true });
     const r = s.run(['verify']);
 

@@ -22,6 +22,7 @@ function setup() {
       encoding: 'utf8',
       env: { PATH: `${root}:${process.env.PATH}`, ...env },
     });
+
   const calls = () => (existsSync(log) ? readFileSync(log, 'utf8') : '');
 
   return { run, calls };
@@ -48,10 +49,14 @@ describe('check-caddy-routes.sh', () => {
       RAKIT_APPS_DOMAIN: 'apps.rakit.example.com',
       RAKIT_CADDY_CONTAINER: 'rakit-caddy-1',
     });
+
     const seen = calls();
     expect(seen).toContain('https://rakit.example.com/runtime/health');
-    // Unknown hosts have no certificate (on-demand TLS refuses them): the request uses the main domain's TLS and asks
-    // for the unknown name in Host, so Caddy answers with a real status.
+
+    /*
+     * Unknown hosts have no certificate (on-demand TLS refuses them): the request uses the main domain's TLS and asks
+     * for the unknown name in Host, so Caddy answers with a real status.
+     */
     expect(seen).toMatch(/-H Host: evil-check\.rakit\.example\.com https:\/\/rakit\.example\.com\//);
     expect(seen).toMatch(/-H Host: nope-check\.apps\.rakit\.example\.com https:\/\/rakit\.example\.com\//);
     expect(seen).toContain('domain=nope-check.apps.rakit.example.com');
@@ -59,7 +64,11 @@ describe('check-caddy-routes.sh', () => {
     expect(seen).not.toMatch(/microo|boltdiy/);
   });
 
-  const ENV = { RAKIT_DOMAIN: 'rakit.example.com', RAKIT_APPS_DOMAIN: 'apps.rakit.example.com', RAKIT_CADDY_CONTAINER: 'c' };
+  const ENV = {
+    RAKIT_DOMAIN: 'rakit.example.com',
+    RAKIT_APPS_DOMAIN: 'apps.rakit.example.com',
+    RAKIT_CADDY_CONTAINER: 'c',
+  };
 
   it('unknown hosts pass only on a real 404 from Caddy; 000 (TLS or connection failure) is a FAIL', () => {
     const { run } = setup();

@@ -68,8 +68,10 @@ const HOST_SCRIPT_BODY: Record<string, string> = {
   'kata/setup-kata-host.sh': 'exit 0',
   'verify-sandbox-host.sh': 'exit 0',
   'kata/verify-kata-host.sh': 'exit 0',
+
   // Records the CA bundle verify hands to curl (CURL_CA_BUNDLE) and its contents while it still exists.
-  'check-caddy-routes.sh': '{ echo "BUNDLE=${CURL_CA_BUNDLE-}"; [ -z "${CURL_CA_BUNDLE-}" ] || cat "$CURL_CA_BUNDLE"; } >> "$CALLS.bundle"',
+  'check-caddy-routes.sh':
+    '{ echo "BUNDLE=${CURL_CA_BUNDLE-}"; [ -z "${CURL_CA_BUNDLE-}" ] || cat "$CURL_CA_BUNDLE"; } >> "$CALLS.bundle"',
   'check-image.sh': 'exit 0',
 };
 
