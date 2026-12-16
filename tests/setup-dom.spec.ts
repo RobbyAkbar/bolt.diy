@@ -26,7 +26,10 @@ describe('vitest project split', () => {
 
   it('discovers every source test in exactly one project', () => {
     const sourceTests = globSync(
-      ['*.{test,spec}.{ts,tsx,js,jsx}', '{app,electron,scripts,tests,types,workers}/**/*.{test,spec}.{ts,tsx,js,jsx}'],
+      [
+        '*.{test,spec}.{ts,tsx,js,jsx}',
+        '{app,deploy,electron,scripts,tests,types,workers}/**/*.{test,spec}.{ts,tsx,js,jsx}',
+      ],
       { cwd: root, dot: true, ignore: ['tests/e2e/**', 'tests/preview/**'] },
     );
     const output = execFileSync(process.execPath, [vitest, 'list', '--filesOnly', '--json'], {
