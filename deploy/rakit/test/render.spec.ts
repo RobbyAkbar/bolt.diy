@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { RAKIT_DIR, VALID, tmpDir, tmpEtc, withoutKey } from './helpers';
+import { RAKIT_DIR, VALID, cfgRun, tmpDir, tmpEtc, withoutKey } from './helpers';
 
 const REPO_COMPOSE = join(RAKIT_DIR, 'compose.yaml');
 
@@ -139,20 +139,20 @@ describe('rakit_render', () => {
     expect(out.file('auth.env')).toContain('OAUTH2_PROXY_OIDC_ISSUER_URL=https://rakit.example.com/dex\n');
     expect(out.file('auth.env')).toContain('OAUTH2_PROXY_CLIENT_ID=rakit\n');
     expect(out.file('auth.env')).toContain(`OAUTH2_PROXY_CLIENT_SECRET=${'4d'.repeat(32)}\n`);
-    expect(out.file('auth.env')).toContain('DEX_ADMIN_EMAIL=admin@example.com\n');
-    expect(out.file('auth.env')).toContain(`DEX_ADMIN_PASSWORD_HASH=$2a$14$${'a'.repeat(53)}\n`);
-    expect(out.file('auth.env')).toContain(
-      'OAUTH2_PROXY_PROVIDER_CA_FILES=/caddy-data/caddy/pki/authorities/local/root.crt\n',
-    );
+    expect(out.file('dex.env')).toContain('DEX_ADMIN_EMAIL=admin@example.com\n');
+    expect(out.file('dex.env')).toContain(`DEX_ADMIN_PASSWORD_HASH=$2a$14$${'a'.repeat(53)}\n`);
+    expect(out.file('dex.env')).toContain(`OAUTH2_PROXY_CLIENT_SECRET=${'4d'.repeat(32)}\n`);
+    expect(out.file('compose.env')).toMatch(/^RAKIT_CADDY_ROOT_CRT=.*\/out\/caddy-root\.crt$/m);
+    expect(out.file('auth.env')).toContain('OAUTH2_PROXY_PROVIDER_CA_FILES=/etc/rakit/caddy-root.crt\n');
     expect(out.file('compose.env')).toContain('COMPOSE_PROFILES=production,dex\n');
     expect(out.exists('dex.yaml')).toBe(true);
   });
 
   it('dex with LDAP opens the LDAP block, without LDAP it stays commented', () => {
     expect(render(`${LDAP}\n`).file('dex.yaml')).toMatch(/^connectors:\n {2}- type: ldap/m);
-    expect(render(`${LDAP}\n`).file('auth.env')).toContain('LDAP_HOST=ldap.corp.example:636\n');
+    expect(render(`${LDAP}\n`).file('dex.env')).toContain('LDAP_HOST=ldap.corp.example:636\n');
     expect(render('').file('dex.yaml')).not.toMatch(/^connectors:/m);
-    expect(render('').file('auth.env')).not.toContain('LDAP_');
+    expect(render('').file('dex.env')).not.toContain('LDAP_');
   });
 
   it('kata isolation selects the kata runtime and the VM daemon socket', () => {
@@ -181,7 +181,7 @@ describe('rakit_render', () => {
   it('secret files are 0600 and the directory 0700', () => {
     const out = render('');
 
-    for (const f of ['app.env', 'runtime.env', 'auth.env', 'compose.env', 'caddy.env']) {
+    for (const f of ['app.env', 'runtime.env', 'auth.env', 'dex.env', 'compose.env', 'caddy.env']) {
       expect(out.mode(f)).toBe(0o600);
     }
 
@@ -245,9 +245,7 @@ describe('rakit_render', () => {
     const read = (f: string) => readFileSync(join(ca.out, f), 'utf8');
     expect(read('app.env')).toContain('NODE_EXTRA_CA_CERTS=/etc/rakit/ca.pem\n');
     expect(read('compose.env')).toMatch(/^RAKIT_CA_FILE=.*ca\.pem$/m);
-    expect(read('auth.env')).toContain(
-      'OAUTH2_PROXY_PROVIDER_CA_FILES=/caddy-data/caddy/pki/authorities/local/root.crt,/etc/rakit/ca.pem\n',
-    );
+    expect(read('auth.env')).toContain('OAUTH2_PROXY_PROVIDER_CA_FILES=/etc/rakit/caddy-root.crt,/etc/rakit/ca.pem\n');
   });
 
   it('values reach the files literally', () => {
@@ -273,6 +271,7 @@ describe('rakit_render', () => {
       'auth.env',
       'caddy.env',
       'compose.env',
+      'dex.env',
       'dex.yaml',
       'runtime.env',
     ]);
@@ -286,6 +285,102 @@ describe('rakit_render', () => {
     );
     expect(r.status).toBe(0);
     expect(existsSync(join(out, 'app.env'))).toBe(true);
+  });
+});
+
+describe('rakit_render hardening', () => {
+  const keys = (f: string) =>
+    f
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => l.split('=')[0]);
+
+  it('splits secrets: oauth2-proxy gets no DEX or LDAP key, Dex no cookie secret', () => {
+    const out = render(`${LDAP}\n`);
+    const auth = keys(out.file('auth.env'));
+    const dex = keys(out.file('dex.env'));
+    expect(auth).toContain('OAUTH2_PROXY_COOKIE_SECRET');
+    expect(auth).toContain('OAUTH2_PROXY_CLIENT_SECRET');
+    expect(auth.filter((k) => /^(DEX_|LDAP_)/.test(k))).toEqual([]);
+    expect(dex.sort()).toEqual(
+      [
+        'DEX_ADMIN_EMAIL',
+        'DEX_ADMIN_PASSWORD_HASH',
+        'LDAP_BIND_DN',
+        'LDAP_BIND_PW',
+        'LDAP_GROUP_BASE_DN',
+        'LDAP_HOST',
+        'LDAP_USER_BASE_DN',
+        'OAUTH2_PROXY_CLIENT_SECRET',
+      ].sort(),
+    );
+  });
+
+  it('mounts only the exported root certificate into oauth2-proxy, /dev/null when not needed', () => {
+    expect(render('RAKIT_TLS=acme\n').file('compose.env')).toContain('RAKIT_CADDY_ROOT_CRT=/dev/null\n');
+    expect(render(`${OIDC}\n`).file('compose.env')).toContain('RAKIT_CADDY_ROOT_CRT=/dev/null\n');
+    expect(render('RAKIT_TLS=acme\n').file('auth.env')).not.toContain('PROVIDER_CA_FILES');
+  });
+
+  it('never creates caddy-root.crt and leaves one an installer put there alone', () => {
+    expect(render('').exists('caddy-root.crt')).toBe(false);
+
+    const { r, out } = lib(
+      '',
+      (n, o, rel) =>
+        `mkdir -p ${o}; echo CERT > ${o}/caddy-root.crt; rakit_render ${n} ${o} ${rel}; grep -qx CERT ${o}/caddy-root.crt`,
+    );
+    expect(r.status).toBe(0);
+    expect(existsSync(join(out, 'caddy-root.crt'))).toBe(true);
+  });
+
+  it('fails inside if with a missing template and keeps the previous output', () => {
+    const { r, out } = lib(
+      '',
+      (n, o, rel) =>
+        `rakit_render ${n} ${o} ${rel}; cp ${o}/Caddyfile ${o}/keep; cp -R ${rel} "$RAKIT_ETC/../rel"; rm "$RAKIT_ETC/../rel/templates/Caddyfile"; if rakit_render ${n} ${o} "$RAKIT_ETC/../rel"; then echo SUCCEEDED; fi; cmp ${o}/Caddyfile ${o}/keep`,
+    );
+    expect(r.stdout).not.toContain('SUCCEEDED');
+    expect(r.status).toBe(0);
+    expect(r.stderr).toContain('Caddyfile not found');
+    expect(readFileSync(join(out, 'Caddyfile'), 'utf8')).toContain('request_header -X-Auth-*');
+  });
+
+  it('refuses a proxy secret that could change the Caddyfile structure', () => {
+    const r = cfgRun(
+      VALID.replace(/RUNTIME_PROXY_SECRET=.*/, `RUNTIME_PROXY_SECRET=abc } respond "x" { ${'0'.repeat(32)}`),
+    );
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('RUNTIME_PROXY_SECRET');
+  });
+
+  it('refuses TLS and CA paths with characters that reach the Caddyfile or compose.env', () => {
+    for (const bad of [
+      'RAKIT_TLS_CERT=/etc/a b/cert.pem',
+      'RAKIT_TLS_KEY=/etc/a}/key.pem',
+      'RAKIT_CA_FILE=/etc/$HOME/ca.pem',
+    ]) {
+      const r = cfgRun(`${VALID}${bad}\n`, { env: { RAKIT_CONFIG_NOFILES: '1' } });
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain(bad.split('=')[0]);
+    }
+  });
+
+  it('refuses a single quote in LDAP values', () => {
+    const r = cfgRun(`${VALID}${LDAP.replace('bindpw', "bind'pw")}\n`);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('RAKIT_LDAP_BIND_PW');
+  });
+
+  it('the package VERSION file wins over the RAKIT_VERSION environment variable', () => {
+    const { r, out } = lib(
+      '',
+      (n, o, rel) =>
+        `cp -R ${rel} "$RAKIT_ETC/../rel"; echo 4.5.6 > "$RAKIT_ETC/../rel/VERSION"; cp ${rel}/../auth/dex.example.yaml "$RAKIT_ETC/../rel/templates/dex.yaml"; rakit_render ${n} ${o} "$RAKIT_ETC/../rel"`,
+    );
+    expect(r.stderr).toBe('');
+    expect(r.status).toBe(0);
+    expect(readFileSync(join(out, 'compose.env'), 'utf8')).toContain('RAKIT_VERSION=4.5.6\n');
   });
 });
 
@@ -327,7 +422,7 @@ describe('release compose.yaml', () => {
   });
 
   it('feeds services from the generated files and not from the repo .env', () => {
-    for (const f of ['app.env', 'runtime.env', 'auth.env', 'caddy.env']) {
+    for (const f of ['app.env', 'runtime.env', 'auth.env', 'dex.env', 'caddy.env']) {
       expect(yaml).toContain(`/etc/rakit/generated/${f}`);
     }
 
@@ -346,5 +441,9 @@ describe('release compose.yaml', () => {
     expect(yaml.match(/no-new-privileges:true/g)?.length).toBe(2);
     expect(yaml.match(/create_host_path: false/g)?.length).toBe(2);
     expect(yaml).not.toContain('/var/run/docker.sock');
+
+    // oauth2-proxy never mounts the volume with Caddy's CA and TLS private keys
+    expect(yaml).not.toContain('caddy-data:/caddy-data');
+    expect(yaml).toContain('${RAKIT_CADDY_ROOT_CRT}:/etc/rakit/caddy-root.crt:ro');
   });
 });

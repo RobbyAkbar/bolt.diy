@@ -3,7 +3,9 @@
 
 RAKIT_VM_SOCKET=/run/bolt-vm-docker/docker.sock
 RAKIT_CA_IN_CONTAINER=/etc/rakit/ca.pem
-RAKIT_CADDY_ROOT_CA=/caddy-data/caddy/pki/authorities/local/root.crt
+# The Caddy root certificate, exported by `rakit install` (after Caddy's first start) to $out/caddy-root.crt and mounted
+# read-only into oauth2-proxy at this path. render never creates or touches that file.
+RAKIT_CADDY_ROOT_CA=/etc/rakit/caddy-root.crt
 
 # _kv <key> <value>: one env-file line.
 _kv() { printf '%s=%s\n' "$1" "$2"; }
@@ -46,8 +48,10 @@ rakit_render() (
 
   [ -r "$hostdir/bolt-sandbox.env" ] && [ -r "$hostdir/bolt-deploy.env" ] || fail "run rakit install first ($hostdir/bolt-sandbox.env or bolt-deploy.env is missing)"
 
-  version=${RAKIT_VERSION:-}
-  [ -n "$version" ] || { [ -r "$rel/VERSION" ] && version=$(head -n 1 "$rel/VERSION"); } || true
+  # The package VERSION file wins; the RAKIT_VERSION environment variable is only a fallback (for tests).
+  version=
+  [ ! -r "$rel/VERSION" ] || version=$(head -n 1 "$rel/VERSION")
+  [ -n "$version" ] || version=${RAKIT_VERSION:-}
   [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "release version unknown (no valid $rel/VERSION)"
 
   domain=$(g RAKIT_DOMAIN)
@@ -86,13 +90,27 @@ rakit_render() (
     key=/etc/rakit/tls/$(basename "$k")
   fi
 
-  mkdir -p "$out"
-  chmod 0700 "$out"
-  stage=$(mktemp -d "$out/.render.XXXXXX")
+  # errexit is off while a caller runs us inside if/||/&&, so every step checks itself: a failed render must never
+  # replace good files.
+  [ -r "$rel/templates/Caddyfile" ] || fail "$rel/templates/Caddyfile not found"
+  mkdir -p "$out" || fail "cannot create $out"
+  chmod 0700 "$out" || fail "cannot chmod $out"
+  stage=$(mktemp -d "$out/.render.XXXXXX") || fail "cannot create a temp dir in $out"
   trap 'rm -rf "$stage"' EXIT
 
   profiles=production
-  [ "$idp" = dex ] && profiles=production,dex
+  [ "$idp" != dex ] || profiles=production,dex
+
+  # oauth2-proxy trusts Caddy's root CA only when it talks to Dex through Caddy's own internal certificate.
+  cafiles=
+  rootcrt=/dev/null
+  if [ "$idp" = dex ] && [ "$tls" = internal ]; then
+    cafiles=$RAKIT_CADDY_ROOT_CA
+    rootcrt=$out/caddy-root.crt
+  fi
+  if [ -n "$ca" ]; then
+    cafiles=${cafiles:+$cafiles,}$RAKIT_CA_IN_CONTAINER
+  fi
 
   {
     _kv RAKIT_VERSION "$version"
@@ -105,8 +123,9 @@ rakit_render() (
     _kv RUNTIME_DEPLOY_DOCKER_GID "$dgid"
     _kv RAKIT_TLS_DIR "$tlsdir"
     _kv RAKIT_CA_FILE "${ca:-/dev/null}"
+    _kv RAKIT_CADDY_ROOT_CRT "$rootcrt"
     _kv COMPOSE_PROFILES "$profiles"
-  } >"$stage/compose.env"
+  } >"$stage/compose.env" || fail "cannot write compose.env"
 
   {
     _kv AUTH_USER_HEADER X-Auth-User
@@ -122,7 +141,7 @@ rakit_render() (
     _kv RAKIT_EGRESS_DNS "$(g RAKIT_EGRESS_DNS)"
     _kv RAKIT_EGRESS_INTERNET "$inet"
     [ -z "$ca" ] || _kv NODE_EXTRA_CA_CERTS "$RAKIT_CA_IN_CONTAINER"
-  } >"$stage/app.env"
+  } >"$stage/app.env" || fail "cannot write app.env"
 
   {
     _kv RUNTIME_PROXY_SECRET "$(g RUNTIME_PROXY_SECRET)"
@@ -141,18 +160,10 @@ rakit_render() (
     _kv RAKIT_EGRESS_ALLOW "$(g RAKIT_EGRESS_ALLOW)"
     _kv RAKIT_EGRESS_DNS "$(g RAKIT_EGRESS_DNS)"
     _kv RAKIT_EGRESS_INTERNET "$inet"
-  } >"$stage/runtime.env"
+  } >"$stage/runtime.env" || fail "cannot write runtime.env"
 
   # Caddy needs only the shared proxy secret, not the rest of runtime.env.
-  _kv RUNTIME_PROXY_SECRET "$(g RUNTIME_PROXY_SECRET)" >"$stage/caddy.env"
-
-  cafiles=
-  if [ "$idp" = dex ] && [ "$tls" = internal ]; then
-    cafiles=$RAKIT_CADDY_ROOT_CA
-  fi
-  if [ -n "$ca" ]; then
-    cafiles=${cafiles:+$cafiles,}$RAKIT_CA_IN_CONTAINER
-  fi
+  _kv RUNTIME_PROXY_SECRET "$(g RUNTIME_PROXY_SECRET)" >"$stage/caddy.env" || fail "cannot write caddy.env"
 
   {
     _kv OAUTH2_PROXY_HTTP_ADDRESS 0.0.0.0:4180
@@ -183,7 +194,12 @@ rakit_render() (
     _kv OAUTH2_PROXY_COOKIE_HTTPONLY true
     _kv OAUTH2_PROXY_COOKIE_SAMESITE lax
     [ -z "$cafiles" ] || _kv OAUTH2_PROXY_PROVIDER_CA_FILES "$cafiles"
-    if [ "$idp" = dex ]; then
+  } >"$stage/auth.env" || fail "cannot write auth.env"
+
+  # Dex gets only what its template reads (DEX_*, LDAP_*, the static client's secret), oauth2-proxy none of the DEX/LDAP secrets.
+  if [ "$idp" = dex ]; then
+    {
+      _kv OAUTH2_PROXY_CLIENT_SECRET "$(g RAKIT_OAUTH2_CLIENT_SECRET)"
       _kv DEX_ADMIN_EMAIL "$(g RAKIT_ADMIN_EMAIL)"
       _kv DEX_ADMIN_PASSWORD_HASH "$(g RAKIT_DEX_ADMIN_PASSWORD_HASH)"
       if [ -n "$ldap" ]; then
@@ -193,8 +209,8 @@ rakit_render() (
         _kv LDAP_USER_BASE_DN "$(g RAKIT_LDAP_USER_BASE_DN)"
         _kv LDAP_GROUP_BASE_DN "$(g RAKIT_LDAP_GROUP_BASE_DN)"
       fi
-    fi
-  } >"$stage/auth.env"
+    } >"$stage/dex.env" || fail "cannot write dex.env"
+  fi
 
   # Caddyfile: a marker line (`# @NAME@`) is replaced by the text in -v, or dropped when it is empty.
   ask='{
@@ -221,7 +237,7 @@ rakit_render() (
     /^[ \t]*# @GLOBAL@[ \t]*$/ { put(ENVIRON["GLOBAL"]); next }
     /^[ \t]*# @TLS_APP@[ \t]*$/ { put((ENVIRON["APP"] == "") ? "" : "\t" ENVIRON["APP"]); next }
     /^[ \t]*# @TLS_WILDCARD@[ \t]*$/ { put((ENVIRON["WILD"] == "") ? "" : "\t" ENVIRON["WILD"]); next }
-    { print }' "$rel/templates/Caddyfile" >"$stage/Caddyfile"
+    { print }' "$rel/templates/Caddyfile" >"$stage/Caddyfile" || fail "cannot render the Caddyfile"
 
   if [ "$idp" = dex ]; then
     tpl=$rel/templates/dex.yaml
@@ -231,14 +247,18 @@ rakit_render() (
       /--- END LDAP ---/ { inb = 0 }
       inb && ENVIRON["OPEN"] == 1 { sub(/^# ?/, "") }
       /--- BEGIN LDAP ---/ { inb = 1 }
-      { print }' "$tpl" >"$stage/dex.yaml"
+      { print }' "$tpl" >"$stage/dex.yaml" || fail "cannot render dex.yaml"
   fi
 
-  for f in compose.env app.env runtime.env auth.env caddy.env; do chmod 0600 "$stage/$f"; done
-  chmod 0644 "$stage/Caddyfile"
-  [ ! -f "$stage/dex.yaml" ] || chmod 0644 "$stage/dex.yaml"
+  secret_files="compose.env app.env runtime.env auth.env caddy.env"
+  [ "$idp" != dex ] || secret_files="$secret_files dex.env"
+  for f in $secret_files; do chmod 0600 "$stage/$f" || fail "cannot chmod $f"; done
+  chmod 0644 "$stage/Caddyfile" || fail "cannot chmod Caddyfile"
+  [ "$idp" != dex ] || chmod 0644 "$stage/dex.yaml" || fail "cannot chmod dex.yaml"
+  for f in $secret_files Caddyfile; do [ -s "$stage/$f" ] || fail "$f came out empty"; done
 
-  # Files of an earlier render that this one does not produce (dex.yaml after a switch to oidc) must not linger.
-  [ -f "$stage/dex.yaml" ] || rm -f "$out/dex.yaml"
-  for f in "$stage"/*; do mv -f "$f" "$out/$(basename "$f")"; done
+  # Nothing moves until every file above exists. Files of an earlier render this one does not produce (dex files
+  # after a switch to oidc) are removed; caddy-root.crt is not ours and stays.
+  for f in "$stage"/*; do mv -f "$f" "$out/$(basename "$f")" || fail "cannot move $(basename "$f") into place"; done
+  if [ "$idp" != dex ]; then rm -f "$out/dex.yaml" "$out/dex.env" || fail "cannot remove stale dex files"; fi
 )

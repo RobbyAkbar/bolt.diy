@@ -161,8 +161,9 @@ services:
       - path: /etc/rakit/generated/auth.env
         format: raw
     volumes:
-      # The Caddy root CA (internal TLS + Dex) and the company CA, for the issuer's certificate.
-      - caddy-data:/caddy-data:ro
+      # Caddy's root certificate only (internal TLS + Dex), exported by `rakit install` after Caddy's first start; never
+      # the caddy-data volume, which holds the CA and TLS private keys. /dev/null when not needed. Company CA likewise.
+      - ${RAKIT_CADDY_ROOT_CRT}:/etc/rakit/caddy-root.crt:ro
       - ${RAKIT_CA_FILE}:/etc/rakit/ca.pem:ro
     depends_on:
       dex:
@@ -178,9 +179,9 @@ services:
     command: ['dex', 'serve', '/etc/dex/config.yaml']
     environment:
       - RAKIT_DOMAIN=${RAKIT_DOMAIN}
-    # OAUTH2_PROXY_CLIENT_SECRET, DEX_ADMIN_EMAIL, DEX_ADMIN_PASSWORD_HASH, LDAP_*.
+    # OAUTH2_PROXY_CLIENT_SECRET, DEX_ADMIN_EMAIL, DEX_ADMIN_PASSWORD_HASH, LDAP_* (only what dex.yaml reads).
     env_file:
-      - path: /etc/rakit/generated/auth.env
+      - path: /etc/rakit/generated/dex.env
         format: raw
     volumes:
       - /etc/rakit/generated/dex.yaml:/etc/dex/config.yaml:ro

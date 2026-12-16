@@ -78,6 +78,9 @@ rakit_config() (
   enum RAKIT_TLS internal provided acme
   def RAKIT_TLS_CERT /etc/rakit/tls/cert.pem
   def RAKIT_TLS_KEY /etc/rakit/tls/key.pem
+  # Paths land in the Caddyfile and in compose interpolation: plain characters only.
+  match RAKIT_TLS_CERT '^/[A-Za-z0-9_./-]+$' "must be an absolute path of letters, digits and _ . / -"
+  match RAKIT_TLS_KEY '^/[A-Za-z0-9_./-]+$' "must be an absolute path of letters, digits and _ . / -"
   if [ "$(v RAKIT_TLS)" = provided ]; then
     readable RAKIT_TLS_CERT
     readable RAKIT_TLS_KEY
@@ -93,6 +96,10 @@ rakit_config() (
         [ -n "$(v "$k")" ] || fail "$k is required when any RAKIT_LDAP_* key is set"
       done
       match RAKIT_LDAP_HOST '^[A-Za-z0-9.-]+:[0-9]+$' "must be host:port"
+      # The Dex template single-quotes these values.
+      for k in RAKIT_LDAP_BIND_DN RAKIT_LDAP_BIND_PW RAKIT_LDAP_USER_BASE_DN RAKIT_LDAP_GROUP_BASE_DN; do
+        match "$k" "^[^']*$" "must not contain a single quote"
+      done
     fi
   else
     for k in RAKIT_OIDC_ISSUER RAKIT_OIDC_CLIENT_ID RAKIT_OIDC_CLIENT_SECRET; do need "$k"; done
@@ -128,11 +135,15 @@ rakit_config() (
   for k in RAKIT_NPM_REGISTRY RAKIT_PIP_INDEX_URL RAKIT_NUGET_SOURCE RAKIT_MAVEN_MIRROR RAKIT_DOCKER_MIRROR; do
     [ -z "$(v "$k")" ] || match "$k" "$url_re" "must be an http:// or https:// URL without spaces"
   done
-  [ -z "$(v RAKIT_CA_FILE)" ] || readable RAKIT_CA_FILE
+  if [ -n "$(v RAKIT_CA_FILE)" ]; then
+    match RAKIT_CA_FILE '^/[A-Za-z0-9_./-]+$' "must be an absolute path of letters, digits and _ . / -"
+    readable RAKIT_CA_FILE
+  fi
 
   for k in RAKIT_INTERNAL_SECRET RUNTIME_PROXY_SECRET; do
     need "$k"
-    match "$k" '^.{32,}$' "must be at least 32 characters (rakit init makes it)"
+    # Caddy expands {$RUNTIME_PROXY_SECRET} before parsing, so no braces, quotes or spaces.
+    match "$k" '^[A-Za-z0-9_-]{32,}$' "must be at least 32 letters, digits, _ or - (rakit init makes it)"
   done
   need SECRETS_ENCRYPTION_KEY
   match SECRETS_ENCRYPTION_KEY '^[A-Za-z0-9+/]{43}=$' "must be base64 of 32 bytes (rakit init makes it)"
