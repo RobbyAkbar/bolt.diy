@@ -56,7 +56,7 @@ async function withGuard<T>(
 
   const call = (method: string, path: string, body?: unknown) =>
     new Promise<number>((resolve, reject) => {
-      const req = http.request({ socketPath: guardPath, method, path, headers: { 'content-type': 'application/json' } }, (res) => {
+      const req = http.request({ socketPath: guardPath, method, path, headers: { 'content-type': path.startsWith('/build') ? 'application/x-tar' : 'application/json' } }, (res) => {
         res.resume();
         res.on('end', () => resolve(res.statusCode!));
       });

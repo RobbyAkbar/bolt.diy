@@ -26,7 +26,7 @@ const SANDBOX_NAME = /^bolt-sb-[a-z0-9-]+$/;
 const ID = '[A-Za-z0-9_.-]+';
 
 type Check = (body: any, url: URL, policy: GuardPolicy) => string | undefined;
-type Route = { method: string; path: RegExp; check?: Check; upgrade?: boolean; stream?: boolean };
+type Route = { method: string; path: RegExp; check?: Check; /** The exact `Upgrade` header value the route accepts. */ upgrade?: string; stream?: boolean };
 
 const ROUTES: Route[] = [
   { method: 'GET', path: /^\/_ping$/ },
@@ -38,7 +38,7 @@ const ROUTES: Route[] = [
   { method: 'POST', path: new RegExp(`^/containers/${ID}/(start|stop)$`) },
   { method: 'DELETE', path: new RegExp(`^/containers/${ID}$`) },
   { method: 'POST', path: new RegExp(`^/containers/${ID}/exec$`), check: checkExec },
-  { method: 'POST', path: new RegExp(`^/exec/${ID}/start$`), upgrade: true },
+  { method: 'POST', path: new RegExp(`^/exec/${ID}/start$`), upgrade: 'tcp' },
   { method: 'POST', path: new RegExp(`^/exec/${ID}/resize$`) },
   { method: 'GET', path: new RegExp(`^/exec/${ID}/json$`) },
   { method: 'POST', path: /^\/networks\/create$/, check: (body) => checkNetwork(body, SANDBOX_NAME) },
@@ -47,6 +47,74 @@ const ROUTES: Route[] = [
   { method: 'DELETE', path: new RegExp(`^/volumes/${ID}$`) },
   { method: 'GET', path: /^\/images\/.+\/json$/ },
 ];
+
+/*
+ * The daemon decodes JSON keys case-insensitively (Go's encoding/json), so `privileged` or `binds` would reach the
+ * daemon as `Privileged`/`Binds` while a check on the exact spelling saw nothing. Any key that folds to a field
+ * checked here must therefore be spelled exactly, and no two keys of one object may fold alike. Non-ASCII keys are
+ * refused too (Go also folds `ſ` to `s`). Labels and EndpointsConfig are maps of user-chosen names: left alone.
+ */
+const CHECKED_KEYS = [
+  'HostConfig', 'Image', 'Privileged', 'Binds', 'Devices', 'DeviceRequests', 'DeviceCgroupRules', 'CapAdd',
+  'VolumesFrom', 'Links', 'PortBindings', 'Sysctls', 'ExtraHosts', 'PidMode', 'IpcMode', 'UTSMode', 'UsernsMode',
+  'CgroupnsMode', 'Runtime', 'SecurityOpt', 'NetworkMode', 'Mounts', 'Type', 'Source', 'VolumeOptions',
+  'BindOptions', 'TmpfsOptions', 'DriverConfig', 'NoCopy', 'Name', 'Driver', 'Options', 'Container',
+  'NetworkingConfig', 'EndpointsConfig', 'Labels',
+];
+const CANONICAL = new Map(CHECKED_KEYS.map((key) => [key.toLowerCase(), key]));
+const OPAQUE_MAPS = new Set(['Labels', 'EndpointsConfig']);
+
+export function checkKeys(value: unknown): string | undefined {
+  if (Array.isArray(value)) {
+    return value.map(checkKeys).find(Boolean);
+  }
+
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+
+  const folded = new Set<string>();
+
+  for (const [key, child] of Object.entries(value)) {
+    const lower = key.toLowerCase();
+
+    if (/[^\x00-\x7f]/.test(key) || folded.has(lower)) {
+      return `key ${JSON.stringify(key)} is not allowed`;
+    }
+
+    folded.add(lower);
+
+    if (CANONICAL.has(lower) && CANONICAL.get(lower) !== key) {
+      return `key ${key} must be spelled ${CANONICAL.get(lower)}`;
+    }
+
+    const problem = OPAQUE_MAPS.has(key) ? undefined : checkKeys(child);
+
+    if (problem) {
+      return problem;
+    }
+  }
+
+  return undefined;
+}
+
+/** A volume mount must be a plain named volume: no driver options (a `local` volume can bind any host path). */
+function mountProblem(m: any, allowed: (source: string) => boolean): string | undefined {
+  if (m?.Type !== 'volume' || !allowed(m?.Source ?? '')) {
+    return 'only the container\'s own named volumes may be mounted';
+  }
+
+  const extra = Object.keys(m.VolumeOptions ?? {}).some((key) => key !== 'NoCopy' && key !== 'Labels');
+
+  return extra || m.BindOptions != null || m.TmpfsOptions != null ? 'volume mounts take no driver or bind options' : undefined;
+}
+
+/** `NetworkingConfig.EndpointsConfig` attaches the container to every network it names (API 1.44+). */
+function endpointsProblem(body: any, allowed: string[]): string | undefined {
+  return Object.keys(body?.NetworkingConfig?.EndpointsConfig ?? {}).every((name) => allowed.includes(name))
+    ? undefined
+    : 'the container may only join its own network';
+}
 
 const isHost = (mode: unknown) => typeof mode === 'string' && (mode === 'host' || mode.startsWith('container:'));
 const empty = (value: unknown) => value === undefined || value === null || (Array.isArray(value) && !value.length);
@@ -107,11 +175,10 @@ function checkContainer(body: any, url: URL, policy: GuardPolicy): string | unde
     return 'network must be bolt-sb-*';
   }
 
-  if ((host.Mounts ?? []).some((m: any) => m?.Type !== 'volume' || !SANDBOX_NAME.test(m?.Source ?? ''))) {
-    return 'only bolt-sb-* volumes may be mounted';
-  }
-
-  return undefined;
+  return (
+    (host.Mounts ?? []).map((m: any) => mountProblem(m, (source) => SANDBOX_NAME.test(source))).find(Boolean) ??
+    endpointsProblem(body, [host.NetworkMode])
+  );
 }
 
 function checkExec(body: any): string | undefined {
@@ -152,7 +219,7 @@ function checkDeployContainer(body: any, url: URL): string | undefined {
   }
 
   const mounts: any[] = host.Mounts ?? [];
-  const onlyVolume = (source: string) => mounts.every((m) => m?.Type === 'volume' && m?.Source === source);
+  const mountsProblem = (source: string) => mounts.map((m) => mountProblem(m, (s) => s === source)).find(Boolean);
 
   if (name === EDGE) {
     if (image !== EDGE_IMAGE) {
@@ -163,7 +230,7 @@ function checkDeployContainer(body: any, url: URL): string | undefined {
       return 'the edge uses the default network';
     }
 
-    return mounts.length ? 'the edge mounts nothing' : undefined;
+    return mounts.length ? 'the edge mounts nothing' : endpointsProblem(body, ['default']);
   }
 
   const app = APP_CONTAINER.exec(name)?.[1];
@@ -181,9 +248,10 @@ function checkDeployContainer(body: any, url: URL): string | undefined {
     return `network must be bolt-app-${app ?? db}`;
   }
 
-  return onlyVolume(app ? `bolt-app-${app}-data` : `bolt-db-${db}-data`)
-    ? undefined
-    : `only the bolt-${app ? 'app' : 'db'}-${app ?? db}-data volume may be mounted`;
+  return (
+    mountsProblem(app ? `bolt-app-${app}-data` : `bolt-db-${db}-data`) ??
+    endpointsProblem(body, [`bolt-app-${app ?? db}`])
+  );
 }
 
 function checkDeployBuild(_body: any, url: URL): string | undefined {
@@ -193,14 +261,12 @@ function checkDeployBuild(_body: any, url: URL): string | undefined {
     return 'build tag must be bolt-app-*:<n>';
   }
 
-  const mode = url.searchParams.get('networkmode');
-
-  if (mode && mode !== 'default') {
+  if (url.searchParams.getAll('networkmode').some((mode) => mode && mode !== 'default')) {
     return 'build networkmode is not allowed';
   }
 
   for (const key of ['extrahosts', 'remote']) {
-    if (url.searchParams.get(key)) {
+    if (url.searchParams.getAll(key).some(Boolean)) {
       return `build ${key} is not allowed`;
     }
   }
@@ -230,7 +296,7 @@ const DEPLOY_ROUTES: Route[] = [
   { method: 'POST', path: new RegExp(`^/containers/${ID}/rename$`), check: checkRename },
   { method: 'DELETE', path: new RegExp(`^/containers/${ID}$`) },
   { method: 'POST', path: new RegExp(`^/containers/${ID}/exec$`), check: checkExec },
-  { method: 'POST', path: new RegExp(`^/exec/${ID}/start$`), upgrade: true },
+  { method: 'POST', path: new RegExp(`^/exec/${ID}/start$`), upgrade: 'tcp' },
   { method: 'GET', path: new RegExp(`^/exec/${ID}/json$`) },
   { method: 'GET', path: /^\/networks$/ },
   { method: 'GET', path: new RegExp(`^/networks/${ID}$`) },
@@ -244,7 +310,7 @@ const DEPLOY_ROUTES: Route[] = [
   // The build context is a tar of any size: only the query is checked and the body is piped through.
   { method: 'POST', path: /^\/build$/, check: checkDeployBuild, stream: true },
   // The build session: the daemon calls back into the runtime over this upgraded connection.
-  { method: 'POST', path: /^\/session$/, upgrade: true },
+  { method: 'POST', path: /^\/session$/, upgrade: 'h2c' },
   { method: 'GET', path: new RegExp(`^/volumes/${ID}$`), check: checkVolume },
   { method: 'DELETE', path: new RegExp(`^/volumes/${ID}$`), check: checkVolume },
 ];
@@ -261,7 +327,25 @@ const routeOf = (req: http.IncomingMessage, policy: GuardPolicy) => {
   return { url, route: (policy.mode === 'deploy' ? DEPLOY_ROUTES : ROUTES).find((r) => r.method === req.method && r.path.test(url.pathname)) };
 };
 
-const deny = (res: http.ServerResponse, message: string) => {
+const FORM = /^(application\/x-www-form-urlencoded|multipart\/)/;
+const TAR = /^application\/(x-)?tar$/;
+
+/** moby reads build options from `r.Form`, which includes a form-encoded body and wins over the query. */
+function contentTypeProblem(req: http.IncomingMessage, route: Route): string | undefined {
+  const type = (req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+
+  if (FORM.test(type)) {
+    return 'form-encoded bodies are not allowed';
+  }
+
+  return route.stream && type && !TAR.test(type) ? 'a build context must be a tar' : undefined;
+}
+
+const log = (req: http.IncomingMessage, reason: string) =>
+  console.warn('[guard] denied', req.method, (req.url ?? '').split('?')[0], reason);
+
+const deny = (req: http.IncomingMessage, res: http.ServerResponse, message: string) => {
+  log(req, message);
   res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ message: `bolt guard: ${message}` }));
 };
 
@@ -300,7 +384,14 @@ export function createGuard(upstreamSocket: string, policy: GuardPolicy) {
 
     if (!route || route.upgrade) {
       req.resume();
-      return deny(res, `${req.method} ${url.pathname} is not allowed`);
+      return deny(req, res, `${req.method} ${url.pathname} is not allowed`);
+    }
+
+    const typeProblem = contentTypeProblem(req, route);
+
+    if (typeProblem) {
+      req.resume();
+      return deny(req, res, typeProblem);
     }
 
     let body: Buffer | undefined;
@@ -310,19 +401,20 @@ export function createGuard(upstreamSocket: string, policy: GuardPolicy) {
 
       if (problem) {
         req.resume();
-        return deny(res, problem);
+        return deny(req, res, problem);
       }
     } else if (route.check) {
       try {
         body = await readBody(req);
 
-        const problem = route.check(body.length ? JSON.parse(body.toString('utf8')) : {}, url, policy);
+        const parsed = body.length ? JSON.parse(body.toString('utf8')) : {};
+        const problem = checkKeys(parsed) ?? route.check(parsed, url, policy);
 
         if (problem) {
-          return deny(res, problem);
+          return deny(req, res, problem);
         }
       } catch (error) {
-        return deny(res, (error as Error).message);
+        return deny(req, res, (error as Error).message);
       }
     }
 
@@ -340,40 +432,87 @@ export function createGuard(upstreamSocket: string, policy: GuardPolicy) {
     }
   });
 
-  // `docker exec` attaches by upgrading the connection to a raw stream.
+  // `docker exec` and the build session attach by upgrading the connection to a raw stream.
   server.on('upgrade', (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
-    const { route } = routeOf(req, policy);
+    const { url, route } = routeOf(req, policy);
+    const refuse = (reason: string) => {
+      log(req, reason);
+      socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');
+    };
 
     if (!route?.upgrade) {
-      socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');
-      return;
+      return refuse(`${req.method} ${url.pathname} is not allowed`);
     }
 
-    // Validated: from here on it is a byte stream, so relay it raw. Node's parser hands the sized request body
-    // (exec start options) to `req`, not to the socket; send it before the stream. Hold client bytes meanwhile.
+    if (req.headers['transfer-encoding']) {
+      return refuse('Transfer-Encoding is not allowed on an upgrade');
+    }
+
+    if (String(req.headers.upgrade).trim().toLowerCase() !== route.upgrade) {
+      return refuse(`Upgrade must be ${route.upgrade}`);
+    }
+
+    const typeProblem = contentTypeProblem(req, route);
+
+    if (typeProblem) {
+      return refuse(typeProblem);
+    }
+
+    // Validated, but only the daemon's 101 makes this a byte stream. Until then every client byte (including
+    // `head`, which may hold a pipelined request) is held back: relaying after any other answer would let the
+    // client talk to the daemon unchecked. Node's parser hands the sized request body (exec start options) to
+    // `req`, not to the socket; it is sent first.
     socket.pause();
 
     let upstream: net.Socket | undefined;
 
     readBody(req).then(
       (body) => {
-        upstream = net.connect(upstreamSocket, () => {
+        const daemon = net.connect(upstreamSocket, () => {
           const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
 
           for (let i = 0; i < req.rawHeaders.length; i += 2) {
             lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
           }
 
-          upstream!.write(`${lines.join('\r\n')}\r\n\r\n`);
-          upstream!.write(body);
-          upstream!.write(head);
-          socket.pipe(upstream!).pipe(socket);
+          daemon.write(`${lines.join('\r\n')}\r\n\r\n`);
+          daemon.write(body);
         });
-        upstream.on('error', () => socket.destroy());
+        upstream = daemon;
+
+        let answer = Buffer.alloc(0);
+        const onData = (chunk: Buffer) => {
+          answer = Buffer.concat([answer, chunk]);
+          const eol = answer.indexOf('\r\n');
+
+          if (eol === -1 && answer.length < 8192) {
+            return;
+          }
+
+          daemon.off('data', onData);
+
+          if (eol !== -1 && /^HTTP\/1\.1 101( |$)/.test(answer.subarray(0, eol).toString('latin1'))) {
+            socket.write(answer);
+            daemon.write(head);
+            socket.pipe(daemon);
+            daemon.pipe(socket);
+
+            return;
+          }
+
+          // ponytail: whatever of the refusal arrived with its first packet; the connection ends either way.
+          log(req, 'the daemon did not upgrade the connection');
+          socket.end(eol === -1 ? undefined : answer);
+          daemon.destroy();
+        };
+        daemon.on('data', onData);
+        daemon.on('error', () => socket.destroy());
+        daemon.on('close', () => socket.destroy());
       },
       () => socket.destroy(),
     );
     socket.on('error', () => upstream?.destroy());
+    socket.on('close', () => upstream?.destroy());
   });
 
   return server;
