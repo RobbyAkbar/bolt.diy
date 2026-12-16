@@ -76,8 +76,9 @@ else
   SRC_SOCK=${SRC_SOCK:-/run/user/$(id -u bolt-sandbox)/docker.sock}
   if [ -S "$SRC_SOCK" ]; then
     docker -H "unix://$SRC_SOCK" save "$SANDBOX_IMAGE" | $VM_DOCKER load
+    # Only here: the base image exists on the VM daemon (no network to build it there).
+    site_image "$VM_SOCK" "$SANDBOX_IMAGE"
   fi
-  site_image "$VM_SOCK" "$SANDBOX_IMAGE"
 fi
 
 echo "Kata sandbox daemon ready: socket /run/bolt-vm-docker/docker.sock, group bolt-vm-docker (gid $(getent group bolt-vm-docker | cut -d: -f3))"

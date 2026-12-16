@@ -77,6 +77,15 @@ describe('lib-offline.sh', () => {
     expect(calls('site')).toEqual([['bolt-sandbox:latest', 'bolt-sandbox:site']]);
   });
 
+  it('fails fast when the images dir is not a directory', () => {
+    const { fn, calls } = setup();
+    const r = fn('sandbox_image unix:///x /nonexistent/images');
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('RAKIT_IMAGES_DIR is not a directory: /nonexistent/images');
+    expect(calls('docker')).toEqual([]);
+    expect(calls('site')).toEqual([]);
+  });
+
   it('loads the deploy image only when packaged', () => {
     const { fn, calls, pkgDir, pkg } = setup();
     fn('deploy_images unix:///x ""');
@@ -107,6 +116,14 @@ describe('lib-offline.sh', () => {
 describe('setup scripts', () => {
   it('setup-kata-host.sh uses KATA_TARBALL instead of downloading', () => {
     expect(readFileSync(KATA_SETUP, 'utf8')).toMatch(/KATA_TARBALL/);
+  });
+
+  it('kata builds the site layer only when the base image reached the VM daemon', () => {
+    const src = readFileSync(KATA_SETUP, 'utf8');
+    const block = src.slice(src.indexOf('if [ -S "$SRC_SOCK" ]'), src.indexOf('Kata sandbox daemon ready'));
+    const inner = block.slice(0, block.indexOf('\n  fi'));
+    expect(inner).toContain('site_image');
+    expect(block.slice(inner.length)).not.toContain('site_image');
   });
 
   it('both scripts source the library and no longer call apt-get directly', () => {

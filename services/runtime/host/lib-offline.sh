@@ -13,6 +13,10 @@ need_pkgs() {
 # sandbox_image <docker-host> <images-dir-or-empty>: packaged tarball when the directory exists, else build
 # from ../image; then bake the site layer as bolt-sandbox:site.
 sandbox_image() {
+  if [ -n "${2:-}" ] && [ ! -d "$2" ]; then
+    echo "RAKIT_IMAGES_DIR is not a directory: $2" >&2
+    return 1
+  fi
   if [ -n "${2:-}" ] && [ -d "$2" ]; then
     ${RAKIT_RUN:-} env DOCKER_HOST="$1" docker load -i "$2/sandbox.tar"
     _base=bolt-sandbox:$(cat "$2/../VERSION")
