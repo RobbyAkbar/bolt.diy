@@ -59,7 +59,10 @@ _inst_release() {
 }
 
 rakit_install() (
-  [ $# -eq 0 ] || die "usage: rakit install"
+  # --from-upgrade (rakit upgrade): the release is already copied and current already switched; no preflight, no copy
+  from_upgrade=0
+  if [ "${1:-}" = --from-upgrade ]; then from_upgrade=1; shift; fi
+  [ $# -eq 0 ] || die "usage: rakit install [--from-upgrade]"
   [ "$(id -u)" -eq 0 ] || die "run as root"
   [ -r "$RAKIT_ETC/rakit.env" ] || die "run rakit init first"
   ver=$(head -n 1 "$RELEASE/VERSION" 2>/dev/null) || ver=
@@ -69,8 +72,10 @@ rakit_install() (
     [ -f "$RELEASE/$f" ] || die "release is incomplete: no $f"
   done
 
-  rakit_preflight || exit 1
-  _inst_release "$ver"
+  if [ "$from_upgrade" -eq 0 ]; then
+    rakit_preflight || exit 1
+    _inst_release "$ver"
+  fi
   docker load -i "$dest/images/host.tar" >/dev/null
   (rakit_init) || exit $?
 

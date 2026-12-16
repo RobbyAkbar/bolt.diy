@@ -28,19 +28,26 @@ case $cmd in
     . "$RELEASE/lib/config.sh"
     rakit_validate "$@"
     ;;
-  render | preflight | install | verify | ca)
+  render | preflight | install | verify | ca | backup | restore | upgrade | support-bundle)
     . "$RELEASE/lib/config.sh"
     . "$RELEASE/lib/render.sh"
     . "$RELEASE/lib/preflight.sh"
     . "$RELEASE/lib/init.sh"
     . "$RELEASE/lib/install.sh"
     . "$RELEASE/lib/verify.sh"
+    . "$RELEASE/lib/backup.sh"
+    . "$RELEASE/lib/upgrade.sh"
+    . "$RELEASE/lib/support.sh"
     case $cmd in
       render) rakit_render_cmd "$@" ;;
       preflight) rakit_preflight "$@" ;;
       install) rakit_install "$@" ;;
       verify) rakit_verify "$@" ;;
       ca) rakit_ca "$@" ;;
+      backup) rakit_backup "$@" ;;
+      restore) rakit_restore "$@" ;;
+      upgrade) rakit_upgrade "$@" ;;
+      support-bundle) rakit_support_bundle "$@" ;;
     esac
     ;;
   help | -h | --help) rakit_help ;;

@@ -149,7 +149,14 @@ export function site(opts: SiteOpts = {}): Site {
     symlinkSync(join(root, 'releases', '0.1.0'), join(root, 'current'));
     mkdirSync(join(etc, 'generated'), { recursive: true });
     writeFileSync(join(etc, 'generated', 'compose.env'), 'RAKIT_VERSION=0.1.0\n');
-    writeFileSync(join(hostEnv, 'bolt-sandbox.env'), 'RUNTIME_DOCKER_SOCKET_HOST=/run/user/997/docker.sock\n');
+    writeFileSync(
+      join(hostEnv, 'bolt-sandbox.env'),
+      'RUNTIME_DOCKER_SOCKET_HOST=/run/user/997/docker.sock\nRUNTIME_DOCKER_GID=997\n',
+    );
+    writeFileSync(
+      join(hostEnv, 'bolt-deploy.env'),
+      'RUNTIME_DOCKER_SOCKET_HOST=/run/user/998/docker.sock\nRUNTIME_DOCKER_GID=998\n',
+    );
   }
 
   const env: Record<string, string> = {

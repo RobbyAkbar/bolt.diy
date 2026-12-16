@@ -23,8 +23,10 @@ Commands:
   verify     check that the installed system works
   render     regenerate the compose, Caddy and Dex files from rakit.env
   ca [file]  export Caddy's root certificate for client machines (internal TLS)
+  backup [--out DIR]   stop the stack briefly and write a backup and a master key file
+  restore <backup> (--master-key FILE | --without-master-key)
+  upgrade <package>    back up, then move to a newer release
+  support-bundle [--out DIR]   logs and versions for support, without secrets
   help       this text
-
-More commands (backup, restore, upgrade, ...) arrive with later releases of this script.
 HELP
 }
