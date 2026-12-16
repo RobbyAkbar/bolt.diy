@@ -581,7 +581,7 @@ export function createGuard(upstreamSocket: string, policy: GuardPolicy) {
         upstream = daemon;
 
         let answer = Buffer.alloc(0);
-        let upgraded = false;
+        let settled = false; // the client socket now ends on its own: the daemon's close must not destroy it
         const onData = (chunk: Buffer) => {
           answer = Buffer.concat([answer, chunk]);
           const eol = answer.indexOf('\r\n');
@@ -593,7 +593,7 @@ export function createGuard(upstreamSocket: string, policy: GuardPolicy) {
           daemon.off('data', onData);
 
           if (eol !== -1 && /^HTTP\/1\.1 101( |$)/.test(answer.subarray(0, eol).toString('latin1'))) {
-            upgraded = true;
+            settled = true;
             socket.write(answer);
             daemon.write(head);
             socket.pipe(daemon);
@@ -604,13 +604,23 @@ export function createGuard(upstreamSocket: string, policy: GuardPolicy) {
 
           // ponytail: whatever of the refusal arrived with its first packet; the connection ends either way.
           log(req, 'the daemon did not upgrade the connection');
+          settled = true;
           socket.end(eol === -1 ? undefined : answer);
+          socket.resume();
           daemon.destroy();
         };
         daemon.on('data', onData);
         daemon.on('error', () => socket.destroy());
-        // After the 101 the pipe ends the client socket once the daemon's output is flushed; destroying it would cut the tail.
-        daemon.on('close', () => !upgraded && socket.destroy());
+        // Once settled, end (not destroy) the client socket so queued output is delivered, and keep reading it:
+        // after the pipe unpipes a paused socket would never see the client's EOF or close, and would leak.
+        daemon.on('close', () => {
+          if (settled) {
+            socket.end();
+            socket.resume();
+          } else {
+            socket.destroy();
+          }
+        });
       },
       () => socket.destroy(),
     );

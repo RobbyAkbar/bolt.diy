@@ -146,3 +146,70 @@ describe('real dockerode sessions and streams through the guard', () => {
     expect(got).toBe(size);
   }, 30_000);
 });
+
+describe('upgraded connections do not leak', () => {
+  it.each([
+    ['end', false],
+    ['destroy', false],
+    ['end', true],
+    ['destroy', true],
+  ] as const)('the guard holds no connection after the client %ss (write after the daemon ended: %s)', async (how, writeAfter) => {
+    const up = join(dir, `l${n}.sock`);
+    const gp = join(dir, `lg${n++}.sock`);
+    const daemon = net.createServer((s) =>
+      s.once('data', () => {
+        s.write('HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\nbye');
+        s.end();
+      }),
+    );
+    await new Promise<void>((r) => daemon.listen(up, r));
+    const guard = createGuard(up, deploy);
+    await listenGuard(guard, gp);
+
+    const c = net.connect({ path: gp, allowHalfOpen: true });
+    c.on('data', () => undefined);
+    c.on('error', () => undefined);
+    c.write('POST /exec/abc/start HTTP/1.1\r\nHost: d\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: 0\r\n\r\n');
+    await new Promise((r) => setTimeout(r, 150));
+
+    if (writeAfter) {
+      c.write('more');
+    }
+
+    await new Promise((r) => setTimeout(r, 100));
+    c[how]();
+    await new Promise((r) => setTimeout(r, 300));
+    const open = await new Promise<number>((r) => guard.getConnections((_e, k) => r(k)));
+    guard.closeAllConnections();
+    guard.close();
+    daemon.close();
+
+    expect(open).toBe(0);
+  });
+
+  it('delivers a non-101 answer even though the daemon closes right after it', async () => {
+    const up = join(dir, `r${n}.sock`);
+    const gp = join(dir, `rg${n++}.sock`);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const daemon = net.createServer((s) =>
+      s.once('data', () => s.end('HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n')),
+    );
+    await new Promise<void>((r) => daemon.listen(up, r));
+    const guard = createGuard(up, deploy);
+    await listenGuard(guard, gp);
+
+    const reply = await new Promise<string>((resolve) => {
+      const c = net.connect(gp);
+      let text = '';
+      c.on('data', (d) => (text += d));
+      c.on('close', () => resolve(text));
+      c.on('error', () => resolve(text));
+      c.write('POST /session HTTP/1.1\r\nHost: d\r\nConnection: Upgrade\r\nUpgrade: h2c\r\nContent-Length: 0\r\n\r\n');
+    });
+    guard.closeAllConnections();
+    guard.close();
+    daemon.close();
+
+    expect(reply).toContain('500 Internal Server Error');
+  });
+});
