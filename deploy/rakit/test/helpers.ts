@@ -86,6 +86,11 @@ export function runRakit(args: string[], opts: RunOpts = {}): Run {
   return exec('/bin/bash', [join(opts.release ?? RAKIT_DIR, 'rakit'), ...args], opts);
 }
 
+/** Runs any script of the repo (e.g. build-package.sh) under bash with the fakes first in PATH. */
+export function runScript(script: string, args: string[], opts: RunOpts = {}): Run {
+  return exec('/bin/bash', [script, ...args], opts);
+}
+
 function runLib(call: string, args: string[], opts: RunOpts): Run {
   const script = `set -euo pipefail; RELEASE=${JSON.stringify(RAKIT_DIR)}; . "$RELEASE/lib/common.sh"; . "$RELEASE/lib/config.sh"; ${call}`;
 
