@@ -1,6 +1,16 @@
 export const id: Record<string, string> = {
   'common.signOut': 'Keluar',
   'chat.rules.tooLarge': 'Berkas .rakit/rules.md lebih dari {max}, jadi tidak dipakai AI. Ringkas berkas itu.',
+  'chat.mode.interview': 'Wawancara',
+  'chat.mode.interviewHint': 'Susun kebutuhan lewat tanya-jawab',
+  'chat.requirements.summaryTitle': 'Kebutuhan siap',
+  'chat.requirements.build': 'Bangun aplikasinya',
+  'chat.requirements.revise': 'Ubah dulu',
+  'chat.requirements.buildMessage': 'Bangun aplikasi sesuai kebutuhan yang disepakati.',
+  'chat.requirements.invalid':
+    'Berkas .rakit/requirements.json rusak, jadi tidak dipakai AI. Perbaiki di panel Kebutuhan.',
+  'requirements.error.tooLarge': 'Kebutuhan melebihi {max} atau {items} butir.',
+  'requirements.error.acceptOwnerOnly': 'Hanya pemilik proyek yang bisa menandai butir diterima.',
   'chat.enhanceFailed': 'Gagal menyempurnakan prompt',
   'common.admin': 'Admin',
   'admin.nav.users': 'Pengguna',

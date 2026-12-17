@@ -1,6 +1,16 @@
 export const en: Record<string, string> = {
   'common.signOut': 'Sign out',
   'chat.rules.tooLarge': '.rakit/rules.md is larger than {max}, so the AI ignores it. Shorten the file.',
+  'chat.mode.interview': 'Interview',
+  'chat.mode.interviewHint': 'Shape the requirements by Q&A',
+  'chat.requirements.summaryTitle': 'Requirements ready',
+  'chat.requirements.build': 'Build the app',
+  'chat.requirements.revise': 'Change first',
+  'chat.requirements.buildMessage': 'Build the app from the agreed requirements.',
+  'chat.requirements.invalid':
+    '.rakit/requirements.json is invalid, so the AI does not use it. Fix it in the Requirements panel.',
+  'requirements.error.tooLarge': 'Requirements exceed {max} or {items} items.',
+  'requirements.error.acceptOwnerOnly': 'Only the project owner can mark an item accepted.',
   'chat.enhanceFailed': 'Prompt enhancement failed',
   'common.admin': 'Admin',
   'admin.nav.users': 'Users',

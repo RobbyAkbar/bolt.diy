@@ -26,6 +26,7 @@ import { removeSecureCookie } from '~/lib/api/secure-cookies';
 const LazyWorkbench = lazy(() =>
   import('~/components/workbench/Workbench.client').then((m) => ({ default: m.Workbench })),
 );
+import type { ChatMode } from '~/lib/common/chat-mode';
 import { StickToBottom, useStickToBottomContext } from '~/lib/hooks';
 import type { ModelInfo } from '~/lib/modules/llm/types';
 import { currentProject } from '~/lib/stores/project';
@@ -77,8 +78,8 @@ interface BaseChatProps {
   llmErrorAlert?: LlmErrorAlertType;
   clearLlmErrorAlert?: () => void;
   progressAnnotations?: ProgressAnnotation[];
-  chatMode?: 'discuss' | 'build';
-  setChatMode?: (mode: 'discuss' | 'build') => void;
+  chatMode?: ChatMode;
+  setChatMode?: (mode: ChatMode) => void;
   agentMode?: boolean;
   setAgentMode?: (enabled: boolean) => void;
   append?: (message: UIMessage) => void;

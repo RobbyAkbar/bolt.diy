@@ -11,9 +11,10 @@ import { shouldContinueAfterToolResults } from './toolActivity';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/apiKeys';
 import { removeSecureCookie, setSecureCookie } from '~/lib/api/secure-cookies';
-import { isServerAgentTool } from '~/lib/common/agentLoop';
+import type { ChatMode } from '~/lib/common/chat-mode';
 import { getChatRequestFiles } from '~/lib/common/chatRequestFiles';
 import { RULES_LIMITS, readProjectContext } from '~/lib/common/project-context';
+import { REQUIREMENTS_TOOL, skipsApproval } from '~/lib/common/requirements-tool';
 import { STARTER_BUILD_FLAG } from '~/lib/common/starterBuild';
 import { useMessageParser, usePromptEnhancer, useShortcuts } from '~/lib/hooks';
 import { useSettings } from '~/lib/hooks/useSettings';
@@ -34,6 +35,8 @@ import { executeTextUtility, getPluginToolName, isSupportedAdapter } from '~/lib
 import { pluginDatabase } from '~/lib/plugins/database';
 import type { PluginManifest } from '~/lib/plugins/schema';
 import { pluginManifestSchema } from '~/lib/plugins/schema';
+import { recordBuiltRequirements, runRequirementsTool, takeRequirementsEdited } from '~/lib/requirements/client';
+import { useRequirementsCard } from '~/lib/requirements/useRequirementsCard';
 import { callProjectMcpTool, PROJECT_TOOL_NAMES, startRestoredProject } from '~/lib/runtime/projectMcp';
 import { runtimeKind } from '~/lib/runtime-adapter/choice';
 import { chatStore } from '~/lib/stores/chat';
@@ -233,7 +236,7 @@ export const ChatImpl = memo(
     const accountKeysEnabled = useStore(keysEnabled);
     const { provider: accountSelectedProvider, model: accountSelectedModel } = useStore(accountSelection);
     const serverActive = accountMode === 'server' && accountKeysEnabled;
-    const [chatMode, setChatMode] = useState<'discuss' | 'build'>('build');
+    const [chatMode, setChatMode] = useState<ChatMode>('build');
     const terminalContexts = useStore(terminalContextAttachments);
     const [agentMode, setAgentMode] = useState(() => Cookies.get('agentMode') === 'true');
     const [selectedElement, setSelectedElement] = useState<ElementInfo | null>(null);
@@ -306,6 +309,7 @@ export const ChatImpl = memo(
     requestSettingsRef.current = requestSettings;
 
     const rulesWarnedRef = useRef(false);
+    const requirementsWarnedRef = useRef(false);
 
     const [transport] = useState(
       () =>
@@ -315,16 +319,21 @@ export const ChatImpl = memo(
           // Read the latest project files on send without subscribing the chat UI to file updates.
           body: () => {
             const settings = requestSettingsRef.current;
-            const { projectContext, oversize } = readProjectContext(workbenchStore.files.get());
+            const { projectContext, oversize, requirementsInvalid } = readProjectContext(workbenchStore.files.get());
 
             if (oversize && !rulesWarnedRef.current) {
               rulesWarnedRef.current = true;
               toast.warning(t('chat.rules.tooLarge', { max: `${RULES_LIMITS.PROJECT_BYTES / 1024} KB` }));
             }
 
+            if (requirementsInvalid && !requirementsWarnedRef.current) {
+              requirementsWarnedRef.current = true;
+              toast.warning(t('chat.requirements.invalid'));
+            }
+
             return {
               ...settings,
-              projectContext,
+              projectContext: takeRequirementsEdited(projectContext),
               files: getChatRequestFiles(
                 workbenchStore.files.get(),
                 settings.chatMode === 'build' && settings.agentMode,
@@ -361,12 +370,22 @@ export const ChatImpl = memo(
       },
 
       sendAutomaticallyWhen: shouldContinueAfterToolResults,
+
+      // requirements_update runs here, never through the approval tray.
+      onToolCall: ({ toolCall }) => {
+        if (toolCall.toolName === REQUIREMENTS_TOOL) {
+          runRequirementsTool(toolCall.input)
+            .then((output) => addToolOutput({ tool: REQUIREMENTS_TOOL, toolCallId: toolCall.toolCallId, output }))
+            .catch((e) => logger.error('requirements_update failed', e));
+        }
+      },
       onError: (e) => {
         setFakeLoading(false);
         handleError(e, 'chat');
       },
       onFinish: ({ message }) => {
         setProgressAnnotations([]);
+        recordBuiltRequirements(message.parts).catch((e) => logger.error('Marking requirements built failed', e));
 
         const userMessages = messagesRef.current.filter((item) => item.role === 'user');
 
@@ -479,8 +498,8 @@ export const ChatImpl = memo(
       (options: { tool: string; toolCallId: string; output: unknown }) => {
         const { tool, toolCallId, output } = options;
 
-        // Await the server's result; a local approval would overwrite it and prematurely continue the chat.
-        if (isServerAgentTool(tool)) {
+        // Await the server's result (onToolCall's, for requirements_update); a local approval would overwrite it.
+        if (skipsApproval(tool)) {
           return;
         }
 
@@ -1074,7 +1093,7 @@ export const ChatImpl = memo(
       if (!chatStarted && !currentProject.get()) {
         setFakeLoading(true);
 
-        if (autoSelectTemplate && !llmPolicy?.noEgress && llmPolicy?.starters !== false) {
+        if (chatMode !== 'interview' && autoSelectTemplate && !llmPolicy?.noEgress && llmPolicy?.starters !== false) {
           const { template, title } = await selectStarterTemplate({
             message: finalMessageContent,
             model,
@@ -1279,6 +1298,18 @@ export const ChatImpl = memo(
       setSecureCookie('selectedProvider', newProvider.name, { expires: 30 });
       saveSelection(newProvider.name, model);
     };
+
+    useRequirementsCard({
+      chatMode,
+      isLoading,
+      textareaRef,
+      startBuild: () => {
+        setChatMode('build');
+        setAgentMode(true);
+        setSecureCookie('agentMode', 'true', { expires: 30 });
+      },
+      send: (text) => void sendMessage({} as React.UIEvent, text),
+    });
 
     const append = useCallback((message: UIMessage) => sendChatMessage(message), [sendChatMessage]);
 

@@ -3,8 +3,10 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { memo, useMemo, useState, useEffect, useRef } from 'react';
 import { createHighlighter, type Highlighter } from 'shiki';
 import { Markdown } from './Markdown';
+import { RequirementsToolCard } from './RequirementsSummaryCard';
 import { getToolDisplayError, getToolDisplayState } from './toolActivity';
-import { isAgentPlan, isServerAgentTool } from '~/lib/common/agentLoop';
+import { isAgentPlan } from '~/lib/common/agentLoop';
+import { skipsApproval } from '~/lib/common/requirements-tool';
 import {
   getToolCallId,
   getToolInput,
@@ -350,7 +352,7 @@ const ToolCallsList = memo(
         const toolCallId = getToolCallId(invocation);
         const toolName = getToolName(invocation);
 
-        if (!toolCallId || !toolName || isServerAgentTool(toolName) || autoApprovedCalls.current.has(toolCallId)) {
+        if (!toolCallId || !toolName || skipsApproval(toolName) || autoApprovedCalls.current.has(toolCallId)) {
           continue;
         }
 
@@ -484,12 +486,13 @@ const ToolCallsList = memo(
                     >
                       {activityLabel(toolName, getToolInput(tool), getToolOutput(tool), displayState)}
                     </span>
-                    {state === 'input-available' && !fullAccess && !isServerAgentTool(toolName) && (
+                    {state === 'input-available' && !fullAccess && !skipsApproval(toolName) && (
                       <span className="shrink-0 text-xs text-bolt-elements-textTertiary">Awaiting approval</span>
                     )}
                   </div>
                   {error && <p className="ml-7 mt-1 break-words text-xs text-red-500">{error}</p>}
                   <AgentPlanDetails tool={tool} />
+                  <RequirementsToolCard tool={tool} />
                 </div>
               </motion.li>
             );
@@ -688,7 +691,7 @@ function ToolActivityRow({
         <span className="min-w-0 flex-1 truncate text-bolt-elements-textPrimary" title={annotation?.toolDescription}>
           {activityLabel(name, getToolInput(tool), getToolOutput(tool), displayState)}
         </span>
-        {state === 'input-available' && !fullAccess && !isServerAgentTool(name) && (
+        {state === 'input-available' && !fullAccess && !skipsApproval(name) && (
           <span className="shrink-0 text-xs text-bolt-elements-textTertiary">Approval needed</span>
         )}
       </div>
@@ -696,6 +699,7 @@ function ToolActivityRow({
         <p className="ml-7 mt-1 break-words text-xs text-red-500">{getToolDisplayError(tool)}</p>
       )}
       <AgentPlanDetails tool={tool} />
+      <RequirementsToolCard tool={tool} />
     </div>
   );
 }

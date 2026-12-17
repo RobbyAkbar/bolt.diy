@@ -222,6 +222,15 @@ describe('project session', () => {
     expect(sendBlock('build')).toBeNull();
   });
 
+  it('sendBlock: an interview needs the lease like a build; discuss does not', async () => {
+    const { enterProject, sendBlock, currentProject } = await load();
+    await enterProject('p1');
+    currentProject.set({ ...currentProject.get()!, held: false });
+
+    expect(sendBlock('interview')).toBe('project.readonly.send');
+    expect(sendBlock('discuss')).toBeNull();
+  });
+
   it('startEditing acquires and reloads; a refusal toasts the holder and does not reload', async () => {
     const { enterProject, startEditing, page } = await load();
     await enterProject('p1');

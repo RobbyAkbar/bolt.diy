@@ -19,6 +19,8 @@ import { ColorSchemeDialog } from '~/components/ui/ColorSchemeDialog';
 import { IconButton } from '~/components/ui/IconButton';
 import { ExpoQrModal } from '~/components/workbench/ExpoQrModal';
 import type { ElementInfo } from '~/components/workbench/Inspector';
+import type { ChatMode } from '~/lib/common/chat-mode';
+import { t } from '~/lib/i18n';
 import { isGitHubConnected } from '~/lib/stores/githubConnection';
 import { isGitLabConnected } from '~/lib/stores/gitlabConnection';
 import { modelControls, useLlmPolicy } from '~/lib/stores/llmPolicy';
@@ -72,8 +74,8 @@ interface ChatBoxProps {
   handleStop?: (() => void) | undefined;
   enhancingPrompt?: boolean | undefined;
   enhancePrompt?: (() => void) | undefined;
-  chatMode?: 'discuss' | 'build';
-  setChatMode?: (mode: 'discuss' | 'build') => void;
+  chatMode?: ChatMode;
+  setChatMode?: (mode: ChatMode) => void;
   agentMode?: boolean;
   setAgentMode?: (enabled: boolean) => void;
   designScheme?: DesignScheme;
@@ -352,7 +354,13 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
             minHeight: props.TEXTAREA_MIN_HEIGHT,
             maxHeight: props.TEXTAREA_MAX_HEIGHT,
           }}
-          placeholder={props.chatMode === 'build' ? 'How can RakIT help you today?' : 'What would you like to discuss?'}
+          placeholder={
+            props.chatMode === 'interview'
+              ? t('chat.mode.interviewHint')
+              : props.chatMode === 'build'
+                ? 'How can RakIT help you today?'
+                : 'What would you like to discuss?'
+          }
           translate="no"
         />
         <ClientOnly>
@@ -424,17 +432,28 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               <DropdownMenu.Trigger asChild>
                 <button
                   type="button"
-                  title={props.chatMode === 'discuss' ? 'Discuss Mode' : 'Agent Mode'}
+                  title={
+                    props.chatMode === 'interview'
+                      ? t('chat.mode.interview')
+                      : props.chatMode === 'discuss'
+                        ? 'Discuss Mode'
+                        : 'Agent Mode'
+                  }
                   className={classNames(
                     'transition-all flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-xs',
-                    props.chatMode === 'discuss'
+                    props.chatMode === 'discuss' || props.chatMode === 'interview'
                       ? 'bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent'
                       : props.agentMode
                         ? 'bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent'
                         : 'bg-bolt-elements-item-backgroundDefault text-bolt-elements-item-contentDefault hover:bg-bolt-elements-item-backgroundActive',
                   )}
                 >
-                  {props.chatMode === 'discuss' ? (
+                  {props.chatMode === 'interview' ? (
+                    <>
+                      <div className="i-ph:clipboard-text text-lg" />
+                      <span>{t('chat.mode.interview')}</span>
+                    </>
+                  ) : props.chatMode === 'discuss' ? (
                     <>
                       <div className="i-ph:chats text-lg" />
                       <span>Discuss</span>
@@ -500,6 +519,25 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                       <span className="text-xs text-bolt-elements-textSecondary">
                         {props.chatStarted ? 'Chat without tools' : 'Available after your first message'}
                       </span>
+                    </div>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item
+                    className={classNames(
+                      'flex items-center gap-2 px-3 py-2 rounded-md text-sm cursor-pointer',
+                      'text-bolt-elements-textPrimary',
+                      'hover:bg-bolt-elements-item-backgroundActive',
+                      'focus:outline-none',
+                      props.chatMode === 'interview' && 'bg-bolt-elements-item-backgroundAccent',
+                    )}
+                    onSelect={() => {
+                      props.setChatMode?.('interview');
+                      props.setAgentMode?.(false);
+                    }}
+                  >
+                    <div className="i-ph:clipboard-text text-lg" />
+                    <div className="flex flex-col">
+                      <span>{t('chat.mode.interview')}</span>
+                      <span className="text-xs text-bolt-elements-textSecondary">{t('chat.mode.interviewHint')}</span>
                     </div>
                   </DropdownMenu.Item>
                 </DropdownMenu.Content>
