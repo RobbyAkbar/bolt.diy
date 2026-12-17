@@ -5,4 +5,5 @@ export const ADMIN_NAV: { to: string; label: string }[] = [
   { to: '/admin/usage', label: 'admin.nav.usage' },
   { to: '/admin/models', label: 'admin.nav.models' },
   { to: '/admin/network', label: 'admin.nav.network' },
+  { to: '/admin/rules', label: 'admin.nav.rules' },
 ];

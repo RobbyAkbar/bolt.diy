@@ -13,3 +13,14 @@ export async function loadOrgRules(context: UsageContext): Promise<string | null
 
   return typeof value === 'string' && value.trim() ? value : null;
 }
+
+export const TEMPLATES_KEY = 'templates';
+
+export type RulesSettings = { rules: string; publicStarters: boolean };
+
+export async function getRulesSettings(db: D1Database): Promise<RulesSettings> {
+  const rules = await getOrgSetting<unknown>(db, ORG_RULES_KEY);
+  const templates = await getOrgSetting<{ publicStarters?: unknown }>(db, TEMPLATES_KEY);
+
+  return { rules: typeof rules === 'string' ? rules : '', publicStarters: templates?.publicStarters === true };
+}

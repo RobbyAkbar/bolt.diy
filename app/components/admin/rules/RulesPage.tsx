@@ -1,0 +1,96 @@
+import { useEffect, useState } from 'react';
+import { RULES_LIMITS, utf8Bytes } from '~/lib/common/project-context';
+import { t } from '~/lib/i18n';
+
+type Settings = { rules: string; publicStarters: boolean };
+
+export function RulesPage() {
+  const [saved, setSaved] = useState<Settings | null>(null);
+  const [rules, setRules] = useState('');
+  const [publicStarters, setPublicStarters] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  const apply = (s: Settings) => {
+    setSaved(s);
+    setRules(s.rules);
+    setPublicStarters(s.publicStarters);
+  };
+
+  useEffect(() => {
+    void (async () => {
+      const res = await fetch('/api/admin/rules');
+      const body = (await res.json().catch(() => ({}))) as Settings & { error?: string };
+
+      if (res.ok) {
+        apply(body);
+      } else {
+        setFailure(t('admin.error', { error: body.error ?? res.statusText }));
+      }
+    })();
+  }, []);
+
+  const bytes = utf8Bytes(rules);
+  const tooLarge = bytes > RULES_LIMITS.ORG_BYTES;
+  const dirty = !!saved && (rules !== saved.rules || publicStarters !== saved.publicStarters);
+
+  async function save() {
+    setMessage(null);
+    setFailure(null);
+
+    const next = { rules, publicStarters };
+
+    const res = await fetch('/api/admin/rules', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(next),
+    });
+
+    if (res.ok) {
+      setSaved(next);
+      setMessage(t('admin.rules.saved'));
+    } else {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      setFailure(t('admin.error', { error: body.error ?? res.statusText }));
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <h1 className="text-2xl font-semibold">{t('admin.rules.title')}</h1>
+      <p className="text-sm">{t('admin.rules.help')}</p>
+      <textarea
+        className="w-full rounded border p-2 font-mono text-sm"
+        rows={20}
+        value={rules}
+        onChange={(e) => setRules(e.target.value)}
+      />
+      <p className="text-sm">{t('admin.rules.bytes', { n: bytes })}</p>
+      {tooLarge && (
+        <p role="alert" className="text-sm">
+          {t('admin.rules.tooLarge')}
+        </p>
+      )}
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={publicStarters} onChange={(e) => setPublicStarters(e.target.checked)} />
+        {t('admin.rules.publicStarters')}
+      </label>
+      {failure && (
+        <p role="alert" className="text-sm">
+          {failure}
+        </p>
+      )}
+      {message && <p className="text-sm">{message}</p>}
+      <div>
+        <button
+          type="button"
+          className="rounded border px-3 py-1"
+          disabled={!dirty || tooLarge}
+          onClick={() => void save()}
+        >
+          {t('admin.rules.save')}
+        </button>
+      </div>
+    </div>
+  );
+}
