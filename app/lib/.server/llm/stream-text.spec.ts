@@ -75,3 +75,22 @@ describe('pinned model', () => {
     expect(spy.mock.calls[0][0].model).toBe('corp-coder');
   });
 });
+
+describe('rules', () => {
+  it.each(['build', 'discuss'] as const)('rules reach the system prompt in %s mode', async (chatMode) => {
+    const { model } = mockProvider('OpenAILike');
+
+    const result = await streamText({
+      provider: 'OpenAILike',
+      model: 'corp-coder',
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
+      modelInfo: { name: 'corp-coder', label: 'corp-coder', provider: 'OpenAILike', maxTokenAllowed: 32768 },
+      chatMode,
+      rules: '<company_rules>\nATURAN-UJI\n</company_rules>',
+    });
+    await Array.fromAsync(toUIMessageStream({ stream: result.stream }));
+
+    const system = model.doStreamCalls[0].prompt.find((m) => m.role === 'system')!;
+    expect(JSON.stringify(system.content)).toContain('ATURAN-UJI');
+  });
+});

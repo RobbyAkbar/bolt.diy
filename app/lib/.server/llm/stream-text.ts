@@ -94,6 +94,7 @@ export async function streamText(props: {
   summary?: string;
   messageSliceId?: number;
   chatMode?: 'discuss' | 'build';
+  rules?: string;
   agentMode?: boolean;
   designScheme?: DesignScheme;
   runtime?: 'webcontainer' | 'remote';
@@ -366,6 +367,7 @@ export async function streamText(props: {
     model: onToolCallRetry ? withAgentToolCallRecovery(boundedModel, onToolCallRetry) : boundedModel,
     system: [
       applyRuntimeEnvironment(chatMode === 'build' ? systemPrompt : discussPrompt(), runtime),
+      props.rules,
       additionalSystemInstructions,
     ]
       .filter((instruction): instruction is string => typeof instruction === 'string' && instruction.length > 0)

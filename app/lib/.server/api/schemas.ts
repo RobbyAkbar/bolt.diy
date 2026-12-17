@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ValidationError } from './errors';
 import type { FileMap } from '~/lib/.server/llm/constants';
 import type { Messages } from '~/lib/.server/llm/stream-text';
+import { RULES_LIMITS, utf8Bytes } from '~/lib/common/project-context';
 import type { DesignScheme } from '~/types/design-scheme';
 import type { ProviderInfo } from '~/types/model';
 
@@ -162,6 +163,14 @@ export const chatRequestSchema = z
     maxLLMSteps: z.number().int().min(1).max(REQUEST_LIMITS.MAX_LLM_STEPS).optional(),
     webSearchEnabled: z.boolean().optional(),
     projectId: z.string().max(64).optional(),
+    projectContext: z
+      .object({
+        rules: z
+          .string()
+          .refine((s) => utf8Bytes(s) <= RULES_LIMITS.PROJECT_BYTES, '.rakit/rules.md exceeds 16 KB')
+          .optional(),
+      })
+      .optional(),
     connectorEnabled: z
       .object({
         github: z.boolean().optional(),

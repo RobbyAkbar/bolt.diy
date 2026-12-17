@@ -55,7 +55,9 @@ const getGitHubRepoContent = async (
     const response = await fetch(`/api/github-template?repo=${encodeURIComponent(repoName)}`, { signal });
 
     if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
+      const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
+
+      throw new Error(typeof body?.error === 'string' ? body.error : `HTTP error! status: ${response.status}`);
     }
 
     // Our API will return the files in the format we need

@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import { getRequestPolicy, POLICY_MESSAGES } from '~/lib/.server/org/model-policy';
+import { publicStartersAllowed } from '~/lib/.server/org/rules';
 import { STARTER_TEMPLATES } from '~/utils/constants';
 
 function decodeTextFile(bytes: Uint8Array): string | null {
@@ -311,6 +312,10 @@ export async function loader({ request, context }: { request: Request; context: 
 
   if (policy?.snapshot.policy.noEgress) {
     return Response.json({ error: POLICY_MESSAGES.templatesOff }, { status: 403 });
+  }
+
+  if (policy && !(await publicStartersAllowed(policy.env.db, policy.snapshot.policy))) {
+    return Response.json({ error: POLICY_MESSAGES.startersHidden }, { status: 403 });
   }
 
   try {

@@ -1,6 +1,9 @@
 import JSZip from 'jszip';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loader } from './api.github-template';
+import { asRole, createOrgTestEnv, seedOrgLlm } from '~/lib/.server/org/llm-test-kit';
+import { POLICY_MESSAGES } from '~/lib/.server/org/model-policy';
+import { setOrgSetting } from '~/lib/.server/org/settings';
 import { STARTER_TEMPLATES } from '~/utils/constants';
 
 describe('GitHub template loader', () => {
@@ -64,5 +67,52 @@ describe('GitHub template loader', () => {
 
     expect(res.status).not.toBe(403);
     expect(fetchMock).toHaveBeenCalled();
+  });
+
+  describe('org mode public starters switch', () => {
+    const repo = STARTER_TEMPLATES[0].githubRepo;
+
+    const req = () =>
+      new Request(`http://localhost/api/github-template?repo=${encodeURIComponent(repo)}`, {
+        headers: asRole('developer'),
+      });
+
+    it('org mode without the switch: a catalog starter is refused with 403 and no outbound fetch', async () => {
+      const fetchMock = vi.fn<typeof fetch>();
+      vi.stubGlobal('fetch', fetchMock);
+
+      const kit = createOrgTestEnv();
+      await seedOrgLlm(kit.db);
+
+      const res = await loader({ request: req(), context: kit.context });
+
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as any).error).toBe(POLICY_MESSAGES.startersHidden);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('org mode with the switch on: the starter is served', async () => {
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 404 }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      const kit = createOrgTestEnv();
+      await seedOrgLlm(kit.db);
+      await setOrgSetting(kit.db, 'templates', { publicStarters: true }, 'root');
+
+      const res = await loader({ request: req(), context: kit.context });
+
+      expect(((await res.json()) as any).error).not.toBe(POLICY_MESSAGES.startersHidden);
+      expect(fetchMock).toHaveBeenCalled();
+    });
+
+    it('without server mode the starter is still served', async () => {
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 404 }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      const res = await loader({ request: req(), context: {} });
+
+      expect(((await res.json()) as any).error).not.toBe(POLICY_MESSAGES.startersHidden);
+      expect(fetchMock).toHaveBeenCalled();
+    });
   });
 });

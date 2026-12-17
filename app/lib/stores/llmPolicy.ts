@@ -11,6 +11,7 @@ export type ClientLlmPolicy = {
   mode: 'org' | 'byok';
   noEgress: boolean;
   webTools: boolean;
+  starters: boolean;
   selectable: boolean;
   defaults: Partial<Record<'agent' | 'chat' | 'utility' | 'review', ModelRef>>;
   models: Array<ModelRef & { label: string | null; tier: 'A' | 'B' | 'C'; contextWindow: number | null }>;
