@@ -10,6 +10,7 @@ export function RulesPage() {
   const [publicStarters, setPublicStarters] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const apply = (s: Settings) => {
     setSaved(s);
@@ -19,13 +20,17 @@ export function RulesPage() {
 
   useEffect(() => {
     void (async () => {
-      const res = await fetch('/api/admin/rules');
-      const body = (await res.json().catch(() => ({}))) as Settings & { error?: string };
+      try {
+        const res = await fetch('/api/admin/rules');
+        const body = (await res.json().catch(() => ({}))) as Settings & { error?: string };
 
-      if (res.ok) {
-        apply(body);
-      } else {
-        setFailure(t('admin.error', { error: body.error ?? res.statusText }));
+        if (res.ok) {
+          apply(body);
+        } else {
+          setFailure(t('admin.error', { error: body.error ?? res.statusText }));
+        }
+      } catch (e) {
+        setFailure(t('admin.error', { error: String(e) }));
       }
     })();
   }, []);
@@ -37,21 +42,28 @@ export function RulesPage() {
   async function save() {
     setMessage(null);
     setFailure(null);
+    setSaving(true);
 
     const next = { rules, publicStarters };
 
-    const res = await fetch('/api/admin/rules', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(next),
-    });
+    try {
+      const res = await fetch('/api/admin/rules', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(next),
+      });
 
-    if (res.ok) {
-      setSaved(next);
-      setMessage(t('admin.rules.saved'));
-    } else {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      setFailure(t('admin.error', { error: body.error ?? res.statusText }));
+      if (res.ok) {
+        setSaved(next);
+        setMessage(t('admin.rules.saved'));
+      } else {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setFailure(t('admin.error', { error: body.error ?? res.statusText }));
+      }
+    } catch (e) {
+      setFailure(t('admin.error', { error: String(e) }));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -85,7 +97,7 @@ export function RulesPage() {
         <button
           type="button"
           className="rounded border px-3 py-1"
-          disabled={!dirty || tooLarge}
+          disabled={!dirty || tooLarge || saving}
           onClick={() => void save()}
         >
           {t('admin.rules.save')}

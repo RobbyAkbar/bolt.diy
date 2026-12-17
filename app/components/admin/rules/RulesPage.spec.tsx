@@ -42,4 +42,48 @@ describe('RulesPage', () => {
     expect(put[0]).toBe('/api/admin/rules');
     expect(JSON.parse(put[1].body)).toEqual({ rules: 'Pakai TypeScript.', publicStarters: true });
   });
+
+  it('shows the error when the initial GET rejects', async () => {
+    fetchMock.mockImplementation(async () => {
+      throw new Error('offline');
+    });
+    render(<RulesPage />);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('offline');
+  });
+
+  it('shows the error when the PUT rejects', async () => {
+    render(<RulesPage />);
+
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'x' } });
+    fetchMock.mockImplementation(async () => {
+      throw new Error('offline');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('offline');
+  });
+
+  it('disables Save while a PUT is pending, so a second click sends no second PUT', async () => {
+    render(<RulesPage />);
+
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'x' } });
+
+    let release!: () => void;
+    fetchMock.mockImplementation(
+      () => new Promise<Response>((resolve) => (release = () => resolve(new Response('{"ok":true}', { status: 200 })))),
+    );
+
+    const button = screen.getByRole('button', { name: 'Simpan' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    await waitFor(() => expect(button).toHaveProperty('disabled', true));
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
+
+    release();
+    await waitFor(() => expect(screen.getByText('Tersimpan.')).toBeTruthy());
+  });
 });
