@@ -343,6 +343,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           agentLoopEnabled,
           starterBuild.status !== 'inactive',
           [...Object.keys(mcpTools), ...Object.keys(projectTools), ...Object.keys(pluginTools)],
+          body.projectContext?.requirements,
         );
 
         const agentTools = agentProgress.status !== 'inactive' ? agentLoop.tools : {};

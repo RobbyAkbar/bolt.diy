@@ -21,6 +21,7 @@ export interface AgentPlan {
   steps: string[];
   criteria: Array<{ id: string; description: string }>;
   requiresPreview: boolean;
+  requirements?: string[];
 }
 
 export function isAgentPlan(value: unknown): value is AgentPlan {
@@ -39,7 +40,9 @@ export function isAgentPlan(value: unknown): value is AgentPlan {
     plan.criteria.every(
       (criterion) => typeof criterion?.id === 'string' && typeof criterion.description === 'string',
     ) &&
-    typeof plan.requiresPreview === 'boolean'
+    typeof plan.requiresPreview === 'boolean' &&
+    (plan.requirements === undefined ||
+      (Array.isArray(plan.requirements) && plan.requirements.every((id) => typeof id === 'string')))
   );
 }
 
