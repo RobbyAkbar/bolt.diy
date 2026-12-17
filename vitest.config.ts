@@ -40,6 +40,7 @@ const DOM_TESTS = [
   'app/components/chat/BaseChat.spec.tsx',
   'app/components/chat/Chat.spec.tsx',
   'app/components/chat/RequirementsSummaryCard.spec.tsx',
+  'app/components/workbench/requirements/RequirementsPanel.spec.tsx',
   'app/components/admin/llm/LlmPolicyPage.spec.tsx',
   'app/components/admin/network/EgressPage.spec.tsx',
   'app/components/admin/rules/RulesPage.spec.tsx',
