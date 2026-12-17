@@ -5,7 +5,9 @@ After=firewalld.service docker.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/bolt-vm-firewall
+# Clean environment: nothing but this unit can set BOLT_FIREWALL_DRY_RUN, EGRESS_RULES, FIREWALLD_SYNC, RAKIT_EGRESS_*
+# or PATH. egress-rules.sh reads /etc/rakit/egress.env itself. No RemainAfterExit: the timer must re-run the unit.
+ExecStart=/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/bolt-vm-firewall
 
 [Install]
 WantedBy=multi-user.target

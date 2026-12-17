@@ -25,6 +25,7 @@ UID_N=$(id -u "$USER_NAME")
 RUNTIME_DIR=/run/user/$UID_N
 
 # Firewall first, so the daemon never runs without it.
+install -m 0755 "$HERE/egress-rules.sh" /usr/local/sbin/egress-rules
 install -m 0755 "$HERE/bolt-sandbox-firewall.sh" /usr/local/sbin/bolt-sandbox-firewall
 sed -e "s/@UID@/$UID_N/g" -e "s/@USER@/$USER_NAME/g" "$HERE/bolt-sandbox-firewall.service" > "/etc/systemd/system/$FW.service"
 sed "s/@USER@/$USER_NAME/g" "$HERE/bolt-sandbox-firewall.timer" > "/etc/systemd/system/$FW.timer"

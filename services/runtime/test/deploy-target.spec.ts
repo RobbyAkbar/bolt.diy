@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DeployTarget } from '../src/deploy-target.js';
 
 /** Just enough of a Docker client for `deploy()` to reach the build. */
-function fakeDocker() {
+function fakeDocker(seen: { build?: any; container?: any } = {}) {
   return {
     getContainer: () => ({ inspect: async () => ({ State: { Running: true } }) }),
     modem: {
@@ -16,7 +16,8 @@ function fakeDocker() {
     },
 
     // Like the daemon: consumes the context, and answers "aborted" when the upload breaks off.
-    buildImage: async (context: Readable) => {
+    buildImage: async (context: Readable, opts?: unknown) => {
+      seen.build = opts;
       const progress = new PassThrough();
       context.on('error', () => progress.end(JSON.stringify({ error: 'aborted' })));
       context.on('end', () => progress.end(JSON.stringify({ aux: { ID: 'sha256:x' } })));
@@ -45,5 +46,35 @@ describe('DeployTarget build context limit', () => {
 
     expect((error as Error).message).toMatch(/larger than 200 MiB/);
     expect((error as Error).message).toMatch(/\.dockerignore/);
+  });
+
+  it('passes the proxy env to the build and to the app container, the app’s own values winning elsewhere', async () => {
+    const seen: { build?: any; container?: any } = {};
+    const docker = {
+      ...fakeDocker(seen),
+      createNetwork: async () => undefined,
+      getNetwork: () => ({ connect: async () => undefined }),
+      listContainers: async () => [],
+      createContainer: async (cfg: unknown) => {
+        seen.container = cfg;
+        throw new Error('stop here');
+      },
+    };
+
+    const target = new DeployTarget(docker as never, { env: { HTTPS_PROXY: 'http://10.0.0.9:3128' } });
+
+    await target
+      .deploy({
+        name: 'todo',
+        owner: 'robby',
+        context: Readable.from([Buffer.from('x')]),
+        env: { FOO: 'bar', HTTPS_PROXY: 'x' },
+      })
+      .catch(() => undefined);
+
+    expect(seen.build.buildargs).toEqual({ HTTPS_PROXY: 'http://10.0.0.9:3128' });
+    expect(seen.container.Env).toContain('HTTPS_PROXY=http://10.0.0.9:3128');
+    expect(seen.container.Env).toContain('FOO=bar');
+    expect(seen.container.Env).not.toContain('HTTPS_PROXY=x');
   });
 });

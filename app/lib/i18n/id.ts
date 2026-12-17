@@ -161,4 +161,20 @@ export const id: Record<string, string> = {
   'project.takeover': 'Ambil alih',
   'project.takeover.confirm': 'Ambil alih dari {name}? Pekerjaan {name} yang sedang berjalan akan berhenti.',
   'project.startEditing': 'Mulai mengedit',
+  'admin.nav.network': 'Jaringan',
+  'admin.egress.title': 'Akses jaringan sandbox',
+  'admin.egress.internet.on': 'Internet: terbuka',
+  'admin.egress.internet.off': 'Internet: tertutup',
+  'admin.egress.internet.proxy': 'Internet: hanya lewat proxy {url}',
+  'admin.egress.step.1': 'Tolak server RakIT sendiri',
+  'admin.egress.step.2': 'Izinkan DNS',
+  'admin.egress.step.3': 'Izinkan resource internal',
+  'admin.egress.step.4': 'Tolak jaringan privat lain dan metadata cloud',
+  'admin.egress.step.5': 'Internet',
+  'admin.egress.howToChange':
+    'Diatur di /etc/rakit/egress.env di server; jalankan verify-sandbox-host.sh untuk membuktikan aturan terpasang.',
+  'admin.egress.invalid':
+    'Konfigurasi egress tidak sah — sandbox tidak punya akses jaringan sampai diperbaiki: {error}',
+  'admin.egress.rule': 'Aturan',
+  'admin.egress.detail': 'Rincian',
 };

@@ -110,9 +110,12 @@ const tail = (text: string) => text.split('\n').filter(Boolean).slice(-LOG_LINES
 export class DeployTarget {
   #docker: Docker;
   #portTimeoutMs: number;
+  #env: Record<string, string>;
 
-  constructor(docker: Docker, opts: { portTimeoutMs?: number } = {}) {
+  /** `env`: egress proxy variables, given to every build (as build args) and every app container. */
+  constructor(docker: Docker, opts: { portTimeoutMs?: number; env?: Record<string, string> } = {}) {
     this.#docker = docker;
+    this.#env = opts.env ?? {};
     this.#portTimeoutMs = opts.portTimeoutMs ?? 60_000;
   }
 
@@ -135,7 +138,7 @@ export class DeployTarget {
     const pack = tar.pack();
     pack.entry({ name: 'Dockerfile' }, 'FROM alpine:3.20\nRUN apk add --no-cache socat');
     pack.finalize();
-    await this.#build(EDGE_IMAGE, pack, {});
+    await this.#build(EDGE_IMAGE, pack, {}, this.#env);
 
     await this.#docker.createContainer({
       name: EDGE,
@@ -161,7 +164,7 @@ export class DeployTarget {
     const image = `${base(name)}:${createdAt}`;
 
     await this.ensureEdge();
-    await this.#build(image, spec.context, { 'bolt.app': name });
+    await this.#build(image, spec.context, { 'bolt.app': name }, this.#env);
 
     try {
       await this.#docker.createNetwork({ Name: base(name), Driver: 'bridge', Labels: { 'bolt.app': name } });
@@ -185,8 +188,8 @@ export class DeployTarget {
       throw error;
     }
 
-    // bolt's own variables win over the project's .env.
-    const env = { ...spec.env, DATA_DIR: '/data', ...dbEnv };
+    // bolt's own variables (proxy included) win over the project's .env.
+    const env = { ...spec.env, ...this.#env, DATA_DIR: '/data', ...dbEnv };
 
     const candidate = await this.#docker.createContainer({
       name: `${base(name)}-${createdAt}`,
@@ -457,7 +460,12 @@ export class DeployTarget {
     }
   }
 
-  async #build(tag: string, context: NodeJS.ReadableStream, labels: Record<string, string>) {
+  async #build(
+    tag: string,
+    context: NodeJS.ReadableStream,
+    labels: Record<string, string>,
+    buildargs: Record<string, string>,
+  ) {
     let size = 0;
     const tooLarge = new DeployError(
       'The build context is larger than 200 MiB. Leave build output and dependencies out with .dockerignore ' +
@@ -487,6 +495,7 @@ export class DeployTarget {
       stream = await this.#docker.buildImage(context.pipe(limited), {
         t: tag,
         labels,
+        ...(Object.keys(buildargs).length ? { buildargs } : {}),
         forcerm: true,
         version: 2,
         session: session.id,
