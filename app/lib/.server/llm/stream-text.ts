@@ -8,6 +8,7 @@ import { toSafeStreamErrorMessage } from '~/lib/.server/api/errors';
 import type { ChatMode } from '~/lib/common/chat-mode';
 import { PromptLibrary } from '~/lib/common/prompt-library';
 import { discussPrompt } from '~/lib/common/prompts/discuss-prompt';
+import { interviewPrompt } from '~/lib/common/prompts/interview-prompt';
 import { getSystemPrompt } from '~/lib/common/prompts/prompts';
 import { applyRuntimeEnvironment } from '~/lib/common/prompts/runtime-environment';
 import { LLMManager } from '~/lib/modules/llm/manager';
@@ -95,7 +96,7 @@ export async function streamText(props: {
   summary?: string;
   messageSliceId?: number;
   chatMode?: ChatMode;
-  rules?: string;
+  contextPrompt?: string;
   agentMode?: boolean;
   designScheme?: DesignScheme;
   runtime?: 'webcontainer' | 'remote';
@@ -367,8 +368,11 @@ export async function streamText(props: {
   const streamParams = {
     model: onToolCallRetry ? withAgentToolCallRecovery(boundedModel, onToolCallRetry) : boundedModel,
     system: [
-      applyRuntimeEnvironment(chatMode === 'build' ? systemPrompt : discussPrompt(), runtime),
-      props.rules,
+      applyRuntimeEnvironment(
+        chatMode === 'build' ? systemPrompt : chatMode === 'interview' ? interviewPrompt() : discussPrompt(),
+        runtime,
+      ),
+      props.contextPrompt,
       additionalSystemInstructions,
     ]
       .filter((instruction): instruction is string => typeof instruction === 'string' && instruction.length > 0)

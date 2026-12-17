@@ -76,8 +76,8 @@ describe('pinned model', () => {
   });
 });
 
-describe('rules', () => {
-  it.each(['build', 'discuss'] as const)('rules reach the system prompt in %s mode', async (chatMode) => {
+describe('context prompt and chat mode', () => {
+  const run = async (extra: Record<string, unknown>) => {
     const { model } = mockProvider('OpenAILike');
 
     const result = await streamText({
@@ -85,12 +85,28 @@ describe('rules', () => {
       model: 'corp-coder',
       messages: [{ role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
       modelInfo: { name: 'corp-coder', label: 'corp-coder', provider: 'OpenAILike', maxTokenAllowed: 32768 },
-      chatMode,
-      rules: '<company_rules>\nATURAN-UJI\n</company_rules>',
+      ...extra,
     });
     await Array.fromAsync(toUIMessageStream({ stream: result.stream }));
 
-    const system = model.doStreamCalls[0].prompt.find((m) => m.role === 'system')!;
-    expect(JSON.stringify(system.content)).toContain('ATURAN-UJI');
+    return JSON.stringify(model.doStreamCalls[0].prompt.find((m) => m.role === 'system')!.content);
+  };
+
+  it.each(['build', 'discuss', 'interview'] as const)(
+    'contextPrompt reaches the system prompt in %s mode',
+    async (chatMode) => {
+      expect(await run({ chatMode, contextPrompt: '<company_rules>\nATURAN-UJI\n</company_rules>' })).toContain(
+        'ATURAN-UJI',
+      );
+    },
+  );
+
+  it('interview mode uses the interviewer prompt, not the build prompt', async () => {
+    const system = await run({ chatMode: 'interview' });
+    const build = await run({ chatMode: 'build' });
+    expect(system).toContain('requirements interviewer');
+    expect(build).not.toContain('requirements interviewer');
+    expect(system).not.toBe(build);
+    expect(system).not.toContain('boltArtifact');
   });
 });
