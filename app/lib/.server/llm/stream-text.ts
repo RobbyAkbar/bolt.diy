@@ -5,6 +5,7 @@ import { prepareModelMessages, withoutReplayedReasoning } from './model-messages
 import { withDevelopmentCommentaryWorkstyle } from './prompt-workstyle';
 import { createFilesContext, extractPropertiesFromMessage } from './utils';
 import { toSafeStreamErrorMessage } from '~/lib/.server/api/errors';
+import type { ChatMode } from '~/lib/common/chat-mode';
 import { PromptLibrary } from '~/lib/common/prompt-library';
 import { discussPrompt } from '~/lib/common/prompts/discuss-prompt';
 import { getSystemPrompt } from '~/lib/common/prompts/prompts';
@@ -93,7 +94,7 @@ export async function streamText(props: {
   contextFiles?: FileMap;
   summary?: string;
   messageSliceId?: number;
-  chatMode?: 'discuss' | 'build';
+  chatMode?: ChatMode;
   rules?: string;
   agentMode?: boolean;
   designScheme?: DesignScheme;

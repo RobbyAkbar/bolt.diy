@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest';
+import {
+  agreeAll,
+  checkHumanEdit,
+  checkLimits,
+  markBuilt,
+  mergeModelUpdate,
+  parseRequirements,
+  requirementsSchema,
+  type RequirementItem,
+  type RequirementStatus,
+  type Requirements,
+} from './requirements';
+
+const item = (id: string, status: RequirementStatus = 'usulan'): RequirementItem => ({
+  id,
+  title: `Butir ${id}`,
+  story: 'Sebagai staf saya ingin … supaya …',
+  acceptance: ['Form menolak jumlah ≤ 0'],
+  priority: 'wajib' as const,
+  status,
+  origin: 'wawancara' as const,
+});
+const doc = (items: RequirementItem[]): Requirements => ({
+  version: 1,
+  summary: 'Gudang',
+  users: ['Staf gudang'],
+  items,
+  data: [],
+  screens: [],
+  outOfScope: [],
+  openQuestions: [],
+});
+
+describe('requirements', () => {
+  it('accepts the spec example shape and rejects duplicate or malformed ids', () => {
+    expect(requirementsSchema.safeParse(doc([item('K-1')])).success).toBe(true);
+    expect(requirementsSchema.safeParse(doc([item('K-1'), item('K-1')])).success).toBe(false);
+    expect(requirementsSchema.safeParse(doc([item('R-1')])).success).toBe(false);
+  });
+
+  it('enforces string, list and item limits', () => {
+    expect(requirementsSchema.safeParse(doc([{ ...item('K-1'), title: 'x'.repeat(121) }])).success).toBe(false);
+    expect(requirementsSchema.safeParse(doc([{ ...item('K-1'), acceptance: Array(11).fill('a') }])).success).toBe(
+      false,
+    );
+    expect(requirementsSchema.safeParse({ ...doc([]), users: Array(21).fill('a') }).success).toBe(false);
+    expect(
+      requirementsSchema.safeParse({ ...doc([]), screens: Array(31).fill({ name: 'a', purpose: 'b' }) }).success,
+    ).toBe(false);
+    expect(requirementsSchema.safeParse({ ...doc([]), version: 2 }).success).toBe(false);
+  });
+
+  it('parseRequirements reports broken JSON and schema errors instead of throwing', () => {
+    expect(parseRequirements('{').ok).toBe(false);
+    expect(parseRequirements(JSON.stringify({ version: 2 })).ok).toBe(false);
+    expect(parseRequirements(JSON.stringify(doc([item('K-1')]))).ok).toBe(true);
+  });
+
+  it('mergeModelUpdate keeps human statuses, forces new items to usulan, and keeps agreed items the model dropped', () => {
+    const current = doc([item('K-1', 'disepakati'), item('K-2', 'diterima'), item('K-3')]);
+    const proposed = doc([{ ...item('K-1', 'diterima'), title: 'Baru' }, item('K-4', 'dibangun')]);
+    const merged = mergeModelUpdate(current, proposed);
+    expect(merged.items.map((i) => [i.id, i.status])).toEqual([
+      ['K-1', 'disepakati'],
+      ['K-4', 'usulan'],
+      ['K-2', 'diterima'],
+    ]);
+    expect(merged.items[0].title).toBe('Baru');
+  });
+
+  it('mergeModelUpdate with no current file sets every item to usulan', () => {
+    expect(mergeModelUpdate(null, doc([item('K-1', 'dibangun')])).items[0].status).toBe('usulan');
+  });
+
+  it('agreeAll moves only usulan items to disepakati', () => {
+    expect(agreeAll(doc([item('K-1'), item('K-2', 'dibangun')])).items.map((i) => i.status)).toEqual([
+      'disepakati',
+      'dibangun',
+    ]);
+  });
+
+  it('markBuilt moves only disepakati to dibangun and reports no change when nothing moves', () => {
+    const r = markBuilt(doc([item('K-1', 'disepakati'), item('K-2', 'diterima')]), ['K-1', 'K-2', 'K-9']);
+    expect(r.doc.items.map((i) => i.status)).toEqual(['dibangun', 'diterima']);
+    expect(r.changed).toBe(true);
+    expect(markBuilt(r.doc, ['K-1']).changed).toBe(false);
+  });
+
+  it('checkHumanEdit lets only an owner (or a local chat) set diterima', () => {
+    const before = doc([item('K-1', 'dibangun')]);
+    const after = doc([item('K-1', 'diterima')]);
+    expect(checkHumanEdit(before, after, 'editor')).toBe('requirements.error.acceptOwnerOnly');
+    expect(checkHumanEdit(before, after, 'owner')).toBeNull();
+    expect(checkHumanEdit(before, after, null)).toBeNull();
+  });
+
+  it('checkLimits measures the serialized UTF-8 bytes', () => {
+    const big = doc([{ ...item('K-1'), story: 'é'.repeat(300) }]);
+    expect(checkLimits(big)).toBeNull();
+
+    const many = doc(
+      Array.from({ length: 40 }, (_, n) => ({
+        ...item(`K-${n + 1}`),
+        story: 'é'.repeat(300),
+        acceptance: Array(10).fill('é'.repeat(150)),
+      })),
+    );
+    expect(checkLimits(many)).toBe('requirements.error.tooLarge');
+  });
+});
