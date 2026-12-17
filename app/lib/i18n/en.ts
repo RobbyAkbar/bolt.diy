@@ -28,6 +28,8 @@ export const en: Record<string, string> = {
   'requirements.field.priority': 'Priority',
   'requirements.field.status': 'Status',
   'requirements.error.saveFailed': 'The requirements could not be saved.',
+  'requirements.error.invalid': 'A field is too long or has too many lines. Shorten it and save again.',
+  'requirements.error.readOnly': 'You can no longer edit these requirements.',
   'requirements.status.usulan': 'proposed',
   'requirements.status.disepakati': 'agreed',
   'requirements.status.dibangun': 'built',

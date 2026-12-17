@@ -7,6 +7,7 @@ import {
   REQUIREMENTS_PATH,
   checkHumanEdit,
   checkLimits,
+  parseRequirements,
   serializeRequirements,
   type RequirementItem,
   type Requirements,
@@ -35,6 +36,13 @@ const NEW_ITEM = (items: RequirementItem[]): RequirementItem => ({
   status: 'usulan',
   origin: 'masukan',
 });
+
+/** Same rule as chat: a viewer, or a project without the lease, only reads. Read live, not from render. */
+function mayEdit(): boolean {
+  const project = currentProject.get();
+
+  return project ? project.role !== 'viewer' && holdsLease() : true;
+}
 
 /** The tab beside the Code/Diff/Preview slider. */
 export function RequirementsTabButton({ selected }: { selected: boolean }) {
@@ -73,7 +81,7 @@ const List = ({ items }: { items: string[] }) =>
 
 export function RequirementsPanel() {
   const files = useStore(workbenchStore.files);
-  const project = useStore(currentProject);
+  useStore(currentProject); // re-render when the role or lease changes
 
   // `editing` holds the id of the item in its form; a new item has an id that is not in the document yet.
   const [editing, setEditing] = useState<RequirementItem | null>(null);
@@ -81,9 +89,7 @@ export function RequirementsPanel() {
 
   const { doc, error: broken } = readRequirements(files);
 
-  // Same rule as chat: a viewer, or a project without the lease, only reads.
-  const canEdit = project ? project.role !== 'viewer' && holdsLease() : true;
-  const role = project?.role === 'owner' ? 'owner' : project ? 'editor' : null;
+  const canEdit = mayEdit();
 
   if (broken) {
     return (
@@ -108,12 +114,21 @@ export function RequirementsPanel() {
       items: exists ? doc.items.map((i) => (i.id === item.id ? item : i)) : [...doc.items, item],
     };
 
-    const key = checkHumanEdit(doc, next, role) ?? checkLimits(next);
-
     const fail = (message: string) => {
       setError(message);
       toast.error(message);
     };
+
+    // The editor outlives a lost lease or role, so rights are re-read at save time.
+    if (!mayEdit()) {
+      fail(t('requirements.error.readOnly'));
+
+      return;
+    }
+
+    const current = currentProject.get();
+    const role = current?.role === 'owner' ? 'owner' : current ? 'editor' : null;
+    const key = checkHumanEdit(doc, next, role) ?? checkLimits(next);
 
     if (key) {
       fail(t(key, { max: `${REQUIREMENTS_LIMITS.BYTES / 1024} KB`, items: REQUIREMENTS_LIMITS.ITEMS }));
@@ -121,8 +136,17 @@ export function RequirementsPanel() {
       return;
     }
 
+    // Field caps live in the schema; a file the app would reject on the next read must never be written.
+    const content = serializeRequirements(next);
+
+    if (!parseRequirements(content).ok) {
+      fail(t('requirements.error.invalid'));
+
+      return;
+    }
+
     try {
-      await writeRequirements(serializeRequirements(next));
+      await writeRequirements(content);
     } catch {
       fail(t('requirements.error.saveFailed'));
 

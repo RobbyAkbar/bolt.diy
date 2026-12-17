@@ -39,11 +39,17 @@ export function RequirementItemEditor({ item, error, onSave, onCancel }: Props) 
     >
       <label className="text-xs text-bolt-elements-textSecondary">
         {t('requirements.field.title')}
-        <input className={FIELD} value={draft.title} onChange={(e) => set({ title: e.target.value })} />
+        <input className={FIELD} maxLength={120} value={draft.title} onChange={(e) => set({ title: e.target.value })} />
       </label>
       <label className="text-xs text-bolt-elements-textSecondary">
         {t('requirements.field.story')}
-        <textarea className={FIELD} rows={2} value={draft.story} onChange={(e) => set({ story: e.target.value })} />
+        <textarea
+          className={FIELD}
+          rows={2}
+          maxLength={600}
+          value={draft.story}
+          onChange={(e) => set({ story: e.target.value })}
+        />
       </label>
       <label className="text-xs text-bolt-elements-textSecondary">
         {t('requirements.field.acceptance')}

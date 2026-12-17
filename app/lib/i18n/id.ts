@@ -28,6 +28,9 @@ export const id: Record<string, string> = {
   'requirements.field.priority': 'Prioritas',
   'requirements.field.status': 'Status',
   'requirements.error.saveFailed': 'Kebutuhan tidak bisa disimpan.',
+  'requirements.error.invalid':
+    'Ada isian yang terlalu panjang atau terlalu banyak baris. Persingkat lalu simpan lagi.',
+  'requirements.error.readOnly': 'Anda tidak bisa lagi mengubah kebutuhan ini.',
   'requirements.status.usulan': 'usulan',
   'requirements.status.disepakati': 'disepakati',
   'requirements.status.dibangun': 'dibangun',

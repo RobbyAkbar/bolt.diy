@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RequirementsPanel, RequirementsTabButton } from './RequirementsPanel';
 import { REQUIREMENTS_PATH, type Requirements } from '~/lib/common/requirements';
@@ -182,6 +183,106 @@ describe('RequirementsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
 
     await waitFor(() => expect(mocks.write).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('RequirementsPanel failure paths', () => {
+  beforeEach(() => {
+    mocks.write.mockReset().mockResolvedValue(undefined);
+    mocks.toastError.mockReset();
+    requirementsEdited.set(false);
+    currentProject.set(undefined);
+    seed(JSON.stringify(doc));
+  });
+  afterEach(cleanup);
+
+  const openFirst = () => fireEvent.click(screen.getAllByRole('button', { name: 'Ubah' })[0]);
+
+  const refused = () => {
+    expect(mocks.write).not.toHaveBeenCalled();
+    expect(mocks.toastError).toHaveBeenCalled();
+    expect(requirementsEdited.get()).toBe(false);
+    expect(screen.getByLabelText('Status')).toBeTruthy();
+  };
+
+  it('refuses a document the schema would reject (title over 120)', async () => {
+    render(<RequirementsPanel />);
+    openFirst();
+
+    // the input maxLength is only a hint; fireEvent bypasses it
+    fireEvent.change(screen.getByLabelText('Judul'), { target: { value: 'x'.repeat(121) } });
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+
+    await screen.findByRole('alert');
+    refused();
+  });
+
+  it('refuses 11 criteria lines', async () => {
+    render(<RequirementsPanel />);
+    openFirst();
+    fireEvent.change(screen.getByLabelText(/^Kriteria/), {
+      target: { value: Array.from({ length: 11 }, (_, i) => `k${i}`).join('\n') },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+
+    await screen.findByRole('alert');
+    refused();
+  });
+
+  it('refuses a document over the item limit', async () => {
+    const items = Array.from({ length: 40 }, (_, i) => ({ ...doc.items[0], id: `K-${i + 1}` }));
+    seed(JSON.stringify({ ...doc, items }));
+    render(<RequirementsPanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'Tambah butir' }));
+    fireEvent.change(screen.getByLabelText('Judul'), { target: { value: 'Satu lagi' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+
+    await screen.findByRole('alert');
+    expect(mocks.write).not.toHaveBeenCalled();
+    expect(mocks.toastError).toHaveBeenCalled();
+    expect(requirementsEdited.get()).toBe(false);
+  });
+
+  it('keeps the form and the flag when the write rejects', async () => {
+    mocks.write.mockRejectedValue(new Error('disk'));
+    render(<RequirementsPanel />);
+    openFirst();
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+
+    await screen.findByRole('alert');
+    expect(mocks.write).toHaveBeenCalledTimes(1);
+    expect(mocks.toastError).toHaveBeenCalled();
+    expect(requirementsEdited.get()).toBe(false);
+    expect(screen.getByLabelText('Status')).toBeTruthy();
+  });
+
+  it('refuses a save after the lease is lost while the editor is open', async () => {
+    project('owner', true);
+    render(<RequirementsPanel />);
+    openFirst();
+    act(() => project('owner', false));
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+
+    await screen.findByRole('alert');
+    refused();
+  });
+
+  it('shows no Ubah buttons to a viewer', () => {
+    project('viewer', true);
+    render(<RequirementsPanel />);
+
+    expect(screen.queryByRole('button', { name: 'Ubah' })).toBeNull();
+  });
+
+  it('renders new items when the files change under a mounted panel', () => {
+    render(<RequirementsPanel />);
+    expect(screen.queryByText('Item baru')).toBeNull();
+
+    act(() =>
+      seed(JSON.stringify({ ...doc, items: [...doc.items, { ...doc.items[0], id: 'K-9', title: 'Item baru' }] })),
+    );
+
+    expect(screen.getByText('Item baru')).toBeTruthy();
   });
 });
 
