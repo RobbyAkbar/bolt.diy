@@ -18,12 +18,14 @@ import { getRecentChatStart, shouldOptimizeRequestContext } from '~/lib/.server/
 import { createSummary } from '~/lib/.server/llm/create-summary';
 import { repairBuildToolCall } from '~/lib/.server/llm/project-tool-input';
 import { getWebResearchInstructions } from '~/lib/.server/llm/prompt-web-tools';
+import { buildRulesPrompt } from '~/lib/.server/llm/rules-prompt';
 import { getFilePaths, selectContext } from '~/lib/.server/llm/select-context';
 import { streamText, type StreamingOptions } from '~/lib/.server/llm/stream-text';
 import { extractPropertiesFromMessage, hasModelMarker } from '~/lib/.server/llm/utils';
 import { authorizeLlm } from '~/lib/.server/org/model-policy';
+import { loadOrgRules } from '~/lib/.server/org/rules';
 import { checkedProjectId } from '~/lib/.server/projects/access';
-import { requireLlmUser } from '~/lib/.server/usage/identity';
+import { requireLlmUser, type UsageContext } from '~/lib/.server/usage/identity';
 import { isFinalChatSegment, trackUsage } from '~/lib/.server/usage/store';
 import { getAgentLoopProgress } from '~/lib/common/agentLoop';
 import { CONTINUE_PROMPT } from '~/lib/common/prompts/prompts';
@@ -106,6 +108,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   }
 
   const { apiKeys, providerSettings } = grant;
+  const rules = buildRulesPrompt(await loadOrgRules(context as unknown as UsageContext), body.projectContext);
 
   /*
    * SwitchableStream is no longer used: its .switches counter was the only
@@ -568,6 +571,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
               designScheme,
               summary,
               messageSliceId,
+              rules,
               ...grant.pin,
             });
 
@@ -611,6 +615,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           designScheme,
           summary,
           messageSliceId,
+          rules,
           ...grant.pin,
         });
 
