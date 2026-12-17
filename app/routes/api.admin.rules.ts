@@ -29,9 +29,10 @@ export async function action(args: ActionFunctionArgs) {
       return Response.json({ error: 'Company rules exceed 8 KB' }, { status: 400 });
     }
 
+    // Audit first: a failure between the writes must never leave changed rules without an audit row.
+    await audit(env, args.request, { action: 'rules.changed', detail: { bytes, publicStarters } });
     await setOrgSetting(env.db, ORG_RULES_KEY, rules.trimEnd(), env.userId);
     await setOrgSetting(env.db, TEMPLATES_KEY, { publicStarters }, env.userId);
-    await audit(env, args.request, { action: 'rules.changed', detail: { bytes, publicStarters } });
 
     return Response.json({ ok: true });
   });

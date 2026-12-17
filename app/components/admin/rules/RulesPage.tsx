@@ -77,10 +77,10 @@ export function RulesPage() {
         value={rules}
         onChange={(e) => setRules(e.target.value)}
       />
-      <p className="text-sm">{t('admin.rules.bytes', { n: bytes })}</p>
+      <p className="text-sm">{t('admin.rules.bytes', { n: bytes, max: RULES_LIMITS.ORG_BYTES })}</p>
       {tooLarge && (
         <p role="alert" className="text-sm">
-          {t('admin.rules.tooLarge')}
+          {t('admin.rules.tooLarge', { max: `${RULES_LIMITS.ORG_BYTES / 1024} KB` })}
         </p>
       )}
       <label className="flex items-center gap-2 text-sm">

@@ -1,6 +1,6 @@
 export const en: Record<string, string> = {
   'common.signOut': 'Sign out',
-  'chat.rules.tooLarge': '.rakit/rules.md is larger than 16 KB, so the AI ignores it. Shorten the file.',
+  'chat.rules.tooLarge': '.rakit/rules.md is larger than {max}, so the AI ignores it. Shorten the file.',
   'chat.enhanceFailed': 'Prompt enhancement failed',
   'common.admin': 'Admin',
   'admin.nav.users': 'Users',
@@ -181,8 +181,8 @@ export const en: Record<string, string> = {
   'admin.rules.title': 'Company rules for the AI',
   'admin.rules.help':
     'Added to every build and discuss conversation. This is guidance for the AI, not a security control.',
-  'admin.rules.bytes': '{n} / 8192 bytes',
-  'admin.rules.tooLarge': 'Over 8 KB — shorten it before saving.',
+  'admin.rules.bytes': '{n} / {max} bytes',
+  'admin.rules.tooLarge': 'Over {max} — shorten it before saving.',
   'admin.rules.publicStarters': 'Show public bolt.diy templates (org mode)',
   'admin.rules.save': 'Save',
   'admin.rules.saved': 'Saved.',

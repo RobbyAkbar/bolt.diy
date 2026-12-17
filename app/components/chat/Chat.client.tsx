@@ -13,7 +13,7 @@ import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/api
 import { removeSecureCookie, setSecureCookie } from '~/lib/api/secure-cookies';
 import { isServerAgentTool } from '~/lib/common/agentLoop';
 import { getChatRequestFiles } from '~/lib/common/chatRequestFiles';
-import { readProjectContext } from '~/lib/common/project-context';
+import { RULES_LIMITS, readProjectContext } from '~/lib/common/project-context';
 import { STARTER_BUILD_FLAG } from '~/lib/common/starterBuild';
 import { useMessageParser, usePromptEnhancer, useShortcuts } from '~/lib/hooks';
 import { useSettings } from '~/lib/hooks/useSettings';
@@ -319,7 +319,7 @@ export const ChatImpl = memo(
 
             if (oversize && !rulesWarnedRef.current) {
               rulesWarnedRef.current = true;
-              toast.warning(t('chat.rules.tooLarge'));
+              toast.warning(t('chat.rules.tooLarge', { max: `${RULES_LIMITS.PROJECT_BYTES / 1024} KB` }));
             }
 
             return {

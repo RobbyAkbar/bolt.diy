@@ -1,6 +1,6 @@
 export const id: Record<string, string> = {
   'common.signOut': 'Keluar',
-  'chat.rules.tooLarge': 'Berkas .rakit/rules.md lebih dari 16 KB, jadi tidak dipakai AI. Ringkas berkas itu.',
+  'chat.rules.tooLarge': 'Berkas .rakit/rules.md lebih dari {max}, jadi tidak dipakai AI. Ringkas berkas itu.',
   'chat.enhanceFailed': 'Gagal menyempurnakan prompt',
   'common.admin': 'Admin',
   'admin.nav.users': 'Pengguna',
@@ -182,8 +182,8 @@ export const id: Record<string, string> = {
   'admin.rules.title': 'Aturan perusahaan untuk AI',
   'admin.rules.help':
     'Ditambahkan ke setiap percakapan build dan discuss. Ini panduan untuk AI, bukan kontrol keamanan.',
-  'admin.rules.bytes': '{n} / 8192 byte',
-  'admin.rules.tooLarge': 'Melebihi 8 KB — ringkas sebelum menyimpan.',
+  'admin.rules.bytes': '{n} / {max} byte',
+  'admin.rules.tooLarge': 'Melebihi {max} — ringkas sebelum menyimpan.',
   'admin.rules.publicStarters': 'Tampilkan template publik bolt.diy (mode org)',
   'admin.rules.save': 'Simpan',
   'admin.rules.saved': 'Tersimpan.',

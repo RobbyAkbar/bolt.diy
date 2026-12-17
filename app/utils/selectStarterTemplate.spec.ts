@@ -31,6 +31,17 @@ describe('getTemplates', () => {
   });
 });
 
+describe('getTemplates errors', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('surfaces the server error message for a non-ok response', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(Response.json({ error: 'X' }, { status: 403 })));
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await expect(getTemplates('Vite React', 'T')).rejects.toThrow('X');
+  });
+});
+
 describe('selectStarterTemplate', () => {
   afterEach(() => vi.unstubAllGlobals());
 

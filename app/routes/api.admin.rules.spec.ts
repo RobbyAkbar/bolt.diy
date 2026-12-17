@@ -9,7 +9,7 @@ const { queryRoute } = createStaticHandler([{ path: '/api/admin/rules', loader, 
 let db: D1Database;
 let env: Record<string, unknown>;
 
-async function call(method: string, body?: unknown, user: string | null = 'robby') {
+async function call(method: string, body?: unknown, user: string | null = 'root') {
   const request = new Request('http://localhost/api/admin/rules', {
     method,
     headers: { 'Content-Type': 'application/json', ...(user ? { 'X-Auth-User': user } : {}) },
@@ -33,7 +33,7 @@ const lastAudit = (action: string) =>
 beforeEach(async () => {
   vi.stubEnv('AUTH_PROVIDER', '');
   db = createTestD1();
-  env = { AUTH_USER_HEADER: 'X-Auth-User', ADMIN_USERS: 'robby', USAGE_DB: db, HISTORY_BLOBS: {} as R2Bucket };
+  env = { AUTH_USER_HEADER: 'X-Auth-User', ADMIN_USERS: 'root', USAGE_DB: db, HISTORY_BLOBS: {} as R2Bucket };
 
   // provision a non-admin user
   await requireUser(new Request('http://x/', { headers: { 'X-Auth-User': 'erik' } }), { cloudflare: { env } } as any);
