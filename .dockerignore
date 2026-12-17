@@ -24,3 +24,7 @@ README.md
 logs
 dist-ssr
 .DS_Store
+
+# local tool settings and handoff archives never go into an image
+.claude
+rakit-handoff-*.tgz

@@ -8,7 +8,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { DeployRequestError, createDeployService, type DeployService } from './deploy-service.js';
 import { DeployTarget } from './deploy-target.js';
 import { DockerProvider } from './docker-provider.js';
-import { proxyEnv, sandboxDns } from './egress-env.js';
+import { mirrorEnv, proxyEnv, sandboxDns } from './egress-env.js';
 import { allows, createAuthorize, MAX_RECHECK_FAILURES, type Authorize, type Grant } from './authorize.js';
 import { CapacityError, NotFoundError, SandboxManager } from './manager.js';
 import { installRunner } from './runner-install.js';
@@ -375,7 +375,7 @@ export function createServer(
     return headers;
   };
 
-  // Previews share the site with rakit.microo.dev; an app must not plant cookies on it.
+  // Previews share the site with the app host; an app must not plant cookies on it.
   const withoutCookieDomain = (setCookie: string[] | undefined) =>
     setCookie?.map((cookie) => cookie.replace(/;\s*domain=[^;]*/gi, ''));
 
@@ -497,7 +497,7 @@ export function createServer(
     });
     proxied.on('response', (response) => {
       const headers = { ...response.headers };
-      // Apps share microo.dev with bolt; they must not set cookies for the parent domain.
+      // Apps share the apps domain's parent with bolt; they must not set cookies for the parent domain.
       const setCookie = withoutCookieDomain(response.headers['set-cookie']);
 
       if (setCookie) {
@@ -682,6 +682,16 @@ export function createServer(
       );
 
       return send(res, 200, { ...opened, previewDomain: options.previewDomain });
+    }
+
+    if (url.pathname === '/runtime/deploy-config' && req.method === 'GET') {
+      userOf(req);
+
+      if (!options.deploy || !options.appsDomain) {
+        throw new HttpError(404, 'Deploying is not configured');
+      }
+
+      return send(res, 200, { appsDomain: options.appsDomain });
     }
 
     if (url.pathname === '/runtime/deployments' && req.method === 'GET') {
@@ -1006,6 +1016,27 @@ export function createServer(
 
 const minutes = (name: string, fallback: number) => Number(process.env[name] ?? fallback) * 60_000;
 
+/** Domains come from the environment only; there is no built-in default. */
+export function serverConfig(env: NodeJS.ProcessEnv): { previewDomain: string; appsDomain?: string } {
+  const previewDomain = env.RUNTIME_PREVIEW_DOMAIN?.trim();
+
+  if (!previewDomain) {
+    throw new Error('RUNTIME_PREVIEW_DOMAIN is required');
+  }
+
+  if (!env.RUNTIME_DEPLOY_DOCKER_SOCKET) {
+    return { previewDomain };
+  }
+
+  const appsDomain = env.RUNTIME_APPS_DOMAIN?.trim();
+
+  if (!appsDomain) {
+    throw new Error('RUNTIME_APPS_DOMAIN is required');
+  }
+
+  return { previewDomain, appsDomain };
+}
+
 export async function main() {
   const socketPath = process.env.RUNTIME_DOCKER_SOCKET;
 
@@ -1014,8 +1045,8 @@ export async function main() {
   }
 
   const ociRuntime = process.env.RUNTIME_OCI_RUNTIME || undefined;
-  const egressProxy = proxyEnv(process.env);
-  const provider = new DockerProvider(socketPath, { ociRuntime, dns: sandboxDns(process.env), env: egressProxy });
+  const containerEnv = { ...proxyEnv(process.env), ...mirrorEnv(process.env) };
+  const provider = new DockerProvider(socketPath, { ociRuntime, dns: sandboxDns(process.env), env: containerEnv });
   console.log(`[runtime] sandboxes run on ${ociRuntime ?? 'the daemon default runtime (runc)'}`);
   const internalSecret = process.env.RAKIT_INTERNAL_SECRET;
 
@@ -1054,8 +1085,8 @@ export async function main() {
     throw new Error('RUNTIME_PROXY_SECRET (at least 32 characters) is required');
   }
 
-  const previewDomain = process.env.RUNTIME_PREVIEW_DOMAIN ?? 'rakit.microo.dev';
-  // Previews live under the app host (p-….rakit.microo.dev), so the app origin follows from the preview domain.
+  const { previewDomain, appsDomain } = serverConfig(process.env);
+  // Previews live under the app host (p-….<preview domain>), so the app origin follows from the preview domain.
   // Comma-separated; defaults to the bolt host that the preview domain hangs off.
   const allowedOrigins = (process.env.RUNTIME_ALLOWED_ORIGIN ?? `https://${previewDomain}`)
     .split(',')
@@ -1065,12 +1096,12 @@ export async function main() {
   let deploy: DeployService | undefined;
 
   if (deploySocket) {
-    const target = new DeployTarget(new Docker({ socketPath: deploySocket }), { env: egressProxy });
+    const target = new DeployTarget(new Docker({ socketPath: deploySocket }), { env: containerEnv });
     target.ensureEdge().catch((error) => console.error('[runtime] deploy edge', error));
     deploy = createDeployService(
       target,
       { exec: (id, argv, opts) => provider.exec(id, argv, opts), ops: (id) => createSandboxOps(provider, id) },
-      { appsDomain: process.env.RUNTIME_APPS_DOMAIN ?? 'apps.microo.dev' },
+      { appsDomain: appsDomain! },
     );
   }
 
@@ -1079,7 +1110,7 @@ export async function main() {
     previewDomain,
     allowedOrigins,
     authorize,
-    appsDomain: deploy ? (process.env.RUNTIME_APPS_DOMAIN ?? 'apps.microo.dev') : undefined,
+    appsDomain: deploy ? appsDomain : undefined,
     deploy,
   }).listen(port, () => console.log(`[runtime] listening on :${port}`));
 }

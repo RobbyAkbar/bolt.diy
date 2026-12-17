@@ -142,6 +142,10 @@ describe('runtime server', () => {
   const http = (path: string, init: RequestInit & { user?: string } = {}) =>
     fetch(`http://${base}${path}`, { ...init, headers: as(init.user ?? 'robby') });
 
+  it('answers 404 on deploy-config when no deploy daemon is configured', async () => {
+    expect((await http('/runtime/deploy-config')).status).toBe(404);
+  });
+
   it('serves health without auth', async () => {
     expect(await (await fetch(`http://${base}/runtime/health`)).text()).toBe('ok');
   });
@@ -981,6 +985,14 @@ describe('deploy routes and app hosts', () => {
       body: '{"name":"todo","database":"postgres"}',
     });
     expect(deploy.deploy).toHaveBeenLastCalledWith('robby', 'sb1', 'todo', 'postgres');
+  });
+
+  it('serves the apps domain on deploy-config only to a logged-in user', async () => {
+    expect((await call('/runtime/deploy-config', { headers: { origin: ORIGIN } })).status).toBe(401);
+
+    const ok = await call('/runtime/deploy-config', { headers: bolt });
+    expect(ok.status).toBe(200);
+    expect(JSON.parse(ok.body)).toEqual({ appsDomain: 'apps.microo.dev' });
   });
 
   it('passes deploy failures through with their status and logs', async () => {

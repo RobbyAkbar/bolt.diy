@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# rakit <command> [args...]: RakIT on-prem installer and operator CLI.
+set -euo pipefail
+
+# RELEASE = the directory holding this script, symlinks resolved (macOS has no readlink -f).
+src=${BASH_SOURCE[0]}
+while [ -L "$src" ]; do
+  d=$(cd -P "$(dirname "$src")" && pwd)
+  src=$(readlink "$src")
+  case $src in /*) ;; *) src=$d/$src ;; esac
+done
+RELEASE=$(cd -P "$(dirname "$src")" && pwd)
+unset src d
+
+# shellcheck source=lib/common.sh
+. "$RELEASE/lib/common.sh"
+
+cmd=${1:-help}
+[ $# -eq 0 ] || shift
+
+case $cmd in
+  init)
+    . "$RELEASE/lib/config.sh"
+    . "$RELEASE/lib/init.sh"
+    rakit_init "$@"
+    ;;
+  validate)
+    . "$RELEASE/lib/config.sh"
+    rakit_validate "$@"
+    ;;
+  render | preflight | install | verify | ca | backup | restore | upgrade | support-bundle)
+    . "$RELEASE/lib/config.sh"
+    . "$RELEASE/lib/render.sh"
+    . "$RELEASE/lib/preflight.sh"
+    . "$RELEASE/lib/init.sh"
+    . "$RELEASE/lib/install.sh"
+    . "$RELEASE/lib/verify.sh"
+    . "$RELEASE/lib/backup.sh"
+    . "$RELEASE/lib/upgrade.sh"
+    . "$RELEASE/lib/support.sh"
+    case $cmd in
+      render) rakit_render_cmd "$@" ;;
+      preflight) rakit_preflight "$@" ;;
+      install) rakit_install "$@" ;;
+      verify) rakit_verify "$@" ;;
+      ca) rakit_ca "$@" ;;
+      backup) rakit_backup "$@" ;;
+      restore) rakit_restore "$@" ;;
+      upgrade) rakit_upgrade "$@" ;;
+      support-bundle) rakit_support_bundle "$@" ;;
+    esac
+    ;;
+  help | -h | --help) rakit_help ;;
+  *) die "unknown command '$cmd' (try: rakit help)" ;;
+esac

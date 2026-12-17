@@ -860,9 +860,11 @@ describe('verify scripts', () => {
       ip: 'case "$*" in "link show docker0") exit 0 ;; *"scope global"*) echo "2: eth0 inet 10.0.0.4/24 brd 10.0.0.255 scope global eth0" ;; *) exit 1 ;; esac',
       docker: [
         `printf '%s\\n' "$*" >> "${log}"`,
+
         // Only curl -w prints the status code.
         'w() { case "$*" in *http_code*) printf "$1" ;; esac; }',
         'case "$*" in',
+        '  *"image inspect"*) exit "${FAKE_IMAGE_RC:-0}" ;;',
         '  *" -x "*registry.npmjs.org*) w "${FAKE_PROXY_CODE:-200}" "$@"; exit "${FAKE_PROXY_RC:-0}" ;;',
         '  *registry.npmjs.org*) w "${FAKE_NPM_CODE:-000}" "$@"; exit "${FAKE_NPM_RC:-7}" ;;',
         '  *10.20.5.7:5432*) exit "${FAKE_VERIFY_RC:-52}" ;;',
@@ -873,7 +875,7 @@ describe('verify scripts', () => {
         '  *"test -e /dev/kvm"*) exit 1 ;;',
         '  *"/dev/tcp/127.0.0.1/8000"*) exit 0 ;;',
         '  *"/dev/tcp/"*) exit 1 ;;',
-        '  *"curl"* | *" run --rm "*) exit 7 ;;',
+        '  *"curl"* | *" run --rm "*) exit "${FAKE_BLOCKED_RC:-7}" ;;',
         'esac',
         'exit 0',
       ].join('\n'),
@@ -901,6 +903,7 @@ describe('verify scripts', () => {
       ),
       encoding: 'utf8',
     });
+
     let calls = '';
 
     try {
@@ -987,6 +990,34 @@ describe('verify scripts', () => {
       });
     });
   }
+
+  describe('verify-sandbox-host probe container', () => {
+    const script = join(HOST, 'verify-sandbox-host.sh');
+
+    it('a missing probe image is one FAIL naming it; no probe runs and nothing claims reached/unreachable', () => {
+      const r = verify(script, ['bolt-sandbox'], '', { FAKE_IMAGE_RC: '1', FAKE_NPM_RC: '0', FAKE_NPM_CODE: '200' });
+
+      expect(r.status).toBe(1);
+      expect(r.fails).toHaveLength(1);
+      expect(r.fails[0]).toContain('probe image curlimages/curl:8.11.1 missing');
+      expect(r.out).not.toMatch(/reached|internet not reachable|internet reachable/);
+      expect(r.calls).not.toContain(' run ');
+    });
+
+    it('a blocked probe whose container could not run (docker 125-127) is a FAIL, never "reached"', () => {
+      for (const rc of ['125', '126', '127']) {
+        const r = verify(script, ['bolt-sandbox'], '', { FAKE_NPM_RC: '0', FAKE_NPM_CODE: '200', FAKE_BLOCKED_RC: rc });
+
+        expect(r.status, rc).toBe(1);
+        expect(r.out, rc).not.toContain('FAIL reached');
+        expect(r.fails.join('\n'), rc).toContain('could not run the probe container');
+      }
+
+      expect(
+        verify(script, ['bolt-sandbox'], '', { FAKE_NPM_RC: '0', FAKE_NPM_CODE: '200', FAKE_BLOCKED_RC: '0' }).out,
+      ).toContain('FAIL reached http://169.254.169.254/');
+    });
+  });
 
   it('kata: the test sandbox resolves through the first RAKIT_EGRESS_DNS, 8.8.8.8 only without one', () => {
     const script = join(HOST, 'kata', 'verify-kata-host.sh');

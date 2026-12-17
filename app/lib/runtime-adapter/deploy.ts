@@ -55,6 +55,10 @@ export async function deployProject(
   return res.json();
 }
 
+export async function getDeployConfig(): Promise<{ appsDomain: string }> {
+  return (await call('/deploy-config')).json();
+}
+
 export async function listDeployments(): Promise<Deployment[]> {
   return (await call('/deployments')).json();
 }

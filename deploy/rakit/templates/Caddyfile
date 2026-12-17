@@ -1,0 +1,86 @@
+# RakIT behind SSO: Caddy asks oauth2-proxy (OIDC client of Dex) about every request and passes the
+# signed-in identity to the app in X-Auth-* headers. See deploy/auth/README.md.
+#
+# The proxy is the trust boundary: client-sent X-Auth-*, X-Runtime-* and X-Rakit-* headers are dropped
+# BEFORE anything else runs; only Caddy sets them afterwards.
+#
+# Copy of deploy/auth/Caddyfile.example with three markers that `rakit render` fills per RAKIT_TLS.
+#
+# Env: RAKIT_DOMAIN, RUNTIME_APPS_DOMAIN, RUNTIME_PROXY_SECRET (from .env.runtime), AUTH_USER_SOURCE_HEADER;
+# APP_UPSTREAM / RUNTIME_UPSTREAM only to point at other upstreams (the integration test does).
+# @GLOBAL@
+
+(strip_client_headers) {
+	request_header -X-Auth-*
+	request_header -X-Runtime-*
+	request_header -X-Rakit-*
+}
+
+(runtime) {
+	reverse_proxy {$RUNTIME_UPSTREAM:runtime:7070} {
+		header_up X-Runtime-Proxy-Secret {$RUNTIME_PROXY_SECRET}
+	}
+}
+
+{$RAKIT_DOMAIN} {
+	# @TLS_APP@
+	# route = run in the order written (strip first, set later). Never drop the strip or move it out of this
+	# route: it is the only thing removing client-sent identity headers that oauth2-proxy does not overwrite.
+	route {
+		import strip_client_headers
+
+		handle /oauth2/* {
+			reverse_proxy oauth2-proxy:4180
+		}
+		# Dex (login pages, OIDC endpoints): the issuer is https://{$RAKIT_DOMAIN}/dex.
+		handle /dex/* {
+			reverse_proxy dex:5556
+		}
+		handle /api/internal/* {
+			respond 404
+		}
+
+		# Keep the strip above first in this route and keep every copy_headers target under X-Auth-*: Caddy 2.10
+		# copy_headers only sets a header the auth response has; it never deletes a client-sent one.
+		# AUTH_USER_SOURCE_HEADER is X-Auth-Request-Email only in the basic-auth migration mode (README). Caddy keeps
+		# one target per source header and the last one wins, so X-Auth-User is listed last: in that mode it gets
+		# the email and X-Auth-Email is not sent (the app ignores it with AUTH_PROVIDER=basic).
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			copy_headers X-Auth-Request-Email>X-Auth-Email X-Auth-Request-Preferred-Username>X-Auth-Name X-Auth-Request-Groups>X-Auth-Groups {$AUTH_USER_SOURCE_HEADER:X-Auth-Request-User}>X-Auth-User
+
+			@unauthorized status 401
+			handle_response @unauthorized {
+				# APIs get a plain 401 (fetch() cannot follow a login redirect); pages go to the login.
+				@api path /api/* /runtime/*
+				handle @api {
+					respond 401
+				}
+				handle {
+					# shortcut: rd is not URL-encoded, so a query with "&" loses its tail after login; fine for page loads.
+					redir * /oauth2/start?rd={uri} 302
+				}
+			}
+		}
+
+		handle /runtime/* {
+			import runtime
+		}
+		handle {
+			reverse_proxy {$APP_UPSTREAM:app-prod:5173} {
+				# Client IP for the audit log (app: BUG_REPORT_TRUSTED_IP_HEADER=x-real-ip); overwrites any client value.
+				header_up X-Real-IP {remote_host}
+			}
+		}
+	}
+}
+
+# Previews (p-<id>-<port>.<app host>) and deployed apps: unchanged, no SSO (the runtime checks its own
+# preview token); only the client headers are stripped and the runtime secret is added.
+*.{$RAKIT_DOMAIN}, *.{$RUNTIME_APPS_DOMAIN} {
+	# @TLS_WILDCARD@
+	route {
+		import strip_client_headers
+		import runtime
+	}
+}

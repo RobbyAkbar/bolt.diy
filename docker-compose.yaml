@@ -133,10 +133,10 @@ services:
       - RUNTIME_OCI_RUNTIME=${RUNTIME_OCI_RUNTIME:-}
       - RUNTIME_SANDBOX_DNS=${RUNTIME_SANDBOX_DNS:-}
       - PORT=7070
-      - RUNTIME_PREVIEW_DOMAIN=${RUNTIME_PREVIEW_DOMAIN:-rakit.microo.dev}
+      - RUNTIME_PREVIEW_DOMAIN=${RUNTIME_PREVIEW_DOMAIN:-}
       # Deployed apps run on a second rootless daemon (`setup-sandbox-host.sh bolt-deploy`, /etc/bolt-deploy.env).
-      - RUNTIME_DEPLOY_DOCKER_SOCKET=/deploy/docker.sock
-      - RUNTIME_APPS_DOMAIN=${RUNTIME_APPS_DOMAIN:-apps.microo.dev}
+      - RUNTIME_DEPLOY_DOCKER_SOCKET=/deploy-guard/docker.sock
+      - RUNTIME_APPS_DOMAIN=${RUNTIME_APPS_DOMAIN:-}
       # Every sandbox, exec and preview request is authorized by the app.
       - RAKIT_APP_URL=${RAKIT_APP_URL:-http://app-prod:5173}
     # RAKIT_INTERNAL_SECRET is read from .env.runtime too and must equal the app's value in .env.local.
@@ -153,15 +153,10 @@ services:
       # Never let Docker create the path: at boot it may not exist yet, and a directory there breaks the
       # rootless daemon. The container just restarts until the socket appears.
       - runtime-guard:/guard
-      - type: bind
-        source: '${RUNTIME_DEPLOY_DOCKER_SOCKET_HOST:-/run/user/995/docker.sock}'
-        target: /deploy/docker.sock
-        bind:
-          create_host_path: false
-    group_add:
-      - '${RUNTIME_DEPLOY_DOCKER_GID:-400987}'
+      - runtime-deploy-guard:/deploy-guard
     depends_on:
       - runtime-docker-guard
+      - runtime-deploy-guard
     ports:
       # Loopback only until Caddy fronts it (phase 2b): identity is trusted from X-Auth-User.
       - '127.0.0.1:7070:7070'
@@ -199,8 +194,39 @@ services:
     profiles:
       - production
 
+  # The same proxy in front of the deploy daemon (GUARD_MODE=deploy): only app builds, bolt-app-*/bolt-db-*
+  # containers, their networks and volumes, the database images and the edge. The rootless deploy daemon's raw
+  # socket is never mounted into `runtime`.
+  runtime-deploy-guard:
+    image: bolt-runtime:production
+    command: ['node', 'dist/socket-guard.js']
+    environment:
+      - GUARD_MODE=deploy
+      - GUARD_UPSTREAM_SOCKET=/upstream/docker.sock
+      - GUARD_LISTEN_SOCKET=/guard/docker.sock
+    volumes:
+      # Never let Docker create the path (see runtime-docker-guard).
+      - type: bind
+        source: '${RUNTIME_DEPLOY_DOCKER_SOCKET_HOST:-/run/user/995/docker.sock}'
+        target: /upstream/docker.sock
+        bind:
+          create_host_path: false
+      - runtime-deploy-guard:/guard
+    group_add:
+      - '${RUNTIME_DEPLOY_DOCKER_GID:-400987}'
+    network_mode: none
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    profiles:
+      - production
+
 volumes:
   bolt-usage-d1:
   bolt-history-r2:
   # Holds runtime-docker-guard's socket, shared with the runtime service only.
   runtime-guard:
+  runtime-deploy-guard:

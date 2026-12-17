@@ -7,6 +7,8 @@ set -euo pipefail
 
 [ "$(id -u)" -eq 0 ] || { echo "run as root"; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd)
+HOST_DIR=$HERE
+. "$HERE/lib-offline.sh"
 USER_NAME=${1:-bolt-sandbox}
 case "$USER_NAME" in
   bolt-sandbox) SUBID_BASE=300000; POOL=10.200.0.0/16 ;;
@@ -15,7 +17,7 @@ case "$USER_NAME" in
 esac
 FW="$USER_NAME-firewall"
 
-apt-get install -y uidmap slirp4netns dbus-user-session
+need_pkgs uidmap slirp4netns dbus-user-session acl nftables
 
 id "$USER_NAME" >/dev/null 2>&1 || useradd --system --create-home --shell /usr/sbin/nologin "$USER_NAME"
 grep -q "^$USER_NAME:" /etc/subuid || echo "$USER_NAME:$SUBID_BASE:65536" >> /etc/subuid
@@ -48,7 +50,9 @@ for _ in $(seq 1 30); do [ -d "$RUNTIME_DIR" ] && break; sleep 1; done
 setfacl -m u:1000:x "$RUNTIME_DIR"
 for _ in $(seq 1 30); do [ -S "$RUNTIME_DIR/bus" ] && break; sleep 1; done
 
-as_user() { sudo -u "$USER_NAME" env XDG_RUNTIME_DIR="$RUNTIME_DIR" DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNTIME_DIR/bus" HOME="$(getent passwd "$USER_NAME" | cut -d: -f6)" "$@"; }
+# RAKIT_RUN is the same prefix for lib-offline.sh (values contain no spaces).
+RAKIT_RUN="sudo -u $USER_NAME env XDG_RUNTIME_DIR=$RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS=unix:path=$RUNTIME_DIR/bus HOME=$(getent passwd "$USER_NAME" | cut -d: -f6)"
+as_user() { $RAKIT_RUN "$@"; }
 
 # Sandboxes share one host uid, so they share one inotify budget; raise it for many dev-server watchers.
 cat > /etc/sysctl.d/90-bolt-sandbox.conf <<'EOF2'
@@ -61,7 +65,7 @@ sysctl --quiet --load /etc/sysctl.d/90-bolt-sandbox.conf
 # pools leave room for many. (icc=false would need br_netfilter on the host, which also affects other stacks.)
 HOME_DIR=$(getent passwd "$USER_NAME" | cut -d: -f6)
 install -d -o "$USER_NAME" -g "$USER_NAME" "$HOME_DIR/.config/docker"
-desired="{ \"default-address-pools\": [{ \"base\": \"$POOL\", \"size\": 24 }] }"
+desired=$(rootless_daemon_json "$POOL" "${RAKIT_DOCKER_MIRROR:-}")
 restart=0
 if [ "$(cat "$HOME_DIR/.config/docker/daemon.json" 2>/dev/null)" != "$desired" ]; then
   echo "$desired" > "$HOME_DIR/.config/docker/daemon.json"
@@ -80,10 +84,14 @@ fi
 for _ in $(seq 1 30); do [ -S "$RUNTIME_DIR/docker.sock" ] && break; sleep 1; done
 [ -S "$RUNTIME_DIR/docker.sock" ] || { echo "rootless docker socket did not appear"; exit 1; }
 
-# The runtime service never builds images (its socket guard refuses it); the sandbox image is built here.
+# The runtime service never builds images (its socket guard refuses it); they are loaded or built here.
+DOCKER_SOCK_URL="unix://$RUNTIME_DIR/docker.sock"
 if [ "$USER_NAME" = bolt-sandbox ]; then
-  as_user env DOCKER_HOST="unix://$RUNTIME_DIR/docker.sock" docker build -q -t bolt-sandbox:latest "$HERE/../image" >/dev/null
+  sandbox_image "$DOCKER_SOCK_URL" "${RAKIT_IMAGES_DIR:-}"
+else
+  deploy_images "$DOCKER_SOCK_URL" "${RAKIT_IMAGES_DIR:-}"
 fi
+[ -n "${RAKIT_IMAGES_DIR:-}" ] || probe_image "$DOCKER_SOCK_URL"
 
 cat > "/etc/$USER_NAME.env" <<EOF
 RUNTIME_DOCKER_SOCKET=$RUNTIME_DIR/docker.sock

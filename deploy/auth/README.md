@@ -1,5 +1,8 @@
 # RakIT single sign-on (example)
 
+For a packaged install (the offline release package), see `deploy/rakit/README.md`: `rakit init` and `rakit install`
+produce this setup from one file, `/etc/rakit/rakit.env`. This page explains the pieces and the git-checkout setup.
+
 Caddy asks **oauth2-proxy** about every request (`forward_auth`); oauth2-proxy is an OIDC client of **Dex**,
 which signs users in with a static login or your LDAP / Active Directory. The app trusts only the identity
 headers Caddy sets: `X-Auth-User`, `X-Auth-Email`, `X-Auth-Name`, `X-Auth-Groups`.
@@ -43,9 +46,11 @@ Do these before recreating the containers on a version with shared projects:
 3. `ALLOWED_HOSTS` must include `app-prod`, or the app rejects the runtime's internal request.
 4. Recreate `runtime-docker-guard` together with `runtime` (and `app-prod`): the old guard refuses the volume check
    the new runtime makes, and opening a project whose container does not exist yet then fails.
-5. The reverse proxy must answer 404 for `/api/internal/*` and strip client-sent `X-Rakit-*` headers.
+5. Recreate `runtime-deploy-guard` together with `runtime`: `runtime` no longer mounts the deploy daemon's socket
+   and reaches it only through that guard (`RUNTIME_DEPLOY_DOCKER_SOCKET=/deploy-guard/docker.sock`).
+6. The reverse proxy must answer 404 for `/api/internal/*` and strip client-sent `X-Rakit-*` headers.
    `Caddyfile.example` does both; a proxy you maintain yourself must be changed to match.
-6. Global administrators are owners of every project, so after the upgrade they can open every user's migrated
+7. Global administrators are owners of every project, so after the upgrade they can open every user's migrated
    chats, files and sandboxes. Tell your users.
 
 ## Configure

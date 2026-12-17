@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { NEVER, NEVER_DNS, proxyEnv, sandboxDns } from '../src/egress-env.js';
+import { NEVER, NEVER_DNS, mirrorEnv, proxyEnv, sandboxDns } from '../src/egress-env.js';
 
 type Case = { name: string; env: Record<string, string>; valid: boolean; check?: string[] };
 
@@ -102,5 +102,16 @@ describe('sandboxDns', () => {
   it('treats a whitespace-only RUNTIME_SANDBOX_DNS as unset', () => {
     expect(sandboxDns({ RUNTIME_SANDBOX_DNS: '   ', RAKIT_EGRESS_DNS: '10.0.0.2' })).toEqual(['10.0.0.2']);
     expect(sandboxDns({ RUNTIME_SANDBOX_DNS: ' , ' })).toBeUndefined();
+  });
+});
+
+describe('mirrorEnv', () => {
+  it('passes package mirrors to containers', () => {
+    expect(
+      mirrorEnv({ RAKIT_NPM_REGISTRY: 'https://npm.corp.example', RAKIT_PIP_INDEX_URL: 'https://pypi.corp.example/simple' }),
+    ).toEqual({ npm_config_registry: 'https://npm.corp.example', PIP_INDEX_URL: 'https://pypi.corp.example/simple' });
+    expect(mirrorEnv({ RAKIT_NPM_REGISTRY: 'npm.corp.example' })).toEqual({});
+    expect(mirrorEnv({ RAKIT_NPM_REGISTRY: 'https://npm.corp.example x' })).toEqual({});
+    expect(mirrorEnv({})).toEqual({});
   });
 });

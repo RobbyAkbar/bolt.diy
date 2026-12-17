@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { deployProject, listDeployments, removeDeployment, suggestAppName } from './deploy';
+import { deployProject, getDeployConfig, listDeployments, removeDeployment, suggestAppName } from './deploy';
 
 const APP_NAME = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/;
 
@@ -25,11 +25,23 @@ describe('suggestAppName', () => {
 });
 
 describe('deploy client', () => {
-  it('deploys a sandbox under a name', async () => {
-    const fetch = respond(200, { url: 'https://todo.apps.microo.dev', name: 'todo', port: 80 });
+  it('reads the apps domain from the runtime', async () => {
+    const fetch = respond(200, { appsDomain: 'apps.rakit.example.com' });
     vi.stubGlobal('fetch', fetch);
 
-    expect(await deployProject('sb1', 'todo')).toEqual({ url: 'https://todo.apps.microo.dev', name: 'todo', port: 80 });
+    expect(await getDeployConfig()).toEqual({ appsDomain: 'apps.rakit.example.com' });
+    expect(fetch).toHaveBeenCalledWith('/runtime/deploy-config');
+  });
+
+  it('deploys a sandbox under a name', async () => {
+    const fetch = respond(200, { url: 'https://todo.apps.rakit.example.com', name: 'todo', port: 80 });
+    vi.stubGlobal('fetch', fetch);
+
+    expect(await deployProject('sb1', 'todo')).toEqual({
+      url: 'https://todo.apps.rakit.example.com',
+      name: 'todo',
+      port: 80,
+    });
     expect(fetch).toHaveBeenCalledWith('/runtime/sandboxes/sb1/deploy', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -38,7 +50,12 @@ describe('deploy client', () => {
   });
 
   it('asks for a managed database', async () => {
-    const fetch = respond(200, { url: 'https://todo.apps.microo.dev', name: 'todo', port: 80, database: 'postgres' });
+    const fetch = respond(200, {
+      url: 'https://todo.apps.rakit.example.com',
+      name: 'todo',
+      port: 80,
+      database: 'postgres',
+    });
     vi.stubGlobal('fetch', fetch);
 
     expect((await deployProject('sb1', 'todo', 'postgres')).database).toBe('postgres');
@@ -57,7 +74,7 @@ describe('deploy client', () => {
   });
 
   it('lists and removes deployments', async () => {
-    const list = [{ name: 'todo', url: 'https://todo.apps.microo.dev', port: 80, createdAt: 1, running: true }];
+    const list = [{ name: 'todo', url: 'https://todo.apps.rakit.example.com', port: 80, createdAt: 1, running: true }];
     vi.stubGlobal('fetch', respond(200, list));
     expect(await listDeployments()).toEqual(list);
 

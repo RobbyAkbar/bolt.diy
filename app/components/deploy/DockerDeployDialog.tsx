@@ -8,6 +8,7 @@ import {
   DATABASE_LABELS,
   DeployFailedError,
   deployProject,
+  getDeployConfig,
   listDeployments,
   removeDeployment,
   suggestAppName,
@@ -36,6 +37,9 @@ export function DockerDeployDialog({ open, onClose }: Props) {
   const [database, setDatabase] = useState<DatabaseEngine | ''>('');
   const [confirming, setConfirming] = useState<string>();
 
+  // undefined while loading, null when the runtime could not tell us.
+  const [appsDomain, setAppsDomain] = useState<string | null>();
+
   // Redeploying an existing app keeps its database; the engine cannot change without removing the app.
   const existingDatabase = apps.find((app) => app.name === name.trim())?.database;
 
@@ -54,6 +58,11 @@ export function DockerDeployDialog({ open, onClose }: Props) {
       setName((current) => current || suggestAppName(projectDescription));
       setStatus({ kind: 'idle' });
       refresh();
+      setAppsDomain(undefined);
+      getDeployConfig().then(
+        (config) => setAppsDomain(config.appsDomain),
+        () => setAppsDomain(null),
+      );
     }
   }, [open]);
 
@@ -119,7 +128,7 @@ export function DockerDeployDialog({ open, onClose }: Props) {
                 disabled={deploying}
                 onChange={(e) => setName(e.target.value.toLowerCase())}
               />
-              <span className="text-bolt-elements-textTertiary">.apps.microo.dev</span>
+              {appsDomain !== null && <span className="text-bolt-elements-textTertiary">.{appsDomain ?? '…'}</span>}
             </div>
           </label>
 

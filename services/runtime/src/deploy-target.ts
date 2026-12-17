@@ -75,6 +75,9 @@ export const DATABASES = {
   },
 } as const;
 
+/** The images the managed databases run (the deploy guard lets the runtime pull exactly these). */
+export const DATABASE_IMAGES: readonly string[] = Object.values(DATABASES).map((db) => db.image);
+
 export const isDatabaseEngine = (value: unknown): value is DatabaseEngine =>
   typeof value === 'string' && Object.hasOwn(DATABASES, value);
 
@@ -91,7 +94,8 @@ export class DeployError extends Error {
 }
 
 const EDGE = 'bolt-apps-edge';
-const EDGE_IMAGE = 'bolt-apps-edge:1';
+export const EDGE_IMAGE = 'bolt-apps-edge:1';
+export const EDGE_DOCKERFILE = 'FROM alpine:3.20\nRUN apk add --no-cache socat';
 const MAX_CONTEXT_BYTES = 200 * 1024 * 1024;
 const LOG_LINES = 40;
 const CANDIDATE_PORTS = [3000, 8000, 8080, 5000, 80, 4173, 5173, 4321];
@@ -135,10 +139,13 @@ export class DeployTarget {
       }
     }
 
-    const pack = tar.pack();
-    pack.entry({ name: 'Dockerfile' }, 'FROM alpine:3.20\nRUN apk add --no-cache socat');
-    pack.finalize();
-    await this.#build(EDGE_IMAGE, pack, {}, this.#env);
+    // Offline installs ship the edge image: build it only when it is missing.
+    if (!(await this.#hasImage(EDGE_IMAGE))) {
+      const pack = tar.pack();
+      pack.entry({ name: 'Dockerfile' }, EDGE_DOCKERFILE);
+      pack.finalize();
+      await this.#build(EDGE_IMAGE, pack, {}, this.#env);
+    }
 
     await this.#docker.createContainer({
       name: EDGE,
@@ -312,7 +319,7 @@ export class DeployTarget {
     await Promise.all(
       images.map((i) =>
         this.#docker
-          .getImage(i.Id)
+          .getImage(i.RepoTags?.[0] ?? i.Id)
           .remove({ force: true })
           .catch(() => undefined),
       ),
@@ -351,7 +358,7 @@ export class DeployTarget {
     }
 
     if (!info) {
-      await this.#pull(spec.image);
+      await this.#ensureImage(spec.image);
       await this.#docker.createContainer({
         name: dbContainer(name),
         Image: spec.image,
@@ -404,7 +411,26 @@ export class DeployTarget {
     };
   }
 
-  async #pull(image: string) {
+  async #hasImage(image: string) {
+    try {
+      await this.#docker.getImage(image).inspect();
+
+      return true;
+    } catch (error) {
+      if (!isNotFound(error)) {
+        throw error;
+      }
+
+      return false;
+    }
+  }
+
+  /** A local image wins; the registry is only asked when the image is missing. */
+  async #ensureImage(image: string) {
+    if (await this.#hasImage(image)) {
+      return;
+    }
+
     try {
       const stream = await this.#docker.pull(image);
       await new Promise((resolve, reject) =>
@@ -432,7 +458,7 @@ export class DeployTarget {
       const match = ACTIVE.exec(c.Names[0] ?? '');
 
       if (match?.[1] === name) {
-        return { id: c.Id, port: Number(match[2]), image: c.ImageID };
+        return { id: c.Id, port: Number(match[2]), image: c.Image };
       }
     }
 

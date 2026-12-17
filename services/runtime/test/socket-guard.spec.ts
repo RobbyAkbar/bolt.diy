@@ -51,7 +51,7 @@ describe('socket guard', () => {
       });
     });
     await new Promise<void>((r) => upstream.listen(upstreamPath, r));
-    guard = createGuard(upstreamPath, { image: 'bolt-sandbox:latest', runtime: 'kata' });
+    guard = createGuard(upstreamPath, { mode: 'sandbox', image: 'bolt-sandbox:latest', runtime: 'kata' });
     await listenGuard(guard, guardPath);
   });
 
@@ -144,7 +144,7 @@ describe('socket guard', () => {
       });
     });
     await new Promise<void>((r) => raw.listen(rawPath, r));
-    const rawGuard = createGuard(rawPath, { image: 'bolt-sandbox:latest', runtime: 'kata' });
+    const rawGuard = createGuard(rawPath, { mode: 'sandbox', image: 'bolt-sandbox:latest', runtime: 'kata' });
     const rawGuardPath = join(dir, 'raw-guard.sock');
     await listenGuard(rawGuard, rawGuardPath);
 

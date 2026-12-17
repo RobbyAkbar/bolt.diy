@@ -252,7 +252,7 @@ export const DeployButton = ({
             >
               <span className="i-ph:cube w-5 h-5" />
               <span className="mx-auto">
-                {isRemote ? 'Deploy as container (apps.microo.dev)' : 'Container deploy needs the Remote runtime'}
+                {isRemote ? 'Deploy as container' : 'Container deploy needs the Remote runtime'}
               </span>
             </DropdownMenu.Item>
 

@@ -12,8 +12,8 @@ ENV NODE_ENV=production
 COPY package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-# Mount point of the guard's socket volume; a fresh named volume takes this ownership.
-RUN mkdir /guard && chown node:node /guard
+# Mount points of the guards' socket volumes; a fresh named volume takes this ownership.
+RUN mkdir /guard /deploy-guard && chown node:node /guard /deploy-guard
 USER node
 EXPOSE 7070
 CMD ["node", "dist/server.js"]
