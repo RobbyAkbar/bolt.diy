@@ -10,7 +10,9 @@ import { currentProject, sendBlock } from '~/lib/stores/project';
 interface RequirementsSummaryCardProps {
   doc: Requirements;
   readOnly: boolean;
-  onBuild: () => void;
+
+  /** Resolves false when the build could not start; Build is then offered again. */
+  onBuild: () => Promise<boolean>;
   onRevise: () => void;
 }
 
@@ -33,7 +35,7 @@ export function RequirementsSummaryCard({ doc, readOnly, onBuild, onRevise }: Re
           disabled={readOnly || building}
           onClick={() => {
             setBuilding(true);
-            onBuild();
+            onBuild().then((started) => setBuilding(started));
           }}
           className={`${button} bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent`}
         >
@@ -72,7 +74,7 @@ function SavedRequirementsCard({ tool }: { tool: AnyPart }) {
     <RequirementsSummaryCard
       doc={input.data.document}
       readOnly={!actions || sendBlock('interview') !== null}
-      onBuild={() => actions?.build()}
+      onBuild={() => actions?.build() ?? Promise.resolve(false)}
       onRevise={() => actions?.revise()}
     />
   );

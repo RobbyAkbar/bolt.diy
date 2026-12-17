@@ -23,19 +23,24 @@ export function useRequirementsCard(options: Options) {
 
   useEffect(() => {
     requirementsCardActions.set({
-      build: () => {
+      // Resolves false on a failure, so the card can offer Build again.
+      build: () =>
         agreeRequirements()
           .then((agreed) => {
             if (!agreed) {
               toast.error(t('chat.requirements.invalid'));
-              return;
+              return false;
             }
 
             latest.current.startBuild();
             setBuildRequested(true);
+
+            return true;
           })
-          .catch((error) => toast.error(error instanceof Error ? error.message : String(error)));
-      },
+          .catch((error) => {
+            toast.error(error instanceof Error ? error.message : String(error));
+            return false;
+          }),
       revise: () => latest.current.textareaRef.current?.focus(),
     });
 

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RequirementsSummaryCard, RequirementsToolCard } from './RequirementsSummaryCard';
 import type { Requirements } from '~/lib/common/requirements';
@@ -38,8 +38,8 @@ const doc: Requirements = {
 describe('RequirementsSummaryCard', () => {
   afterEach(cleanup);
 
-  const setup = (readOnly = false) => {
-    const onBuild = vi.fn();
+  const setup = (readOnly = false, started = true) => {
+    const onBuild = vi.fn(async () => started);
     const onRevise = vi.fn();
     render(<RequirementsSummaryCard doc={doc} readOnly={readOnly} onBuild={onBuild} onRevise={onRevise} />);
 
@@ -64,6 +64,24 @@ describe('RequirementsSummaryCard', () => {
     fireEvent.click(build);
     expect(onBuild).toHaveBeenCalledTimes(1);
     expect(onRevise).not.toHaveBeenCalled();
+  });
+
+  it('a build that could not start (broken requirements.json) leaves Bangun aplikasinya clickable again', async () => {
+    const { build, onBuild } = setup(false, false);
+    fireEvent.click(build);
+    expect(build.disabled).toBe(true);
+
+    await waitFor(() => expect(build.disabled).toBe(false));
+    fireEvent.click(build);
+    expect(onBuild).toHaveBeenCalledTimes(2);
+  });
+
+  it('a build that started keeps Bangun aplikasinya disabled', async () => {
+    const { build } = setup();
+    fireEvent.click(build);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(build.disabled).toBe(true);
   });
 
   it('Ubah dulu calls onRevise', () => {
@@ -114,7 +132,7 @@ describe('RequirementsToolCard', () => {
   });
 
   it('runs the registered actions, and is read-only without the lease', () => {
-    const actions = { build: vi.fn(), revise: vi.fn() };
+    const actions = { build: vi.fn(async () => true), revise: vi.fn() };
     requirementsCardActions.set(actions);
 
     render(<RequirementsToolCard tool={part(true, { saved: true })} />);

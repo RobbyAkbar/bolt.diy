@@ -41,7 +41,7 @@ export function takeRequirementsEdited(projectContext: ProjectContext | undefine
 }
 
 /** What the summary card's buttons do; the chat registers them while it is mounted. */
-export const requirementsCardActions = atom<{ build: () => void; revise: () => void } | null>(null);
+export const requirementsCardActions = atom<{ build: () => Promise<boolean>; revise: () => void } | null>(null);
 
 /** A missing or blank file is no document; a broken or oversize one is an error. */
 export function readRequirements(files: FileMap): { doc: Requirements | null; error?: string } {

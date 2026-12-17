@@ -21,6 +21,7 @@ vi.mock('~/lib/stores/project', () => ({
 }));
 
 const {
+  agreeRequirements,
   applyModelUpdate,
   completedRequirementIds,
   readRequirements,
@@ -282,5 +283,28 @@ describe('takeRequirementsEdited', () => {
     requirementsEdited.set(true);
     expect(takeRequirementsEdited(undefined)).toBeUndefined();
     expect(requirementsEdited.get()).toBe(false);
+  });
+});
+
+describe('agreeRequirements', () => {
+  it('writes every proposed item as disepakati, leaving the others alone', async () => {
+    mocks.files.get.mockReturnValue(
+      filesWith(serializeRequirements(doc([item('K-1', 'usulan'), item('K-2', 'dibangun')]))),
+    );
+
+    await expect(agreeRequirements()).resolves.toBe(true);
+
+    const written = JSON.parse(mocks.saveFileContent.mock.calls[0][1]) as Requirements;
+    expect(written.items.map((i) => i.status)).toEqual(['disepakati', 'dibangun']);
+  });
+
+  it('returns false and writes nothing for a broken or missing file', async () => {
+    mocks.files.get.mockReturnValue(filesWith('{ nope'));
+    await expect(agreeRequirements()).resolves.toBe(false);
+
+    mocks.files.get.mockReturnValue({});
+    await expect(agreeRequirements()).resolves.toBe(false);
+
+    expect(mocks.saveFileContent).not.toHaveBeenCalled();
   });
 });
