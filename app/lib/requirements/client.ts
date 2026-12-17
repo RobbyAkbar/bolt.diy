@@ -2,7 +2,9 @@
  * The browser side of `.rakit/requirements.json`: running `requirements_update`, the summary card's
  * actions and marking items built. Model-facing error texts are English on purpose.
  */
+import type { UIMessage } from 'ai';
 import { atom } from 'nanostores';
+import type { ChatMode } from '~/lib/common/chat-mode';
 import type { ProjectContext } from '~/lib/common/project-context';
 import {
   REQUIREMENTS_LIMITS,
@@ -15,7 +17,7 @@ import {
   serializeRequirements,
   type Requirements,
 } from '~/lib/common/requirements';
-import { requirementsToolDefinition } from '~/lib/common/requirements-tool';
+import { REQUIREMENTS_TOOL, requirementsToolDefinition } from '~/lib/common/requirements-tool';
 import { getToolName, getToolOutput } from '~/lib/persistence/messageMigration';
 import type { FileMap } from '~/lib/stores/files';
 import { currentProject, holdsLease, sendBlock } from '~/lib/stores/project';
@@ -29,9 +31,15 @@ const LIMITS_TEXT = `${REQUIREMENTS_LIMITS.BYTES} bytes and ${REQUIREMENTS_LIMIT
 /** Set by the Requirements panel after a human edit; the next chat request reports it once. */
 export const requirementsEdited = atom(false);
 
-/** Adds the one-shot `requirementsEdited` flag to a request's project context, then clears it. */
-export function takeRequirementsEdited(projectContext: ProjectContext | undefined): ProjectContext | undefined {
-  if (!requirementsEdited.get()) {
+/**
+ * Adds the one-shot `requirementsEdited` flag to a request's project context, then clears it. A discuss request
+ * carries no requirements block, so it leaves the flag for the next build or interview request.
+ */
+export function takeRequirementsEdited(
+  projectContext: ProjectContext | undefined,
+  chatMode: ChatMode | undefined,
+): ProjectContext | undefined {
+  if (!requirementsEdited.get() || chatMode === 'discuss') {
     return projectContext;
   }
 
@@ -159,15 +167,22 @@ export async function recordBuiltRequirements(parts: unknown[] | undefined): Pro
   }
 }
 
-/** [Bangun aplikasinya]: every proposed item becomes agreed. False when there is no usable file. */
+/** [Bangun aplikasinya]: every proposed item becomes agreed. False when there is no usable file or no build may be sent. */
 export async function agreeRequirements(): Promise<boolean> {
   const { doc } = readRequirements(workbenchStore.files.get());
 
-  if (!doc) {
+  if (!doc || sendBlock('build')) {
     return false;
   }
 
   await writeRequirements(serializeRequirements(agreeAll(doc)));
 
   return true;
+}
+
+/** A chat reopened mid-interview (its last assistant message called requirements_update) starts in interview mode. */
+export function initialChatMode(messages: UIMessage[]): ChatMode {
+  const last = messages.findLast((m) => m.role === 'assistant');
+
+  return last?.parts.some((part) => getToolName(part) === REQUIREMENTS_TOOL) ? 'interview' : 'build';
 }

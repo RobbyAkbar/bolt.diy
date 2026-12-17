@@ -3,10 +3,10 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { memo, useMemo, useState, useEffect, useRef } from 'react';
 import { createHighlighter, type Highlighter } from 'shiki';
 import { Markdown } from './Markdown';
-import { RequirementsToolCard } from './RequirementsSummaryCard';
+import { RequirementsToolCard, requirementsToolLabel } from './RequirementsSummaryCard';
 import { getToolDisplayError, getToolDisplayState } from './toolActivity';
 import { isAgentPlan } from '~/lib/common/agentLoop';
-import { skipsApproval } from '~/lib/common/requirements-tool';
+import { REQUIREMENTS_TOOL, skipsApproval } from '~/lib/common/requirements-tool';
 import {
   getToolCallId,
   getToolInput,
@@ -508,6 +508,10 @@ function activityLabel(toolName: string, rawInput: unknown, rawOutput?: unknown,
   const output = rawOutput && typeof rawOutput === 'object' ? (rawOutput as Record<string, unknown>) : {};
   const path = typeof input.path === 'string' ? input.path : '';
   const shortPath = path.replace(/^\/home\/project\/?/, '');
+
+  if (toolName === REQUIREMENTS_TOOL) {
+    return requirementsToolLabel(state);
+  }
 
   if (state === 'output-error') {
     if (toolName === 'agent_complete') {

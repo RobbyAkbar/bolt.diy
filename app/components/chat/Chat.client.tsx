@@ -35,7 +35,12 @@ import { executeTextUtility, getPluginToolName, isSupportedAdapter } from '~/lib
 import { pluginDatabase } from '~/lib/plugins/database';
 import type { PluginManifest } from '~/lib/plugins/schema';
 import { pluginManifestSchema } from '~/lib/plugins/schema';
-import { recordBuiltRequirements, runRequirementsTool, takeRequirementsEdited } from '~/lib/requirements/client';
+import {
+  initialChatMode,
+  recordBuiltRequirements,
+  runRequirementsTool,
+  takeRequirementsEdited,
+} from '~/lib/requirements/client';
 import { useRequirementsCard } from '~/lib/requirements/useRequirementsCard';
 import { callProjectMcpTool, PROJECT_TOOL_NAMES, startRestoredProject } from '~/lib/runtime/projectMcp';
 import { runtimeKind } from '~/lib/runtime-adapter/choice';
@@ -236,7 +241,7 @@ export const ChatImpl = memo(
     const accountKeysEnabled = useStore(keysEnabled);
     const { provider: accountSelectedProvider, model: accountSelectedModel } = useStore(accountSelection);
     const serverActive = accountMode === 'server' && accountKeysEnabled;
-    const [chatMode, setChatMode] = useState<ChatMode>('build');
+    const [chatMode, setChatMode] = useState<ChatMode>(() => initialChatMode(initialMessages));
     const terminalContexts = useStore(terminalContextAttachments);
     const [agentMode, setAgentMode] = useState(() => Cookies.get('agentMode') === 'true');
     const [selectedElement, setSelectedElement] = useState<ElementInfo | null>(null);
@@ -333,7 +338,7 @@ export const ChatImpl = memo(
 
             return {
               ...settings,
-              projectContext: takeRequirementsEdited(projectContext),
+              projectContext: takeRequirementsEdited(projectContext, settings.chatMode),
               files: getChatRequestFiles(
                 workbenchStore.files.get(),
                 settings.chatMode === 'build' && settings.agentMode,
@@ -1303,10 +1308,10 @@ export const ChatImpl = memo(
       chatMode,
       isLoading,
       textareaRef,
-      startBuild: () => {
-        setChatMode('build');
-        setAgentMode(true);
-        setSecureCookie('agentMode', 'true', { expires: 30 });
+      setModes: (mode, agent) => {
+        setChatMode(mode);
+        setAgentMode(agent);
+        setSecureCookie('agentMode', String(agent), { expires: 30 });
       },
       send: (text) => void sendMessage({} as React.UIEvent, text),
     });

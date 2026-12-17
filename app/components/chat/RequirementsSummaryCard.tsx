@@ -54,6 +54,15 @@ export function RequirementsSummaryCard({ doc, readOnly, onBuild, onRevise }: Re
   );
 }
 
+/** The activity label of a `requirements_update` call, for business users. */
+export function requirementsToolLabel(state: string | undefined): string {
+  if (state === 'output-error') {
+    return t('chat.requirements.tool.failed');
+  }
+
+  return t(state === 'output-available' ? 'chat.requirements.tool.done' : 'chat.requirements.tool.running');
+}
+
 /** The card under a saved `requirements_update` call that finished the interview (`done: true`). */
 export function RequirementsToolCard({ tool }: { tool: AnyPart }) {
   return getToolName(tool) === REQUIREMENTS_TOOL ? <SavedRequirementsCard tool={tool} /> : null;

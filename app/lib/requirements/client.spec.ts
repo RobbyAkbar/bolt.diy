@@ -24,6 +24,7 @@ const {
   agreeRequirements,
   applyModelUpdate,
   completedRequirementIds,
+  initialChatMode,
   readRequirements,
   recordBuiltRequirements,
   requirementsEdited,
@@ -271,17 +272,27 @@ describe('takeRequirementsEdited', () => {
   it('flags the next request once after a human edit, then clears the flag', () => {
     const context = { requirements: doc([item('K-1', 'usulan')]) };
 
-    expect(takeRequirementsEdited(context)).toBe(context);
+    expect(takeRequirementsEdited(context, 'build')).toBe(context);
 
     requirementsEdited.set(true);
-    expect(takeRequirementsEdited(context)).toEqual({ ...context, requirementsEdited: true });
+    expect(takeRequirementsEdited(context, 'build')).toEqual({ ...context, requirementsEdited: true });
     expect(requirementsEdited.get()).toBe(false);
-    expect(takeRequirementsEdited(context)).toBe(context);
+    expect(takeRequirementsEdited(context, 'build')).toBe(context);
   });
 
   it('drops the flag when there is no usable document to send', () => {
     requirementsEdited.set(true);
-    expect(takeRequirementsEdited(undefined)).toBeUndefined();
+    expect(takeRequirementsEdited(undefined, 'interview')).toBeUndefined();
+    expect(requirementsEdited.get()).toBe(false);
+  });
+
+  it('keeps the flag through a discuss request, which carries no requirements block', () => {
+    const context = { requirements: doc([item('K-1', 'usulan')]) };
+    requirementsEdited.set(true);
+
+    expect(takeRequirementsEdited(context, 'discuss')).toBe(context);
+    expect(requirementsEdited.get()).toBe(true);
+    expect(takeRequirementsEdited(context, 'interview')).toEqual({ ...context, requirementsEdited: true });
     expect(requirementsEdited.get()).toBe(false);
   });
 });
@@ -306,5 +317,39 @@ describe('agreeRequirements', () => {
     await expect(agreeRequirements()).resolves.toBe(false);
 
     expect(mocks.saveFileContent).not.toHaveBeenCalled();
+  });
+
+  it('returns false and writes nothing when a build could not be sent (no lease)', async () => {
+    mocks.files.get.mockReturnValue(filesWith(serializeRequirements(doc([item('K-1', 'usulan')]))));
+    mocks.sendBlock.mockReturnValue('project.readonly.send');
+
+    await expect(agreeRequirements()).resolves.toBe(false);
+    expect(mocks.sendBlock).toHaveBeenCalledWith('build');
+    expect(mocks.saveFileContent).not.toHaveBeenCalled();
+  });
+});
+
+describe('initialChatMode', () => {
+  const call = (type: string) => ({ type, toolCallId: 'c1', state: 'output-available', input: {}, output: {} });
+  const msg = (role: 'user' | 'assistant', parts: unknown[]) => ({ id: role, role, parts }) as never;
+
+  it('reopens an interview when the last assistant message called requirements_update', () => {
+    expect(
+      initialChatMode([
+        msg('user', [{ type: 'text', text: 'hi' }]),
+        msg('assistant', [{ type: 'text', text: 'Siapa penggunanya?' }, call('tool-requirements_update')]),
+        msg('user', [{ type: 'text', text: 'Staf gudang' }]),
+      ]),
+    ).toBe('interview');
+  });
+
+  it('starts in build otherwise: no messages, or a later assistant message without the tool', () => {
+    expect(initialChatMode([])).toBe('build');
+    expect(
+      initialChatMode([
+        msg('assistant', [call('tool-requirements_update')]),
+        msg('assistant', [{ type: 'text', text: 'Selesai' }, call('tool-agent_plan')]),
+      ]),
+    ).toBe('build');
   });
 });

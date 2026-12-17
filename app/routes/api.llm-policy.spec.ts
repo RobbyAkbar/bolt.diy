@@ -371,6 +371,33 @@ describe('LLM routes enforce the org model policy', () => {
       expect(tools).toEqual(['requirements_update']);
     });
 
+    it('interview: the system prompt carries no web research instructions', async () => {
+      const interview = await sent({ ...chat('hi'), chatMode: 'interview' });
+      expect(interview.system).toContain('requirements interviewer');
+      expect(interview.system).not.toContain('web_research_tools');
+
+      openAILike.model.doStreamCalls.length = 0;
+
+      expect((await sent({ ...chat('hi'), chatMode: 'build' })).system).toContain('web_research_tools');
+    });
+
+    it('a request without chatMode is discuss: a viewer may send it, and it carries no requirements block', async () => {
+      const projectId = (await createProject(kit.db, { name: 'G', ownerId: await userIdOf(kit.db, 'someone-else') }))
+        .id;
+      await setMember(kit.db, projectId, await userIdOf(kit.db, 'biz1'), 'viewer', 'x');
+
+      const { chatMode: _discuss, ...noMode } = chat('hi');
+      const res = await post('/api/chat', { ...noMode, projectId }, asRole('business'));
+      await res.text();
+      await Promise.all(kit.pending);
+      expect(res.status).toBe(200);
+
+      openAILike.model.doStreamCalls.length = 0;
+
+      const { system } = await sent({ ...noMode, projectContext: { requirements: doc } });
+      expect(system).not.toContain('<project_requirements>');
+    });
+
     it('build with projectContext.requirements carries the block; discuss does not', async () => {
       const build = await sent({ ...chat('hi'), chatMode: 'build', projectContext: { requirements: doc } });
       expect(build.system).toContain('<project_requirements>');

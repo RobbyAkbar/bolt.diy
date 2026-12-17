@@ -44,6 +44,12 @@ describe('buildRequirementsPrompt', () => {
     expect(JSON.parse(json).items[0].title).toBe(title);
   });
 
+  it('tells the model never to write the requirements file itself', () => {
+    const sentence = 'Never create or edit .rakit/requirements.json yourself; RakIT updates it.';
+    expect(buildRequirementsPrompt(doc(), false)).toContain(sentence);
+    expect(buildRequirementsPrompt(undefined, true)).toContain(sentence);
+  });
+
   it('is empty without a document and without an edit', () => {
     expect(buildRequirementsPrompt(undefined, false)).toBe('');
   });

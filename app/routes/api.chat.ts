@@ -100,8 +100,11 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   const files = asFileMap(body.files);
   const designScheme = asDesignScheme(body.designScheme);
 
+  // A request without chatMode is discuss everywhere: no lease, no requirements block.
+  const writesProject = chatMode === 'build' || chatMode === 'interview';
+
   // S2: build needs the project's workspace lease, discuss a role in it; only a checked id reaches the usage row.
-  const projectId = await checkedProjectId(request, context, body.projectId, chatMode !== 'discuss');
+  const projectId = await checkedProjectId(request, context, body.projectId, writesProject);
 
   if (projectId instanceof Response) {
     return projectId;
@@ -121,9 +124,9 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
   const contextPrompt = [
     buildRulesPrompt(await loadOrgRules(context as unknown as UsageContext), body.projectContext),
-    chatMode === 'discuss'
-      ? ''
-      : buildRequirementsPrompt(body.projectContext?.requirements, body.projectContext?.requirementsEdited === true),
+    writesProject
+      ? buildRequirementsPrompt(body.projectContext?.requirements, body.projectContext?.requirementsEdited === true)
+      : '',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -425,12 +428,15 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
         const options: Omit<StreamingOptions, 'messages'> = {
           supabaseConnection: supabase,
-          system: getWebResearchInstructions({
-            browserUseToolNames,
-            webToolNames: Object.keys(projectTools).filter(
-              (toolName) => toolName === 'web_search' || toolName === 'web_fetch',
-            ),
-          }),
+          system:
+            chatMode === 'interview'
+              ? undefined
+              : getWebResearchInstructions({
+                  browserUseToolNames,
+                  webToolNames: Object.keys(projectTools).filter(
+                    (toolName) => toolName === 'web_search' || toolName === 'web_fetch',
+                  ),
+                }),
 
           ...(hasTools
             ? { tools, ...(agentProgress.status !== 'inactive' ? { prepareStep: agentLoop.prepareStep } : {}) }

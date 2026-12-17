@@ -20,6 +20,8 @@ export function buildRequirementsPrompt(doc: Requirements | undefined, edited: b
     lines.push('The user edited these requirements in the Requirements panel since your last reply.');
   }
 
+  lines.push('Never create or edit .rakit/requirements.json yourself; RakIT updates it.');
+
   lines.push('</project_requirements>');
 
   return lines.join('\n');

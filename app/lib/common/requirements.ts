@@ -51,11 +51,38 @@ export function serializeRequirements(doc: Requirements): string {
   return JSON.stringify(doc, null, 2) + '\n';
 }
 
+const sameFields = (a: RequirementItem, b: RequirementItem | undefined, keys: (keyof RequirementItem)[]) =>
+  b !== undefined && keys.every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
+
+const CONTENT: (keyof RequirementItem)[] = ['title', 'story', 'acceptance'];
+const ALL_FIELDS: (keyof RequirementItem)[] = [...CONTENT, 'id', 'priority', 'status', 'origin'];
+
+/*
+ * A status vouches for content: built or accepted items stay exactly as stored, and an agreed item whose
+ * content the model changes goes back to usulan. Only the model's own unagreed items may be dropped by it.
+ */
 export function mergeModelUpdate(current: Requirements | null, proposed: Requirements): Requirements {
   const old = new Map((current?.items ?? []).map((i) => [i.id, i]));
   const proposedIds = new Set(proposed.items.map((i) => i.id));
-  const fromModel = proposed.items.map((i) => ({ ...i, status: old.get(i.id)?.status ?? ('usulan' as const) }));
-  const kept = (current?.items ?? []).filter((i) => i.status !== 'usulan' && !proposedIds.has(i.id));
+
+  const fromModel = proposed.items.map((i): RequirementItem => {
+    const was = old.get(i.id);
+
+    if (!was) {
+      return { ...i, status: 'usulan' };
+    }
+
+    if (was.status === 'dibangun' || was.status === 'diterima') {
+      return was;
+    }
+
+    const reagree = was.status === 'disepakati' && !sameFields(was, i, CONTENT);
+
+    return { ...i, status: reagree ? 'usulan' : was.status, origin: was.origin };
+  });
+  const kept = (current?.items ?? []).filter(
+    (i) => !proposedIds.has(i.id) && (i.status !== 'usulan' || i.origin !== 'wawancara'),
+  );
 
   return { ...proposed, items: [...fromModel, ...kept] };
 }
@@ -92,7 +119,14 @@ export function checkHumanEdit(
   const was = new Map(before.items.map((i) => [i.id, i.status]));
   const accepted = after.items.some((i) => i.status === 'diterima' && was.get(i.id) !== 'diterima');
 
-  return accepted ? 'requirements.error.acceptOwnerOnly' : null;
+  if (accepted) {
+    return 'requirements.error.acceptOwnerOnly';
+  }
+
+  const now = new Map(after.items.map((i) => [i.id, i]));
+  const touched = before.items.some((i) => i.status === 'diterima' && !sameFields(i, now.get(i.id), ALL_FIELDS));
+
+  return touched ? 'requirements.error.acceptedOwnerOnly' : null;
 }
 
 export function checkLimits(doc: Requirements): string | null {

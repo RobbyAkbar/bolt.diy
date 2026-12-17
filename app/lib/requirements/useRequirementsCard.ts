@@ -3,14 +3,15 @@ import { toast } from 'react-toastify';
 import type { ChatMode } from '~/lib/common/chat-mode';
 import { t } from '~/lib/i18n';
 import { agreeRequirements, requirementsCardActions } from '~/lib/requirements/client';
+import { sendBlock } from '~/lib/stores/project';
 
 interface Options {
   chatMode: ChatMode;
   isLoading: boolean;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
 
-  /** Switches the chat to build mode with the agent on. */
-  startBuild: () => void;
+  /** Switches the chat mode and the agent, as the mode buttons do. */
+  setModes: (chatMode: ChatMode, agentMode: boolean) => void;
   send: (text: string) => void;
 }
 
@@ -28,11 +29,11 @@ export function useRequirementsCard(options: Options) {
         agreeRequirements()
           .then((agreed) => {
             if (!agreed) {
-              toast.error(t('chat.requirements.invalid'));
+              toast.error(t(sendBlock('build') ?? 'chat.requirements.invalid'));
               return false;
             }
 
-            latest.current.startBuild();
+            latest.current.setModes('build', true);
             setBuildRequested(true);
 
             return true;
@@ -41,14 +42,28 @@ export function useRequirementsCard(options: Options) {
             toast.error(error instanceof Error ? error.message : String(error));
             return false;
           }),
-      revise: () => latest.current.textareaRef.current?.focus(),
+      revise: () => {
+        latest.current.setModes('interview', false);
+        latest.current.textareaRef.current?.focus();
+      },
     });
 
     return () => requirementsCardActions.set(null);
   }, []);
 
+  const lastMode = useRef(options.chatMode);
+
   // Sends only after build mode has rendered, so the request body carries it, and never into a running stream.
   useEffect(() => {
+    const leftBuild = lastMode.current === 'build' && options.chatMode !== 'build';
+    lastMode.current = options.chatMode;
+
+    // The user switched away before the build message went out: drop it rather than send it on a later return.
+    if (leftBuild) {
+      setBuildRequested(false);
+      return;
+    }
+
     if (buildRequested && options.chatMode === 'build' && !options.isLoading) {
       setBuildRequested(false);
       latest.current.send(t('chat.requirements.buildMessage'));

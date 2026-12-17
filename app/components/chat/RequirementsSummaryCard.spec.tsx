@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RequirementsSummaryCard, RequirementsToolCard } from './RequirementsSummaryCard';
+import { RequirementsSummaryCard, RequirementsToolCard, requirementsToolLabel } from './RequirementsSummaryCard';
 import type { Requirements } from '~/lib/common/requirements';
 import { requirementsCardActions } from '~/lib/requirements/client';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
@@ -145,5 +145,13 @@ describe('RequirementsToolCard', () => {
     currentProject.set({ id: 'p1', name: 'Gudang', role: 'viewer', held: false } as unknown as OpenProject);
     render(<RequirementsToolCard tool={part(true, { saved: true })} />);
     expect((screen.getByRole('button', { name: 'Bangun aplikasinya' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('requirementsToolLabel', () => {
+  it('names the requirements_update call in plain words, not by its tool name', () => {
+    expect(requirementsToolLabel('input-available')).toBe('Mencatat kebutuhan');
+    expect(requirementsToolLabel('output-available')).toBe('Kebutuhan dicatat');
+    expect(requirementsToolLabel('output-error')).toBe('Kebutuhan tidak tersimpan');
   });
 });

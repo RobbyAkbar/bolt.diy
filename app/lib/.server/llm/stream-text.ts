@@ -368,10 +368,10 @@ export async function streamText(props: {
   const streamParams = {
     model: onToolCallRetry ? withAgentToolCallRecovery(boundedModel, onToolCallRetry) : boundedModel,
     system: [
-      applyRuntimeEnvironment(
-        chatMode === 'build' ? systemPrompt : chatMode === 'interview' ? interviewPrompt() : discussPrompt(),
-        runtime,
-      ),
+      // The interviewer never runs code, so it gets no runtime block.
+      chatMode === 'interview'
+        ? interviewPrompt()
+        : applyRuntimeEnvironment(chatMode === 'build' ? systemPrompt : discussPrompt(), runtime),
       props.contextPrompt,
       additionalSystemInstructions,
     ]

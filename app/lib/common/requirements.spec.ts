@@ -62,12 +62,49 @@ describe('requirements', () => {
     const current = doc([item('K-1', 'disepakati'), item('K-2', 'diterima'), item('K-3')]);
     const proposed = doc([{ ...item('K-1', 'diterima'), title: 'Baru' }, item('K-4', 'dibangun')]);
     const merged = mergeModelUpdate(current, proposed);
+
+    // R12: changed content on an agreed item asks for agreement again.
     expect(merged.items.map((i) => [i.id, i.status])).toEqual([
-      ['K-1', 'disepakati'],
+      ['K-1', 'usulan'],
       ['K-4', 'usulan'],
       ['K-2', 'diterima'],
     ]);
     expect(merged.items[0].title).toBe('Baru');
+  });
+
+  it('mergeModelUpdate keeps an agreed item agreed when the model leaves its content unchanged', () => {
+    const current = doc([item('K-1', 'disepakati')]);
+    const merged = mergeModelUpdate(current, doc([{ ...item('K-1', 'usulan'), priority: 'nanti' }]));
+    expect(merged.items[0].status).toBe('disepakati');
+  });
+
+  it.each(['title', 'story', 'acceptance'] as const)(
+    'mergeModelUpdate resets an agreed item to usulan when the model changes its %s',
+    (field) => {
+      const changed = { title: 'Lain', story: 'Cerita lain', acceptance: ['Kriteria lain'] }[field];
+      const merged = mergeModelUpdate(doc([item('K-1', 'disepakati')]), doc([{ ...item('K-1'), [field]: changed }]));
+      expect(merged.items[0]).toMatchObject({ status: 'usulan', [field]: changed });
+    },
+  );
+
+  it.each(['dibangun', 'diterima'] as const)('mergeModelUpdate keeps a %s item exactly as stored', (status) => {
+    const stored = item('K-1', status);
+
+    const merged = mergeModelUpdate(
+      doc([stored]),
+      doc([{ ...item('K-1'), title: 'Diubah model', story: 'x', acceptance: [], priority: 'nanti', origin: 'review' }]),
+    );
+    expect(merged.items).toEqual([stored]);
+  });
+
+  it('mergeModelUpdate keeps human-added items the model omitted, and keeps the stored origin', () => {
+    const added = { ...item('K-2'), origin: 'masukan' as const };
+    const current = doc([item('K-1'), added, { ...item('K-3'), origin: 'review' as const }]);
+    const merged = mergeModelUpdate(current, doc([{ ...item('K-3'), origin: 'wawancara' }]));
+    expect(merged.items.map((i) => [i.id, i.origin])).toEqual([
+      ['K-3', 'review'],
+      ['K-2', 'masukan'],
+    ]);
   });
 
   it('mergeModelUpdate with no current file sets every item to usulan', () => {
@@ -94,6 +131,21 @@ describe('requirements', () => {
     expect(checkHumanEdit(before, after, 'editor')).toBe('requirements.error.acceptOwnerOnly');
     expect(checkHumanEdit(before, after, 'owner')).toBeNull();
     expect(checkHumanEdit(before, after, null)).toBeNull();
+  });
+
+  it('checkHumanEdit forbids an editor any change to an accepted item', () => {
+    const before = doc([item('K-1', 'diterima'), item('K-2')]);
+    const locked = 'requirements.error.acceptedOwnerOnly';
+    expect(checkHumanEdit(before, doc([{ ...item('K-1', 'diterima'), title: 'Ubah' }, item('K-2')]), 'editor')).toBe(
+      locked,
+    );
+    expect(checkHumanEdit(before, doc([item('K-1', 'dibangun'), item('K-2')]), 'editor')).toBe(locked);
+    expect(checkHumanEdit(before, doc([item('K-2')]), 'editor')).toBe(locked);
+    expect(checkHumanEdit(before, doc([item('K-1', 'diterima'), { ...item('K-2'), title: 'Ubah' }]), 'editor')).toBe(
+      null,
+    );
+    expect(checkHumanEdit(before, doc([item('K-1', 'dibangun'), item('K-2')]), 'owner')).toBeNull();
+    expect(checkHumanEdit(before, doc([item('K-2')]), null)).toBeNull();
   });
 
   it('checkLimits measures the serialized UTF-8 bytes', () => {

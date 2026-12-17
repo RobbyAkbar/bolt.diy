@@ -109,4 +109,12 @@ describe('context prompt and chat mode', () => {
     expect(system).not.toBe(build);
     expect(system).not.toContain('boltArtifact');
   });
+
+  it('interview on the remote runtime gets no runtime block; build still does', async () => {
+    const system = await run({ chatMode: 'interview', runtime: 'remote' });
+    expect(system).toContain('requirements interviewer');
+    expect(system).not.toContain('runtime_environment');
+    expect(system).not.toContain('Linux container');
+    expect(await run({ chatMode: 'build', runtime: 'remote' })).toContain('<runtime_environment>');
+  });
 });
