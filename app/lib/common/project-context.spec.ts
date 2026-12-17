@@ -73,6 +73,16 @@ describe('readProjectContext requirements', () => {
 
     const r = readProjectContext(file(serializeRequirements(big)));
     expect(r.projectContext).toBeUndefined();
-    expect(r.oversize).toBe(true);
+    expect(r.oversize).toBe(false);
+    expect(r.requirementsInvalid).toBe(true);
+  });
+
+  it('still sends the rules when the requirements file is unusable', () => {
+    const files = { ...file('{'), [key]: { type: 'file', content: '# Aturan', isBinary: false } } as FileMap;
+    expect(readProjectContext(files)).toEqual({
+      projectContext: { rules: '# Aturan' },
+      oversize: false,
+      requirementsInvalid: true,
+    });
   });
 });

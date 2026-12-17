@@ -2,7 +2,7 @@
 import { z } from 'zod';
 
 export const REQUIREMENTS_PATH = '.rakit/requirements.json';
-export const REQUIREMENTS_LIMITS = { ITEMS: 60, BYTES: 49152 } as const;
+export const REQUIREMENTS_LIMITS = { BYTES: 32768, ITEMS: 40 } as const;
 
 const shortList = z.array(z.string().max(200)).max(20);
 

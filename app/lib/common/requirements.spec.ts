@@ -7,6 +7,7 @@ import {
   mergeModelUpdate,
   parseRequirements,
   requirementsSchema,
+  serializeRequirements,
   type RequirementItem,
   type RequirementStatus,
   type Requirements,
@@ -107,5 +108,37 @@ describe('requirements', () => {
       })),
     );
     expect(checkLimits(many)).toBe('requirements.error.tooLarge');
+  });
+
+  it('checkLimits passes at exactly 32768 bytes and fails one byte over', () => {
+    const bytes = (d: Requirements) => new TextEncoder().encode(serializeRequirements(d)).length;
+
+    let d = doc(
+      Array.from({ length: 25 }, (_, n) => ({
+        ...item(`K-${n + 1}`),
+        story: '',
+        acceptance: Array(3).fill('a'.repeat(300)),
+      })),
+    );
+
+    let rest = 32768 - bytes(d);
+
+    d = {
+      ...d,
+      items: d.items.map((i) => {
+        const add = Math.min(rest, 600);
+        rest -= add;
+
+        return { ...i, story: 'a'.repeat(add) };
+      }),
+    };
+    expect(rest).toBe(0);
+    expect(bytes(d)).toBe(32768);
+    expect(requirementsSchema.safeParse(d).success).toBe(true);
+    expect(checkLimits(d)).toBeNull();
+
+    const over = { ...d, summary: `${d.summary}a` };
+    expect(bytes(over)).toBe(32769);
+    expect(checkLimits(over)).toBe('requirements.error.tooLarge');
   });
 });

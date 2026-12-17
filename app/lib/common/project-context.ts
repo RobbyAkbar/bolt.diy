@@ -47,7 +47,7 @@ export function readProjectContext(files: FileMap): {
     if (!parsed.ok) {
       requirementsInvalid = true;
     } else if (checkLimits(parsed.doc) !== null) {
-      oversize = true;
+      requirementsInvalid = true;
     } else {
       projectContext.requirements = parsed.doc;
     }
