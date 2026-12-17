@@ -91,6 +91,7 @@ if [ "$USER_NAME" = bolt-sandbox ]; then
 else
   deploy_images "$DOCKER_SOCK_URL" "${RAKIT_IMAGES_DIR:-}"
 fi
+[ -n "${RAKIT_IMAGES_DIR:-}" ] || probe_image "$DOCKER_SOCK_URL"
 
 cat > "/etc/$USER_NAME.env" <<EOF
 RUNTIME_DOCKER_SOCKET=$RUNTIME_DIR/docker.sock

@@ -39,6 +39,17 @@ deploy_images() {
   ${RAKIT_RUN:-} env DOCKER_HOST="$1" docker load -i "$2/deploy.tar"
 }
 
+# probe_image <docker-host>: online installs (no package) pull the image verify-sandbox-host.sh probes with, since
+# verify no longer pulls it. The name is read from that script, like build-package.sh does. A failed pull only warns:
+# verify then reports the missing image.
+probe_image() {
+  _img=$(sed -n 's/^PROBE_IMAGE=//p' "$HOST_DIR/verify-sandbox-host.sh" | head -n 1)
+  [ -n "$_img" ] || { echo "no PROBE_IMAGE line in $HOST_DIR/verify-sandbox-host.sh" >&2; return 1; }
+  ${RAKIT_RUN:-} env DOCKER_HOST="$1" docker image inspect "$_img" >/dev/null 2>&1 && return 0
+  ${RAKIT_RUN:-} env DOCKER_HOST="$1" docker pull -q "$_img" >/dev/null ||
+    echo "WARN: could not pull $_img; verify-sandbox-host.sh needs it" >&2
+}
+
 # rootless_daemon_json <pool> <mirror-or-empty>
 rootless_daemon_json() {
   _m=

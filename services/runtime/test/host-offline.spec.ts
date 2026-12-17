@@ -17,16 +17,24 @@ function setup(installed = '') {
   const pkg = join(root, 'pkg');
   mkdirSync(bin);
   mkdirSync(hostDir);
+
   const fake = (name: string, body: string) => {
     writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
     chmodSync(join(bin, name), 0o755);
   };
+
   const log = (n: string) => join(root, `${n}.log`);
   const logger = (n: string) => `echo "$@" >> "${log(n)}"`;
 
   fake('dpkg', `case ",${installed}," in *",$2,"*) exit 0;; esac; exit 1`);
   fake('apt-get', logger('apt-get'));
-  fake('docker', logger('docker'));
+
+  // DOCKER_IMAGE_MISSING makes `image inspect` fail; DOCKER_PULL_FAIL makes `pull` fail.
+  fake(
+    'docker',
+    `${logger('docker')}; case "$1" in image) [ -z "$DOCKER_IMAGE_MISSING" ] ;; pull) [ -z "$DOCKER_PULL_FAIL" ] ;; esac`,
+  );
+  writeFileSync(join(hostDir, 'verify-sandbox-host.sh'), readFileSync(join(HOST, 'verify-sandbox-host.sh')));
   writeFileSync(join(hostDir, 'build-site-image.sh'), `#!/bin/sh\n${logger('site')}\n`);
 
   const fn = (cmd: string, env: Record<string, string> = {}) =>
@@ -36,7 +44,11 @@ function setup(installed = '') {
     });
   const calls = (n: string) =>
     existsSync(log(n))
-      ? readFileSync(log(n), 'utf8').trim().split('\n').filter(Boolean).map((l) => l.split(' '))
+      ? readFileSync(log(n), 'utf8')
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map((l) => l.split(' '))
       : [];
   const pkgDir = (files: Record<string, string>) => {
     for (const [f, c] of Object.entries(files)) {
@@ -86,6 +98,31 @@ describe('lib-offline.sh', () => {
     expect(calls('site')).toEqual([]);
   });
 
+  const PROBE = /^PROBE_IMAGE=(.+)$/m.exec(readFileSync(join(HOST, 'verify-sandbox-host.sh'), 'utf8'))?.[1];
+
+  it('online: pulls the verify probe image when the daemon lacks it', () => {
+    const { fn, calls } = setup();
+    expect(PROBE).toBeTruthy();
+    expect(fn('probe_image unix:///x', { DOCKER_IMAGE_MISSING: '1' }).status).toBe(0);
+    expect(calls('docker')).toEqual([
+      ['image', 'inspect', PROBE],
+      ['pull', '-q', PROBE],
+    ]);
+  });
+
+  it('online: no pull when the probe image is already there', () => {
+    const { fn, calls } = setup();
+    expect(fn('probe_image unix:///x').status).toBe(0);
+    expect(calls('docker')).toEqual([['image', 'inspect', PROBE]]);
+  });
+
+  it('a failed pull warns and does not fail the setup (verify reports it)', () => {
+    const { fn } = setup();
+    const r = fn('probe_image unix:///x', { DOCKER_IMAGE_MISSING: '1', DOCKER_PULL_FAIL: '1' });
+    expect(r.status).toBe(0);
+    expect(r.stderr).toContain(`WARN: could not pull ${PROBE}`);
+  });
+
   it('loads the deploy image only when packaged', () => {
     const { fn, calls, pkgDir, pkg } = setup();
     fn('deploy_images unix:///x ""');
@@ -124,6 +161,12 @@ describe('setup scripts', () => {
     const inner = block.slice(0, block.indexOf('\n  fi'));
     expect(inner).toContain('site_image');
     expect(block.slice(inner.length)).not.toContain('site_image');
+  });
+
+  it('sandbox and deploy setup pull the verify probe image only when no package directory is given', () => {
+    expect(readFileSync(SANDBOX_SETUP, 'utf8')).toContain(
+      '[ -n "${RAKIT_IMAGES_DIR:-}" ] || probe_image "$DOCKER_SOCK_URL"',
+    );
   });
 
   it('both scripts source the library and no longer call apt-get directly', () => {
