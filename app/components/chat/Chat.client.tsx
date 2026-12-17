@@ -13,6 +13,7 @@ import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/api
 import { removeSecureCookie, setSecureCookie } from '~/lib/api/secure-cookies';
 import { isServerAgentTool } from '~/lib/common/agentLoop';
 import { getChatRequestFiles } from '~/lib/common/chatRequestFiles';
+import { readProjectContext } from '~/lib/common/project-context';
 import { STARTER_BUILD_FLAG } from '~/lib/common/starterBuild';
 import { useMessageParser, usePromptEnhancer, useShortcuts } from '~/lib/hooks';
 import { useSettings } from '~/lib/hooks/useSettings';
@@ -304,6 +305,8 @@ export const ChatImpl = memo(
     const requestSettingsRef = useRef(requestSettings);
     requestSettingsRef.current = requestSettings;
 
+    const rulesWarnedRef = useRef(false);
+
     const [transport] = useState(
       () =>
         new DefaultChatTransport({
@@ -312,9 +315,16 @@ export const ChatImpl = memo(
           // Read the latest project files on send without subscribing the chat UI to file updates.
           body: () => {
             const settings = requestSettingsRef.current;
+            const { projectContext, oversize } = readProjectContext(workbenchStore.files.get());
+
+            if (oversize && !rulesWarnedRef.current) {
+              rulesWarnedRef.current = true;
+              toast.warning(t('chat.rules.tooLarge'));
+            }
 
             return {
               ...settings,
+              projectContext,
               files: getChatRequestFiles(
                 workbenchStore.files.get(),
                 settings.chatMode === 'build' && settings.agentMode,

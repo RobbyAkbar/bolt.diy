@@ -1,5 +1,6 @@
 export const en: Record<string, string> = {
   'common.signOut': 'Sign out',
+  'chat.rules.tooLarge': '.rakit/rules.md is larger than 16 KB, so the AI ignores it. Shorten the file.',
   'chat.enhanceFailed': 'Prompt enhancement failed',
   'common.admin': 'Admin',
   'admin.nav.users': 'Users',
