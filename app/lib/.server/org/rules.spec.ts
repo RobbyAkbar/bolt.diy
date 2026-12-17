@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadOrgRules } from './rules';
+import { DEFAULT_LLM_POLICY } from './model-policy';
+import { loadOrgRules, publicStartersAllowed } from './rules';
 import { setOrgSetting } from './settings';
 import type { UsageContext } from '~/lib/.server/usage/identity';
 import { createTestD1 } from '~/lib/.server/usage/test-d1';
@@ -33,5 +34,14 @@ describe('loadOrgRules', () => {
 
   it('outside server mode it never touches a database', async () => {
     expect(await loadOrgRules({ cloudflare: { env: {} } } as UsageContext)).toBeNull();
+  });
+});
+
+describe('publicStartersAllowed', () => {
+  it('allowed in byok, hidden in org until the admin switches them on', async () => {
+    expect(await publicStartersAllowed(db, { ...DEFAULT_LLM_POLICY, mode: 'byok' })).toBe(true);
+    expect(await publicStartersAllowed(db, { ...DEFAULT_LLM_POLICY, mode: 'org' })).toBe(false);
+    await setOrgSetting(db, 'templates', { publicStarters: true }, 'admin-1');
+    expect(await publicStartersAllowed(db, { ...DEFAULT_LLM_POLICY, mode: 'org' })).toBe(true);
   });
 });

@@ -23,7 +23,9 @@ const FrameworkLink: React.FC<FrameworkLinkProps> = ({ template }) => (
 );
 
 const StarterTemplates: React.FC = () => {
-  if (useLlmPolicy()?.noEgress) {
+  const policy = useLlmPolicy();
+
+  if (policy?.noEgress || policy?.starters === false) {
     return null;
   }
 

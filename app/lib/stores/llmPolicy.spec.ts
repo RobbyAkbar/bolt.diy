@@ -13,6 +13,7 @@ const org = {
   mode: 'org',
   noEgress: false,
   webTools: true,
+  starters: true,
   selectable: true,
   defaults: { agent: { provider: 'OpenAILike', model: 'corp-coder' } },
   models: [{ provider: 'OpenAILike', model: 'corp-coder', label: null, tier: 'B', contextWindow: 32768 }],

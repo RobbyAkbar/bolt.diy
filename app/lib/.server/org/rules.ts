@@ -1,4 +1,5 @@
 import { isServerMode } from './auth';
+import type { LlmPolicy } from './model-policy';
 import { getOrgSetting } from './settings';
 import type { UsageContext } from '~/lib/.server/usage/identity';
 
@@ -23,4 +24,9 @@ export async function getRulesSettings(db: D1Database): Promise<RulesSettings> {
   const templates = await getOrgSetting<{ publicStarters?: unknown }>(db, TEMPLATES_KEY);
 
   return { rules: typeof rules === 'string' ? rules : '', publicStarters: templates?.publicStarters === true };
+}
+
+/** Public bolt.diy starters are an outside fetch: in org mode they stay hidden until the admin allows them. */
+export async function publicStartersAllowed(db: D1Database, policy: LlmPolicy): Promise<boolean> {
+  return policy.mode !== 'org' || (await getRulesSettings(db)).publicStarters;
 }

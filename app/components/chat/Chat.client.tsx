@@ -1074,7 +1074,7 @@ export const ChatImpl = memo(
       if (!chatStarted && !currentProject.get()) {
         setFakeLoading(true);
 
-        if (autoSelectTemplate && !llmPolicy?.noEgress) {
+        if (autoSelectTemplate && !llmPolicy?.noEgress && llmPolicy?.starters !== false) {
           const { template, title } = await selectStarterTemplate({
             message: finalMessageContent,
             model,

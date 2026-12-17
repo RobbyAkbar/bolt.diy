@@ -34,6 +34,7 @@ export const POLICY_MESSAGES = {
   quotaExceeded: 'Kuota pemakaian AI Anda untuk bulan ini sudah habis. Hubungi admin RakIT untuk menambah kuota.',
   noEgressNeedsOrg: 'Saklar "kode tidak keluar jaringan" hanya tersedia di mode org.',
   webToolsOff: 'Pencarian web dimatikan oleh kebijakan perusahaan.',
+  startersHidden: 'Template publik dimatikan oleh admin. Gunakan template perusahaan.',
   templatesOff: 'Template publik tidak tersedia: kode tidak keluar jaringan.',
 };
 

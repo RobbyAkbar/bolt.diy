@@ -116,6 +116,17 @@ describe('model routes answer from the company policy', () => {
     expect((await get('/api/llm/policy', {}, Object.assign(Object.create(kit.context), plain))).status).toBe(404);
   });
 
+  it('/api/llm/policy: starters is false in org mode until the admin switch, true in byok', async () => {
+    expect((await (await get('/api/llm/policy', asRole('developer'))).json()).starters).toBe(false);
+
+    await setOrgSetting(kit.db, 'templates', { publicStarters: true }, 'root');
+    expect((await (await get('/api/llm/policy', asRole('developer'))).json()).starters).toBe(true);
+
+    await setOrgSetting(kit.db, 'templates', { publicStarters: false }, 'root');
+    await setOrgSetting(kit.db, 'llm', { mode: 'byok' }, 'root');
+    expect((await (await get('/api/llm/policy', asRole('developer'))).json()).starters).toBe(true);
+  });
+
   it('/api/me: features.orgModels follows the mode', async () => {
     expect((await (await get('/api/me', asRole('developer'))).json()).features.orgModels).toBe(true);
 
