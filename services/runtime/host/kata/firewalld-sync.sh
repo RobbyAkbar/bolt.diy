@@ -38,7 +38,10 @@ else
   cur=$(fwc --list-rich-rules)
   current_target=$(fwc --get-target)
   run=$(firewall-cmd --policy=$POLICY --list-rich-rules)
-  runtime_target=$(firewall-cmd --policy=$POLICY --get-target)
+  # firewalld 2.x reads a policy's target only with --permanent; the runtime one is a line of --info-policy.
+  info=$(firewall-cmd --info-policy=$POLICY)
+  runtime_target=$(printf '%s\n' "$info" | sed -n 's/^[[:space:]]*target:[[:space:]]*//p' | head -n 1)
+  [ -n "$runtime_target" ] || { echo "firewalld-sync: cannot read the runtime target of $POLICY" >&2; exit 1; }
 fi
 lines_of "$cur" > "$tmp/current"
 lines_of "$run" > "$tmp/runtime"

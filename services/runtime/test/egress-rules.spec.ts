@@ -593,9 +593,13 @@ describe('kata', () => {
       sh(`echo "iptables $*" >> "${fwLog}"; case "$*" in -C*) exit 1 ;; esac; exit 0`),
     );
     writeFileSync(join(dir, 'systemctl'), sh('exit 0'));
+    // Behaves like firewalld 2.3: a policy's target is only readable with --permanent; the runtime one comes from
+    // --info-policy (FW_INFO_NO_TARGET drops that line, to prove the sync fails closed).
     writeFileSync(
       join(dir, 'firewall-cmd'),
-      sh(`echo "$*" >> "${fwLog}"; case "$*" in *--list-rich-rules*) ;; *--get-target*) echo ACCEPT ;; esac; exit 0`),
+      sh(
+        `echo "$*" >> "${fwLog}"; case "$*" in *--list-rich-rules*) ;; --permanent*--get-target*) echo ACCEPT ;; *--get-target*) echo "Option can be used only with --permanent." >&2; exit 2 ;; --info-policy=*) echo "bolt-vm-egress (active)"; echo "  priority: -1"; [ -n "\${FW_INFO_NO_TARGET:-}" ] || echo "  target: ACCEPT" ;; esac; exit 0`,
+      ),
     );
     writeFileSync(
       join(dir, 'nft'),
@@ -653,6 +657,26 @@ describe('kata', () => {
         .filter((l) => !l.startsWith('iptables'))
         .pop(),
     ).toBe('--reload');
+  });
+
+  it('firewalld 2.3: the runtime target is read with --info-policy, never --get-target without --permanent', () => {
+    const { dir, fwLog } = fakeBin(false);
+
+    const r = firewall({ PATH: `${dir}:${process.env.PATH}`, BOLT_FIREWALL_DRY_RUN: undefined });
+    const calls = readFileSync(fwLog, 'utf8').trim().split('\n');
+
+    expect(r.status).toBe(0);
+    expect(calls).toContain('--info-policy=bolt-vm-egress');
+    expect(calls.filter((l) => l.includes('--get-target') && !l.startsWith('--permanent'))).toEqual([]);
+  });
+
+  it('runtime target unreadable: the sync fails (unit failed) instead of guessing', () => {
+    const { dir } = fakeBin(false);
+
+    const r = firewall({ PATH: `${dir}:${process.env.PATH}`, BOLT_FIREWALL_DRY_RUN: undefined, FW_INFO_NO_TARGET: '1' });
+
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('runtime target');
   });
 
   it('invalid configuration: firewalld is synced to reject-all, never skipped, never opened', () => {
