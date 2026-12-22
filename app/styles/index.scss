@@ -14,6 +14,16 @@ body {
   background-color: var(--bolt-elements-bg-depth-1);
 }
 
+// The reset makes buttons and fields inherit our text colour but leaves them on the browser's light background,
+// and an icon in a <span> has no size until it is a box. Zero specificity, so any utility class still wins.
+:where(button, textarea, input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file'])) {
+  background-color: transparent;
+}
+
+:where(span[class^='i-'], span[class*=' i-']) {
+  display: inline-block;
+}
+
 html[data-accent-intensity] .bg-accent-500 {
   background-color: color-mix(
     in srgb,
