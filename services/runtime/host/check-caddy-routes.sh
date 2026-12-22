@@ -14,6 +14,10 @@ code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 [ "$(code -H 'X-Auth-User: robby' 'http://127.0.0.1:7070/runtime/sandboxes/x/fs?path=a')" = 403 ] \
   && pass "direct calls without the proxy secret are refused" || bad "direct call without secret was not refused"
 
+# The app-to-runtime channel must never be reachable from outside: Caddy answers 404 (not the login's 401) for it.
+[ "$(code -X POST https://${RAKIT_DOMAIN}/runtime/internal/sandboxes/0123456789abcdef/git)" = 404 ] \
+  && pass "internal runtime channel is closed to the outside" || bad "internal runtime channel is reachable from outside"
+
 # Unknown hosts have no certificate (on-demand TLS asks the runtime, which refuses them), so a direct request ends in a
 # TLS failure (000) that proves nothing. Connect with the main domain's certificate and ask for the unknown name in
 # Host: Caddy routes by Host, so a real status proves the request reached Caddy and what it served there.

@@ -10,6 +10,7 @@ import { createServer, isDockerNetwork } from '../src/server.js';
 
 const HEX = '0123456789abcdef';
 const SECRET = 'sec';
+const INTERNAL = 'i'.repeat(32);
 const ORIGIN = 'https://bolt.microo.dev';
 const RAKIT_ORIGIN = 'https://rakit.microo.dev';
 const W: Grant = { access: 'write', quotaOwner: 'u-robby', retain: true };
@@ -117,6 +118,7 @@ describe('runtime server', () => {
       { maxBodyBytes: 1024, maxSocketsPerSandbox: 3 },
       {
         proxySecret: SECRET,
+        internalSecret: INTERNAL,
         previewDomain: 'bolt.microo.dev',
         allowedOrigins: [ORIGIN, RAKIT_ORIGIN],
         authorize,
@@ -141,6 +143,42 @@ describe('runtime server', () => {
   });
   const http = (path: string, init: RequestInit & { user?: string } = {}) =>
     fetch(`http://${base}${path}`, { ...init, headers: as(init.user ?? 'robby') });
+
+  describe('internal git channel', () => {
+    const gitUrl = (id = HEX) => `http://${base}/runtime/internal/sandboxes/${id}/git`;
+    const post = (headers: Record<string, string>, body: unknown = { op: 'status' }, id = HEX) =>
+      fetch(gitUrl(id), { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    const answerGit = () => {
+      provider.exec.mockImplementationOnce(async () => ({ ...fakeSession(), onData: vi.fn(), exit: Promise.resolve(128) }));
+    };
+
+    it('answers with only the internal secret', async () => {
+      answerGit();
+      const res = await post({ 'x-rakit-internal': INTERNAL });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ op: 'status', initialized: false, head: null, dirty: false });
+      expect(authorize).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a wrong secret', { 'x-rakit-internal': 'x'.repeat(32) }],
+      ['no secret', {}],
+      ['only the proxy secret', { 'x-runtime-proxy-secret': SECRET }],
+    ])('answers 404 with %s', async (_n, headers) => {
+      const res = await post(headers);
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual({ error: 'Not found' });
+      expect(provider.exec).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 for a sandbox that is not running', async () => {
+      expect((await post({ 'x-rakit-internal': INTERNAL }, { op: 'status' }, 'f'.repeat(16))).status).toBe(409);
+    });
+
+    it('answers 400 for a bad request', async () => {
+      expect((await post({ 'x-rakit-internal': INTERNAL }, { op: 'nope' })).status).toBe(400);
+    });
+  });
 
   it('answers 404 on deploy-config when no deploy daemon is configured', async () => {
     expect((await http('/runtime/deploy-config')).status).toBe(404);
@@ -463,6 +501,7 @@ describe('runtime server', () => {
   it('allows 16 sockets per sandbox', async () => {
     const real = createServer(manager as any, () => ops, provider as any, undefined, {
       proxySecret: SECRET,
+      internalSecret: INTERNAL,
       previewDomain: 'bolt.microo.dev',
       allowedOrigins: [ORIGIN],
       authorize,
@@ -925,6 +964,7 @@ describe('deploy routes and app hosts', () => {
     await new Promise<void>((r) => app.listen(0, '127.0.0.1', r));
     server = createServer(manager as any, () => ({}) as any, {} as any, undefined, {
       proxySecret: SECRET,
+      internalSecret: INTERNAL,
       previewDomain: 'bolt.microo.dev',
       allowedOrigins: [ORIGIN, RAKIT_ORIGIN],
       authorize,

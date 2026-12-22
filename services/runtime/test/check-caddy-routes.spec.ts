@@ -62,6 +62,7 @@ describe('check-caddy-routes.sh', () => {
     expect(seen).toContain('domain=nope-check.apps.rakit.example.com');
     expect(seen).toContain('exec rakit-caddy-1');
     expect(seen).not.toMatch(/microo|boltdiy/);
+    expect(seen).toContain('-X POST https://rakit.example.com/runtime/internal/sandboxes/0123456789abcdef/git');
   });
 
   const ENV = {
@@ -82,5 +83,11 @@ describe('check-caddy-routes.sh', () => {
     expect(ok.stdout).toContain('PASS no app served for unknown apps host (404)');
 
     expect(run({ ...ENV, FAKE_CODE: '200' }).stdout).toContain('FAIL unknown host answered 200');
+  });
+
+  it('the internal runtime channel passes only on a 404 from Caddy', () => {
+    const { run } = setup();
+    expect(run({ ...ENV, FAKE_CODE: '404' }).stdout).toContain('PASS internal runtime channel is closed');
+    expect(run({ ...ENV, FAKE_CODE: '401' }).stdout).toContain('FAIL internal runtime channel is reachable');
   });
 });
