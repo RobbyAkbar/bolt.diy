@@ -15,6 +15,9 @@ async function run(args: { context: unknown }, env: ProjectEnv, req: Record<stri
       args.context as UsageContext,
       `/runtime/internal/sandboxes/${encodeURIComponent(env.project.sandboxId)}/git`,
       req,
+
+      // Commit and restore wait for the runtime's own 90 s git deadline.
+      req.op === 'commit' || req.op === 'restore' ? 100_000 : undefined,
     );
 
     return { data };
@@ -28,6 +31,9 @@ async function run(args: { context: unknown }, env: ProjectEnv, req: Record<stri
     if (status === 400 && e instanceof RuntimeError) {
       return { res: bad(e.message) };
     }
+
+    // The status only: runtime text can carry internals.
+    console.error('[git] runtime call failed', e instanceof RuntimeError ? e.status : 'unreachable');
 
     return { res: Response.json({ error: 'Runtime unavailable' }, { status: 503 }) };
   }
