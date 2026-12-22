@@ -226,4 +226,17 @@ export const en: Record<string, string> = {
   'admin.rules.publicStarters': 'Show public bolt.diy templates (org mode)',
   'admin.rules.save': 'Save',
   'admin.rules.saved': 'Saved.',
+  'history.tab': 'History',
+  'history.empty': 'No saved versions yet.',
+  'history.save': 'Save version',
+  'history.save.placeholder': 'Version note (optional)',
+  'history.saved': 'Version saved.',
+  'history.nothing': 'Nothing changed since the last version.',
+  'history.restore': 'Restore',
+  'history.restore.confirm':
+    'Restore the project files to version "{name}"? Unsaved changes are saved first as their own version.',
+  'history.restored': 'Project restored to that version.',
+  'history.unavailable': 'Version history is unavailable: open the project on the Remote runtime.',
+  'history.failed': 'Failed: {error}',
+  'history.readonly': 'Only the workspace holder can save or restore versions.',
 };

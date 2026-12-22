@@ -228,4 +228,17 @@ export const id: Record<string, string> = {
   'admin.rules.publicStarters': 'Tampilkan template publik bolt.diy (mode org)',
   'admin.rules.save': 'Simpan',
   'admin.rules.saved': 'Tersimpan.',
+  'history.tab': 'Riwayat',
+  'history.empty': 'Belum ada versi tersimpan.',
+  'history.save': 'Simpan versi',
+  'history.save.placeholder': 'Catatan versi (opsional)',
+  'history.saved': 'Versi tersimpan.',
+  'history.nothing': 'Tidak ada perubahan sejak versi terakhir.',
+  'history.restore': 'Kembalikan',
+  'history.restore.confirm':
+    'Kembalikan berkas proyek ke versi "{name}"? Perubahan yang belum disimpan akan disimpan dulu sebagai versi tersendiri.',
+  'history.restored': 'Proyek dikembalikan ke versi itu.',
+  'history.unavailable': 'Riwayat versi belum tersedia: buka proyek di runtime Remote.',
+  'history.failed': 'Gagal: {error}',
+  'history.readonly': 'Hanya pemegang workspace yang bisa menyimpan atau mengembalikan versi.',
 };
