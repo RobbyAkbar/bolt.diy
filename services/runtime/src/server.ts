@@ -594,8 +594,9 @@ export function createServer(
   };
 
   /** Asks the app; the quota follows the lease holder, and the sandbox counts as used. */
-  const grantFor = async (user: string, id: string, need: 'read' | 'write') => {
-    const grant = await options.authorize({ subject: user, sandboxId: id }, need);
+  const grantFor = async (user: string, id: string, need: 'read' | 'write', call?: { fresh: boolean }) => {
+    const query = { subject: user, sandboxId: id };
+    const grant = await (call ? options.authorize(query, need, call) : options.authorize(query, need));
     assertAnswered(grant);
 
     if (grant.access === 'none') {
@@ -946,7 +947,9 @@ export function createServer(
     }
 
     const need = rest === '/exec' ? 'write' : 'read';
-    await grantFor(subject, id, need);
+
+    // Fresh for a terminal: it opens right after a take-over, when the cache may still hold the read-only answer.
+    await grantFor(subject, id, need, need === 'write' ? { fresh: true } : undefined);
 
     if ((sockets.get(id) ?? 0) >= limits.maxSocketsPerSandbox) {
       throw new HttpError(429, 'Too many connections to this sandbox');

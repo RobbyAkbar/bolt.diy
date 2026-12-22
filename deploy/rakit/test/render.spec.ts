@@ -402,7 +402,7 @@ describe('rakit_render_egress', () => {
     const { r, d } = lib(
       'RAKIT_EGRESS_ALLOW=10.20.5.7:5432\n',
       (n) =>
-        `rakit_render_egress ${n} "$RAKIT_ETC/../egress.env"; stat -f %Lp "$RAKIT_ETC/../egress.env" 2>/dev/null || stat -c %a "$RAKIT_ETC/../egress.env"`,
+        `rakit_render_egress ${n} "$RAKIT_ETC/../egress.env"; stat -c %a "$RAKIT_ETC/../egress.env" 2>/dev/null || stat -f %Lp "$RAKIT_ETC/../egress.env"`,
     );
     expect(r.stderr).toBe('');
     expect(readFileSync(join(d, 'egress.env'), 'utf8').split('\n').filter(Boolean)).toEqual([
