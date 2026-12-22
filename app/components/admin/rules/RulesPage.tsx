@@ -72,7 +72,7 @@ export function RulesPage() {
       <h1 className="text-2xl font-semibold">{t('admin.rules.title')}</h1>
       <p className="text-sm">{t('admin.rules.help')}</p>
       <textarea
-        className="w-full rounded border p-2 font-mono text-sm"
+        className="w-full rounded border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-2 font-mono text-sm"
         rows={20}
         value={rules}
         onChange={(e) => setRules(e.target.value)}
@@ -96,7 +96,7 @@ export function RulesPage() {
       <div>
         <button
           type="button"
-          className="rounded border px-3 py-1"
+          className="rounded border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-3 py-1 disabled:opacity-50"
           disabled={!dirty || tooLarge || saving}
           onClick={() => void save()}
         >
