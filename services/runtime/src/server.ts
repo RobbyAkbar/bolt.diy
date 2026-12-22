@@ -8,6 +8,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { DeployRequestError, createDeployService, type DeployService } from './deploy-service.js';
 import { DeployTarget } from './deploy-target.js';
 import { DockerProvider } from './docker-provider.js';
+import { GitRequestError, parseGitRequest, runGit } from './git-ops.js';
 import { mirrorEnv, proxyEnv, sandboxDns } from './egress-env.js';
 import { allows, createAuthorize, MAX_RECHECK_FAILURES, type Authorize, type Grant } from './authorize.js';
 import { CapacityError, NotFoundError, SandboxManager } from './manager.js';
@@ -21,6 +22,9 @@ type Manager = Pick<SandboxManager, 'openById' | 'has' | 'touch' | 'stopById' | 
 
 export interface ServerOptions {
   proxySecret: string;
+
+  /** Shared with the app (RAKIT_INTERNAL_SECRET); the only thing that opens /runtime/internal/*. */
+  internalSecret: string;
   previewDomain: string;
 
   /** The bolt origin. Browsers always send Origin on WebSockets and writes; anything else is cross-site. */
@@ -628,8 +632,46 @@ export function createServer(
     return { user, id: match[1], rest };
   };
 
+  async function handleInternal(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
+    if (!sameSecret(req.headers['x-rakit-internal'], options.internalSecret)) {
+      throw new HttpError(404, 'Not found');
+    }
+
+    const match = /^\/runtime\/internal\/sandboxes\/([^/]+)\/git$/.exec(url.pathname);
+
+    if (!match || req.method !== 'POST' || !SANDBOX_ID.test(match[1])) {
+      throw new HttpError(404, 'Not found');
+    }
+
+    if (!manager.has(match[1])) {
+      throw new HttpError(409, 'Sandbox is not running');
+    }
+
+    let request;
+
+    try {
+      request = parseGitRequest(await json(req));
+    } catch (error) {
+      throw error instanceof GitRequestError ? new HttpError(400, error.message) : error;
+    }
+
+    manager.touch(match[1]);
+
+    try {
+      return send(res, 200, await runGit(provider, match[1], request));
+    } catch (error) {
+      throw error instanceof GitRequestError ? new HttpError(400, error.message) : error;
+    }
+  }
+
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://runtime');
+
+    // App-to-runtime channel: its own secret instead of Caddy's headers; Caddy answers 404 for it from outside.
+    if (url.pathname.startsWith('/runtime/internal/')) {
+      return handleInternal(req, res, url);
+    }
+
     assertProxied(req, url);
 
     const app = appHost(req.headers.host);
@@ -1110,6 +1152,7 @@ export async function main() {
 
   createServer(manager, (id) => createSandboxOps(provider, id), provider, DEFAULT_LIMITS, {
     proxySecret,
+    internalSecret,
     previewDomain,
     allowedOrigins,
     authorize,
