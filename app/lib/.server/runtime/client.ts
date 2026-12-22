@@ -32,7 +32,9 @@ export async function callRuntime<T>(
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-rakit-internal': secret },
       body: JSON.stringify(body),
-      redirect: 'error',
+
+      // workerd rejects 'error'; with 'manual' a 3xx is a non-2xx below, so the secret never follows it.
+      redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {

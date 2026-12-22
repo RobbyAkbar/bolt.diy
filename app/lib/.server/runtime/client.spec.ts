@@ -18,7 +18,7 @@ describe('callRuntime', () => {
     expect(init.method).toBe('POST');
     expect(new Headers(init.headers).get('x-rakit-internal')).toBe(SECRET);
     expect(init.body).toBe('{"op":"status"}');
-    expect(init.redirect).toBe('error');
+    expect(init.redirect).toBe('manual');
   });
 
   it('times out after 10 s by default or the given milliseconds', async () => {
@@ -53,6 +53,15 @@ describe('callRuntime', () => {
 
     expect(err).toBeInstanceOf(RuntimeError);
     expect(err).toMatchObject({ status: 400, message: 'bad sha' });
+  });
+
+  it('a redirect is not followed and becomes a RuntimeError with its status', async () => {
+    const f = vi.fn(async () => new Response(null, { status: 302, headers: { location: 'http://elsewhere/' } }));
+    const err = await callRuntime(ctx({ RAKIT_INTERNAL_SECRET: SECRET }), '/p', {}, undefined, f).catch((e) => e);
+
+    expect(err).toBeInstanceOf(RuntimeError);
+    expect(err).toMatchObject({ status: 302 });
+    expect(f).toHaveBeenCalledTimes(1);
   });
 
   it('a rejected fetch is 503', async () => {
