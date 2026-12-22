@@ -105,6 +105,15 @@ describe('toSafeStreamErrorMessage', () => {
     },
   );
 
+  it('names the model as the problem when the provider answers 404, without forwarding its message', () => {
+    const error = Object.assign(new Error('The API deployment secret-deployment does not exist.'), { statusCode: 404 });
+
+    const message = toSafeStreamErrorMessage(error);
+
+    expect(message).toContain('Invalid model selected');
+    expect(message).not.toContain('secret-deployment');
+  });
+
   it('explains tool validation failures without exposing raw arguments or provider details', () => {
     const invalid = new InvalidToolInputError({
       toolName: 'project_list_paths',
