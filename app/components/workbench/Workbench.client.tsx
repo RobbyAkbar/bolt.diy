@@ -11,6 +11,7 @@ import { toast } from 'react-toastify';
 import { EditorPanel } from './EditorPanel';
 import type { ElementInfo } from './Inspector';
 import { RunControls } from './RunControls';
+import { HistoryPanel, HistoryTabButton } from './history/HistoryPanel';
 import { RequirementsPanel, RequirementsTabButton } from './requirements/RequirementsPanel';
 import { DEFAULT_TERMINAL_SIZE, TerminalTabs } from './terminal/TerminalTabs';
 
@@ -456,6 +457,7 @@ export const Workbench = memo(
                   />
                   <Slider selected={selectedView} options={sliderOptions} setSelected={setSelectedView} />
                   <RequirementsTabButton selected={selectedView === 'requirements'} />
+                  <HistoryTabButton selected={selectedView === 'history'} />
                   <div className="ml-auto" />
                   <RunControls sendMessage={(text) => sendMessage?.(text)} />
                   {selectedView === 'code' && (
@@ -570,6 +572,11 @@ export const Workbench = memo(
                       {loadedViews.has('requirements') ? (
                         <View initial={{ x: '100%' }} animate={{ x: selectedView === 'requirements' ? '0%' : '100%' }}>
                           <RequirementsPanel />
+                        </View>
+                      ) : null}
+                      {loadedViews.has('history') ? (
+                        <View initial={{ x: '100%' }} animate={{ x: selectedView === 'history' ? '0%' : '100%' }}>
+                          <HistoryPanel />
                         </View>
                       ) : null}
                     </div>

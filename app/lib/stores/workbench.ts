@@ -38,7 +38,7 @@ export type ArtifactUpdateState = Pick<ArtifactState, 'title' | 'closed'>;
 
 type Artifacts = MapStore<Record<string, ArtifactState>>;
 
-export type WorkbenchViewType = 'code' | 'diff' | 'preview' | 'requirements';
+export type WorkbenchViewType = 'code' | 'diff' | 'preview' | 'requirements' | 'history';
 
 export class WorkbenchStore {
   #previewsStore = new PreviewsStore(runtime);
