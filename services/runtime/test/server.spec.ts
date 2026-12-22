@@ -606,6 +606,16 @@ describe('runtime server', () => {
     expect(manager.assign).toHaveBeenCalledWith(HEX, 'robby');
   });
 
+  it('opens a terminal on a fresh answer, not on one cached before a take-over', async () => {
+    authorize.mockClear();
+
+    const socket = ws(`/runtime/sandboxes/${HEX}/exec?argv=${EXEC}`);
+    await new Promise((r) => socket.on('open', r));
+
+    expect(authorize.mock.calls[0]).toEqual([{ subject: 'robby', sandboxId: HEX }, 'write', { fresh: true }]);
+    socket.close();
+  });
+
   it('closes an open exec socket within one interval after write access is lost', async () => {
     const socket = ws(`/runtime/sandboxes/${HEX}/exec?argv=${EXEC}`);
     await new Promise((r) => socket.on('open', r));
@@ -679,7 +689,7 @@ describe('runtime server', () => {
       authorize.mockResolvedValue(UNAVAILABLE);
 
       expect(await new Promise((r) => socket.on('close', (code) => r(code)))).toBe(1013);
-      expect(rechecks()).toBe(5);
+      expect(rechecks()).toBe(6); // the check that opened the terminal is fresh too
     });
 
     it('an explicit denial still closes at the first recheck', async () => {
