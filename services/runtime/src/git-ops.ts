@@ -136,7 +136,21 @@ export async function runGit(
       throw new Error('git timed out');
     }
 
-    const session = await provider.exec(id, argv, { cwd: WORKDIR, stdin: stdin !== undefined });
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<'timeout'>((r) => (timer = setTimeout(() => r('timeout'), deadline - Date.now())));
+    const opened = await Promise.race([
+      provider.exec(id, argv, { cwd: WORKDIR, stdin: stdin !== undefined }),
+      timedOut,
+    ]).catch((error) => {
+      clearTimeout(timer);
+      throw error;
+    });
+
+    if (opened === 'timeout') {
+      throw new Error('git timed out');
+    }
+
+    const session = opened;
     const chunks: Uint8Array[] = [];
     let size = 0;
     let killed = false;
@@ -166,8 +180,6 @@ export async function runGit(
 
     tooBig.catch(() => undefined);
 
-    let timer: NodeJS.Timeout | undefined;
-    const timedOut = new Promise<'timeout'>((r) => (timer = setTimeout(() => r('timeout'), deadline - Date.now())));
     let code: number | 'timeout';
 
     try {
@@ -199,28 +211,18 @@ export async function runGit(
       throw failed('exclude', exclude);
     }
 
-    const add = await git(['add', '-A']);
-    let nested: string | undefined | false = false;
+    // The advice is forced on so a sandbox config cannot silence the embedded-repository warning.
+    const add = await git(['-c', 'advice.addEmbeddedRepo=true', 'add', '-A']);
+    const nested =
+      add.code === 0
+        ? /adding embedded git repository: (.+)/.exec(add.out)?.[1].replace(/\/+$/, '')
+        : /'?([^'\n]+?)\/?'? does not have a commit checked out/.exec(add.out)?.[1];
 
-    if (add.code !== 0) {
-      if (!/does not have a commit checked out|embedded git repository/i.test(add.out)) {
-        throw failed('add', add);
-      }
-
-      nested = /'([^']*)'/.exec(add.out)?.[1].replace(/\/+$/, '');
-    } else {
-      const files = await git(['-c', 'core.quotePath=false', 'ls-files', '--stage']);
-
-      if (files.code !== 0) {
-        throw failed('ls-files', files);
-      }
-
-      // Mode 160000 is a gitlink: a folder with its own repository, whose files would not be saved.
-      const gitlink = files.out.split('\n').find((line) => line.startsWith('160000 '));
-      nested = gitlink === undefined ? false : gitlink.split('\t')[1];
+    if (add.code !== 0 && nested === undefined) {
+      throw failed('add', add);
     }
 
-    if (nested !== false) {
+    if (nested !== undefined) {
       await git(['reset', '-q']);
       throw nestedRepo(nested);
     }

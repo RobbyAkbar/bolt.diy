@@ -204,15 +204,15 @@ describe('runGit', () => {
 
   it('refuses a folder with its own repository and unstages', async () => {
     const base = { 'rev-parse --git-dir': { out: '.git' }, 'diff --cached --quiet': { code: 1 } };
-    const g = fakeProvider({
+    const w = fakeProvider({
       ...base,
-      'ls-files --stage': { out: `100644 ${SHA} 0\ta.ts\n160000 ${SHA2} 0\tsub/lib\n` },
+      'add -A': { out: 'warning: adding embedded git repository: sub\nhint: You have added another repository' },
     });
-    const err = await runGit(g.provider, 'id', { op: 'commit', message: 'm', author: AUTHOR }).catch((e) => e);
+    const err = await runGit(w.provider, 'id', { op: 'commit', message: 'm', author: AUTHOR }).catch((e) => e);
     expect(err).toBeInstanceOf(GitRequestError);
-    expect(err.message).toBe(NESTED('sub/lib'));
-    expect(g.subs()).toContain('reset -q');
-    expect(g.subs().some((x) => x.startsWith('commit'))).toBe(false);
+    expect(err.message).toBe(NESTED('sub'));
+    expect(w.subs()).toContain('reset -q');
+    expect(w.subs().some((x) => x.startsWith('commit'))).toBe(false);
 
     const a = fakeProvider({ ...base, 'add -A': { code: 128, out: "error: 'x/' does not have a commit checked out\nfatal: adding files failed" } });
     const err2 = await runGit(a.provider, 'id', { op: 'commit', message: 'm', author: AUTHOR }).catch((e) => e);
@@ -222,12 +222,24 @@ describe('runGit', () => {
     expect(a.subs().some((x) => x.startsWith('commit'))).toBe(false);
   });
 
+  it('adds with the embedded-repository advice forced on and never lists the index', async () => {
+    const { provider, calls, subs } = fakeProvider({
+      'rev-parse --git-dir': { out: '.git' },
+      'diff --cached --quiet': { code: 1 },
+      'rev-parse --verify --quiet HEAD': { out: SHA },
+    });
+    await runGit(provider, 'id', { op: 'commit', message: 'm', author: AUTHOR });
+    const add = calls.find((a) => a.includes('add'))!;
+    expect(add.slice(PREFIX.length, PREFIX.length + 2)).toEqual(['-c', 'advice.addEmbeddedRepo=true']);
+    expect(subs().some((x) => x.startsWith('ls-files'))).toBe(false);
+  });
+
   it('the pre-restore commit refuses a nested repository too', async () => {
     const { provider, subs } = fakeProvider({
       'rev-parse --git-dir': { out: '.git' },
       [`rev-parse --verify --quiet ${SHA}^{commit}`]: { out: SHA },
       'status --porcelain': { out: '?? sub/\n' },
-      'ls-files --stage': { out: `160000 ${SHA2} 0\tsub\n` },
+      'add -A': { out: 'warning: adding embedded git repository: sub/' },
     });
     await expect(runGit(provider, 'id', { op: 'restore', sha: SHA, author: AUTHOR })).rejects.toThrow(NESTED('sub'));
     expect(subs().some((x) => x.startsWith('read-tree') || x.startsWith('commit'))).toBe(false);
@@ -258,6 +270,11 @@ describe('runGit', () => {
     await expect(runGit(provider, 'id', { op: 'status' }, { deadlineMs: 20 })).rejects.toThrow(/timed out/);
     expect(kill).toHaveBeenCalledTimes(1);
     expect(GIT_DEADLINE_MS).toBe(90_000);
+  });
+
+  it('times out when opening the session hangs', async () => {
+    const provider = { exec: vi.fn(() => new Promise(() => undefined)) } as any;
+    await expect(runGit(provider, 'id', { op: 'status' }, { deadlineMs: 20 })).rejects.toThrow(/timed out/);
   });
 
   it('kills an overflowing command once', async () => {
