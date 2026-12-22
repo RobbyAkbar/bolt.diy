@@ -241,7 +241,8 @@ export function toSafeStreamErrorMessage(error: unknown): string {
     return 'Custom error: The model requested an unavailable tool. Use one of the supplied tools instead.';
   }
 
-  if (providerMessage.includes('model') && providerMessage.includes('not found')) {
+  // A provider answers 404 for a model or deployment it does not have (Azure: "The API deployment … does not exist").
+  if (statusCode === 404 || (providerMessage.includes('model') && providerMessage.includes('not found'))) {
     return 'Custom error: Invalid model selected. Please check that the model name is correct and available.';
   }
 
