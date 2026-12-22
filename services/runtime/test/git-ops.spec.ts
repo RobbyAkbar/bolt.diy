@@ -60,6 +60,9 @@ describe('parseGitRequest', () => {
     [{ op: 'commit', message: ' \u0007 ', author: AUTHOR }],
     [{ op: 'commit', message: 'ok' }],
     [{ op: 'restore', sha: SHA }],
+    [{ op: 'commit', message: 'm', author: { name: '-x', email: 'a@b' } }],
+    [{ op: 'commit', message: 'm', author: { name: 'A', email: '-a@b' } }],
+    [{ op: 'commit', message: 'm', author: { name: 'A', email: 'a'.repeat(101) } }],
   ])('rejects %j', (body) => {
     expect(() => parseGitRequest(body)).toThrow(GitRequestError);
   });
@@ -70,6 +73,10 @@ describe('parseGitRequest', () => {
       message: 'm',
       author: { name: 'A b', email: 'a@b' },
     });
+  });
+
+  it('keeps < and > in a message', () => {
+    expect((parseGitRequest({ op: 'commit', message: 'fix a<b', author: AUTHOR }) as any).message).toBe('fix a<b');
   });
 
   it('accepts a valid log and show', () => {
@@ -131,13 +138,30 @@ describe('runGit', () => {
     expect(result).toEqual({ op: 'commit', committed: true, head: SHA });
 
     const s = subs().filter((x) => !x.startsWith('rev-parse'));
-    expect(s.slice(0, 2)).toEqual(['init -b main', 'sh -c cat >> .git/info/exclude']);
+    expect(s.slice(0, 2)).toEqual(['init -b main', 'sh -c mkdir -p .git/info && cat >> .git/info/exclude']);
     expect(s.indexOf('init -b main')).toBeLessThan(s.indexOf('add -A'));
 
     const withAuthor = calls.filter((a) => a.includes('user.name=Ana'));
     expect(withAuthor).toHaveLength(1);
     expect(withAuthor[0]).toContain('user.email=ana@x');
     expect(withAuthor[0]).toContain('commit');
+  });
+
+  it.each([
+    ['init', { 'init -b main': { code: 1 } }],
+    ['the exclude append', { 'sh -c mkdir -p .git/info && cat >> .git/info/exclude': { code: 1 } }],
+  ])('a failing %s rejects before add or commit', async (_n, extra) => {
+    const { provider, subs } = fakeProvider({ 'rev-parse --git-dir': { code: 128 }, ...extra });
+    await expect(runGit(provider, 'id', { op: 'commit', message: 'm', author: AUTHOR })).rejects.toThrow(/git init failed/);
+    expect(subs().some((x) => x.startsWith('add') || x.startsWith('commit'))).toBe(false);
+  });
+
+  it('a failing add or diff is an error, not a change', async () => {
+    const base = { 'rev-parse --git-dir': { out: '.git' } };
+    const a = fakeProvider({ ...base, 'add -A': { code: 128 } });
+    await expect(runGit(a.provider, 'id', { op: 'commit', message: 'm', author: AUTHOR })).rejects.toThrow(/git add/);
+    const d = fakeProvider({ ...base, 'diff --cached --quiet': { code: 128 } });
+    await expect(runGit(d.provider, 'id', { op: 'commit', message: 'm', author: AUTHOR })).rejects.toThrow(/git diff/);
   });
 
   it('commits nothing when nothing is staged', async () => {

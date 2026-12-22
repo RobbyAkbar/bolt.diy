@@ -43,15 +43,23 @@ const fail = (message: string): never => {
   throw new GitRequestError(message);
 };
 
-const clean = (value: unknown, max: number, what: string) => {
-  const text = typeof value === 'string' ? value.replace(/[<>]/g, '').replace(CONTROL, '').trim() : '';
+const clean = (value: unknown, max: number, what: string, { strip = '' } = {}) => {
+  let text = typeof value === 'string' ? value.replace(CONTROL, '') : '';
 
-  return text && text.length <= max ? text : fail(`${what} is invalid`);
+  if (strip) {
+    text = text.replace(/[<>]/g, '');
+  }
+
+  text = text.trim();
+
+  // A leading '-' would read as an option once it sits in `-c user.name=…` style arguments of other tools.
+  return text && text.length <= max && !(strip && text.startsWith('-')) ? text : fail(`${what} is invalid`);
 };
 
 const author = (value: any): GitAuthor =>
   value && typeof value === 'object'
-    ? { name: clean(value.name, 100, 'author name'), email: clean(value.email, 200, 'author email') }
+    ? { name: clean(value.name, 100, 'author name', { strip: '<>' }),
+        email: clean(value.email, 100, 'author email', { strip: '<>' }) }
     : fail('author is required');
 
 const shaOf = (value: unknown) => {
@@ -138,9 +146,19 @@ export async function runGit(
     return r.code === 0 && r.out ? r.out : null;
   };
   const staged = async () => {
-    await git(['add', '-A']);
+    const add = await git(['add', '-A']);
 
-    return (await git(['diff', '--cached', '--quiet'])).code !== 0;
+    if (add.code !== 0) {
+      throw new Error(`git add failed: ${add.out}`);
+    }
+
+    const diff = await git(['diff', '--cached', '--quiet']);
+
+    if (diff.code > 1) {
+      throw new Error(`git diff failed: ${diff.out}`);
+    }
+
+    return diff.code === 1;
   };
   const commit = async (message: string, who: GitAuthor) => {
     const r = await git(['commit', '-m', message], who);
@@ -188,7 +206,7 @@ export async function runGit(
 
     case 'show': {
       const sha = await resolve(request.sha);
-      const r = await git(['show', '--name-status', '--format=', sha]);
+      const r = await git(['-c', 'core.quotePath=false', 'show', '--name-status', '--format=', sha]);
 
       if (r.code !== 0) {
         throw new Error(`git show failed: ${r.out}`);
@@ -208,8 +226,16 @@ export async function runGit(
 
     case 'commit': {
       if (!(await initialized())) {
-        await git(['init', '-b', 'main']);
-        await exec(['sh', '-c', 'cat >> .git/info/exclude'], `\n${DEFAULT_EXCLUDES.join('\n')}\n`);
+        const init = await git(['init', '-b', 'main']);
+        const exclude = await exec(
+          ['sh', '-c', 'mkdir -p .git/info && cat >> .git/info/exclude'],
+          `\n${DEFAULT_EXCLUDES.join('\n')}\n`,
+        );
+
+        // Without the exclude list the first commit would take in node_modules for good.
+        if (init.code !== 0 || exclude.code !== 0) {
+          throw new Error(`git init failed: ${init.out} ${exclude.out}`.trim());
+        }
       }
 
       if (!(await staged())) {
