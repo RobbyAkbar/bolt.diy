@@ -390,22 +390,6 @@ export const Menu = () => {
             <span className="font-medium text-sm text-bolt-elements-textPrimary truncate">
               {me?.name ?? (profile?.username || 'Guest User')}
             </span>
-            {me?.role === 'admin' && (
-              <a
-                href="/admin"
-                className="text-sm text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary"
-              >
-                {t('common.admin')}
-              </a>
-            )}
-            {me?.logoutUrl && (
-              <a
-                href={me.logoutUrl}
-                className="text-sm text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary"
-              >
-                {t('common.signOut')}
-              </a>
-            )}
             <div className="flex items-center justify-center w-[32px] h-[32px] overflow-hidden bg-bolt-elements-background-depth-3 text-bolt-elements-textSecondary rounded-full shrink-0">
               <img
                 src={profile?.avatar || DEFAULT_AVATAR}
@@ -599,6 +583,22 @@ export const Menu = () => {
           <div className="flex items-center justify-between border-t border-gray-200 dark:border-gray-800 px-4 py-3">
             <div className="flex items-center gap-3">
               <SettingsButton onClick={handleSettingsClick} />
+              {me?.role === 'admin' && (
+                <a
+                  href="/admin"
+                  className="text-sm text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary"
+                >
+                  {t('common.admin')}
+                </a>
+              )}
+              {me?.logoutUrl && (
+                <a
+                  href={me.logoutUrl}
+                  className="text-sm text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary"
+                >
+                  {t('common.signOut')}
+                </a>
+              )}
             </div>
             <ThemeSwitch />
           </div>

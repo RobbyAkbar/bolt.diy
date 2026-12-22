@@ -91,7 +91,7 @@ function ProjectRow({ project, myId, onOpenMembers, onArchived }: RowProps) {
   };
 
   return (
-    <li className="space-y-0.5">
+    <li className="space-y-0.5 text-bolt-elements-textSecondary">
       <div className="flex items-center gap-1 px-2 py-1">
         <button
           type="button"
