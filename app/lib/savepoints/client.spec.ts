@@ -50,6 +50,24 @@ describe('save point client', () => {
     expect(savePoints.get()).toEqual(commits);
   });
 
+  it('savePoint still resolves when the reload afterwards fails', async () => {
+    open(true);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    fetchMock.mockReturnValueOnce(json({ op: 'commit', committed: true, head: 'a' }));
+    fetchMock.mockReturnValueOnce(json({ error: 'Runtime unavailable' }, 503));
+    await expect(savePoint('x')).resolves.toBe(true);
+  });
+
+  it('autoSavePoint neither fetches nor warns when held but not on Remote', async () => {
+    open(true);
+    runtimeKind.set('webcontainer');
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await autoSavePoint(passing);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('restoreSavePoint posts the sha, returns restored and reloads', async () => {
     open(true);
     fetchMock.mockReturnValueOnce(json({ op: 'restore', restored: true, head: 'a' }));

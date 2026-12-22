@@ -40,7 +40,9 @@ async function post<T>(body: unknown): Promise<T> {
   }
 
   const result = await call<T>(gitUrl(id), jsonInit('POST', body));
-  await loadSavePoints();
+
+  // The action succeeded; a failed refresh must not make it look failed.
+  await loadSavePoints().catch((error) => console.warn('Reloading save points failed', error));
 
   return result;
 }
@@ -62,7 +64,7 @@ export async function autoSavePoint(parts: unknown[] | undefined): Promise<void>
         (getToolOutput(part) as { completed?: unknown } | null)?.completed === true,
     );
 
-    if (done && currentProject.get()?.held === true) {
+    if (done && openRemoteId() && currentProject.get()?.held === true) {
       await post({ op: 'commit', reason: 'agent' });
     }
   } catch (error) {

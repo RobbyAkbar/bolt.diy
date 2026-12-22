@@ -13,6 +13,7 @@ import { classNames } from '~/utils/classNames';
 export function HistoryTabButton({ selected }: { selected: boolean }) {
   return (
     <button
+      type="button"
       className={classNames(
         'rounded-full px-2.5 py-0.5 text-sm',
         selected
@@ -35,6 +36,7 @@ export function HistoryPanel() {
   const project = useStore(currentProject);
   const projectId = project?.id;
   const held = project?.held === true;
+  const selected = useStore(workbenchStore.currentView) === 'history';
 
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -45,12 +47,19 @@ export function HistoryPanel() {
 
   // Reload when the open project changes, so one project's history never shows under another.
   useEffect(() => {
-    setDown(false);
     savePoints.set(null);
-    loadSavePoints().catch((error) => fail(error, setDown));
   }, [projectId, kind]);
 
-  const run = async (action: () => Promise<boolean>, done: string) => {
+  // Also on every visit to the tab, which retries a workspace that was not running.
+  useEffect(() => {
+    if (selected) {
+      setDown(false);
+      loadSavePoints().catch((error) => fail(error, setDown));
+    }
+  }, [selected, projectId, kind]);
+
+  /** Resolves true when the request itself succeeded, whether or not anything changed. */
+  const run = async (action: () => Promise<boolean>, done: string): Promise<boolean> => {
     setBusy(true);
 
     try {
@@ -59,8 +68,12 @@ export function HistoryPanel() {
       } else {
         toast.info(t('history.nothing'));
       }
+
+      return true;
     } catch (error) {
       fail(error, setDown);
+
+      return false;
     } finally {
       setBusy(false);
     }
@@ -77,11 +90,12 @@ export function HistoryPanel() {
           className="mb-4 flex gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            void run(() => savePoint(note.trim() || undefined), 'history.saved').then(() => setNote(''));
+            void run(() => savePoint(note.trim() || undefined), 'history.saved').then((ok) => ok && setNote(''));
           }}
         >
           <input
             className="min-w-0 flex-1 rounded border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-2 py-1 text-bolt-elements-textPrimary"
+            aria-label={t('history.save.placeholder')}
             value={note}
             maxLength={200}
             placeholder={t('history.save.placeholder')}

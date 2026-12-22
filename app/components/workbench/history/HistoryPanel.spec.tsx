@@ -10,6 +10,11 @@ import { currentProject, type OpenProject } from '~/lib/stores/project';
 const mocks = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn(), restore: vi.fn(), toast: vi.fn() }));
 
 vi.mock('react-toastify', () => ({ toast: Object.assign(mocks.toast, { error: mocks.toast, info: mocks.toast }) }));
+vi.mock('~/lib/stores/workbench', async () => {
+  const { atom } = await import('nanostores');
+
+  return { workbenchStore: { currentView: atom('history'), selectWorkbenchView: () => undefined } };
+});
 vi.mock('~/lib/savepoints/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/lib/savepoints/client')>()),
   loadSavePoints: mocks.load,
@@ -70,6 +75,28 @@ describe('HistoryPanel', () => {
       fireEvent.click(screen.getByRole('button', { name: t('history.save') }));
     });
     expect(mocks.save).toHaveBeenCalledWith('demo');
+  });
+
+  it('shows unavailable without a toast when the save hits a stopped workspace', async () => {
+    mocks.save.mockRejectedValue(Object.assign(new Error('Workspace is not running'), { status: 409 }));
+    render(<HistoryPanel />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: t('history.save') }));
+    });
+    expect(screen.getByText(t('history.unavailable'))).toBeTruthy();
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('keeps the note when the save fails', async () => {
+    mocks.save.mockRejectedValue(new Error('boom'));
+    render(<HistoryPanel />);
+
+    const input = screen.getByPlaceholderText(t('history.save.placeholder')) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'demo' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: t('history.save') }));
+    });
+    expect(input.value).toBe('demo');
   });
 
   it('restores only after confirming', async () => {
