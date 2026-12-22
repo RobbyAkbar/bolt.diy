@@ -63,6 +63,9 @@ export function HistoryPanel() {
     setBusy(true);
 
     try {
+      // Unsaved editor buffers go to the sandbox first; the confirmation promises they are kept.
+      await workbenchStore.saveAllFiles();
+
       if (await action()) {
         toast.success(t(done));
       } else {
@@ -110,7 +113,7 @@ export function HistoryPanel() {
       )}
       {points?.length === 0 && <p className="text-bolt-elements-textSecondary">{t('history.empty')}</p>}
       <ul>
-        {points?.map((point, index) => (
+        {points?.map((point) => (
           <li key={point.sha} className="flex items-center gap-2 border-b border-bolt-elements-borderColor py-2">
             <div className="min-w-0 flex-1">
               <div className="truncate">{point.subject}</div>
@@ -118,7 +121,7 @@ export function HistoryPanel() {
                 {point.authorName} · {new Date(point.at).toLocaleString()}
               </div>
             </div>
-            {held && index > 0 && (
+            {held && (
               <button className={BUTTON} disabled={busy} onClick={() => setRestoring(point)}>
                 {t('history.restore')}
               </button>
@@ -132,7 +135,12 @@ export function HistoryPanel() {
         onConfirm={() => {
           const sha = restoring!.sha;
           setRestoring(undefined);
-          void run(() => restoreSavePoint(sha), 'history.restored');
+          void run(() => restoreSavePoint(sha), 'history.restored').then((ok) => {
+            // The file watcher can miss files in re-created folders.
+            if (ok) {
+              workbenchStore.loadTree().catch(() => undefined);
+            }
+          });
         }}
         title={t('history.restore')}
         description={t('history.restore.confirm', { name: restoring?.subject ?? '' })}
