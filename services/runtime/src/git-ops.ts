@@ -21,8 +21,12 @@ export class GitRequestError extends Error {}
 const WORKDIR = '/home/project';
 const MAX_OUTPUT = 1024 * 1024;
 const MAX_FILES = 500;
+/** Wall-clock budget of one runGit call, all of its commands together. */
+export const GIT_DEADLINE_MS = 90_000;
 const GIT = ['git', '-c', 'core.hooksPath=/dev/null', '-c', `safe.directory=${WORKDIR}`];
+const EXCLUDE_MARKER = '# rakit defaults';
 const DEFAULT_EXCLUDES = [
+  EXCLUDE_MARKER,
   'node_modules/',
   'dist/',
   'build/',
@@ -31,17 +35,37 @@ const DEFAULT_EXCLUDES = [
   'venv/',
   '__pycache__/',
   'target/',
-  'bin/',
   'obj/',
   '.rakit/cache/',
 ];
+// Appends the default list once; a repository made before the marker existed gets it on its next commit.
+const ENSURE_EXCLUDES = `mkdir -p .git/info && { grep -qxF '${EXCLUDE_MARKER}' .git/info/exclude 2>/dev/null || cat >> .git/info/exclude; }`;
 const SHA = /^[0-9a-f]{7,40}$/;
+const FULL_SHA = /^[0-9a-f]{40}$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/g;
 
 const fail = (message: string): never => {
   throw new GitRequestError(message);
 };
+
+type Run = { code: number; out: string };
+
+/** A short, single-line error: git output can be long and is logged, so only its first line goes in. */
+const failed = (what: string, r: Run) =>
+  new Error(`git ${what} failed (exit ${r.code}): ${r.out.split('\n')[0].replace(CONTROL, '').slice(0, 200)}`);
+
+/** rev-parse output with stderr merged in: the sha is the last line, and only a full sha counts. */
+const shaLine = (r: Run) => {
+  const last = r.code === 0 ? r.out.split('\n').at(-1)!.trim() : '';
+
+  return FULL_SHA.test(last) ? last : null;
+};
+
+const nestedRepo = (path: string | undefined) =>
+  new GitRequestError(
+    `Folder "${(path ?? '').replace(CONTROL, '').slice(0, 100) || '.'}" punya repositori git sendiri, jadi isinya tidak bisa disimpan sebagai versi. Hapus folder .git di dalamnya, lalu simpan lagi.`,
+  );
 
 const clean = (value: unknown, max: number, what: string, { strip = '' } = {}) => {
   let text = typeof value === 'string' ? value.replace(CONTROL, '') : '';
@@ -102,12 +126,26 @@ export async function runGit(
   provider: Pick<SandboxProvider, 'exec'>,
   id: string,
   request: GitRequest,
+  { deadlineMs = GIT_DEADLINE_MS } = {},
 ): Promise<GitResult> {
-  /** Runs one command; a non-zero exit is a result, output beyond 1 MiB is an error. */
-  async function exec(argv: string[], stdin?: string) {
+  const deadline = Date.now() + deadlineMs;
+
+  /** Runs one command; a non-zero exit is a result, output beyond 1 MiB or the deadline is an error. */
+  async function exec(argv: string[], stdin?: string): Promise<Run> {
+    if (Date.now() >= deadline) {
+      throw new Error('git timed out');
+    }
+
     const session = await provider.exec(id, argv, { cwd: WORKDIR, stdin: stdin !== undefined });
     const chunks: Uint8Array[] = [];
     let size = 0;
+    let killed = false;
+    const stop = () => {
+      if (!killed) {
+        killed = true;
+        session.kill().catch(() => undefined);
+      }
+    };
     let overflow!: (error: Error) => void;
     const tooBig = new Promise<never>((_, reject) => (overflow = reject));
     session.onData((chunk) => {
@@ -115,7 +153,7 @@ export async function runGit(
 
       if (size > MAX_OUTPUT) {
         overflow(new Error(`git output is larger than ${MAX_OUTPUT} bytes`));
-        session.kill().catch(() => undefined);
+        stop();
       } else {
         chunks.push(chunk);
       }
@@ -128,7 +166,20 @@ export async function runGit(
 
     tooBig.catch(() => undefined);
 
-    const code = await Promise.race([session.exit, tooBig]);
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<'timeout'>((r) => (timer = setTimeout(() => r('timeout'), deadline - Date.now())));
+    let code: number | 'timeout';
+
+    try {
+      code = await Promise.race([session.exit, tooBig, timedOut]);
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (code === 'timeout') {
+      stop();
+      throw new Error('git timed out');
+    }
 
     if (size > MAX_OUTPUT) {
       throw new Error(`git output is larger than ${MAX_OUTPUT} bytes`);
@@ -137,41 +188,64 @@ export async function runGit(
     return { code, out: Buffer.concat(chunks).toString('utf8').trim() };
   }
 
-  const git = (args: string[], who?: GitAuthor) =>
-    exec([...GIT, ...(who ? ['-c', `user.name=${who.name}`, '-c', `user.email=${who.email}`] : []), ...args]);
+  const git = (args: string[]) => exec([...GIT, ...args]);
   const initialized = async () => (await git(['rev-parse', '--git-dir'])).code === 0;
-  const headOf = async () => {
-    const r = await git(['rev-parse', '--verify', '--quiet', 'HEAD']);
-
-    return r.code === 0 && r.out ? r.out : null;
-  };
+  const headOf = async () => shaLine(await git(['rev-parse', '--verify', '--quiet', 'HEAD']));
   const staged = async () => {
+    const exclude = await exec(['sh', '-c', ENSURE_EXCLUDES], `\n${DEFAULT_EXCLUDES.join('\n')}\n`);
+
+    // Without the exclude list the commit would take in node_modules for good.
+    if (exclude.code !== 0) {
+      throw failed('exclude', exclude);
+    }
+
     const add = await git(['add', '-A']);
+    let nested: string | undefined | false = false;
 
     if (add.code !== 0) {
-      throw new Error(`git add failed: ${add.out}`);
+      if (!/does not have a commit checked out|embedded git repository/i.test(add.out)) {
+        throw failed('add', add);
+      }
+
+      nested = /'([^']*)'/.exec(add.out)?.[1].replace(/\/+$/, '');
+    } else {
+      const files = await git(['-c', 'core.quotePath=false', 'ls-files', '--stage']);
+
+      if (files.code !== 0) {
+        throw failed('ls-files', files);
+      }
+
+      // Mode 160000 is a gitlink: a folder with its own repository, whose files would not be saved.
+      const gitlink = files.out.split('\n').find((line) => line.startsWith('160000 '));
+      nested = gitlink === undefined ? false : gitlink.split('\t')[1];
+    }
+
+    if (nested !== false) {
+      await git(['reset', '-q']);
+      throw nestedRepo(nested);
     }
 
     const diff = await git(['diff', '--cached', '--quiet']);
 
     if (diff.code > 1) {
-      throw new Error(`git diff failed: ${diff.out}`);
+      throw failed('diff', diff);
     }
 
     return diff.code === 1;
   };
   const commit = async (message: string, who: GitAuthor) => {
-    const r = await git(['commit', '-m', message], who);
+    const r = await git([
+      '-c', 'gc.auto=64', '-c', 'gc.autoDetach=false',
+      '-c', `user.name=${who.name}`, '-c', `user.email=${who.email}`,
+      'commit', '-m', message,
+    ]);
 
     if (r.code !== 0) {
-      throw new Error(`git commit failed: ${r.out}`);
+      throw failed('commit', r);
     }
   };
-  const resolve = async (sha: string) => {
-    const r = await git(['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]);
-
-    return r.code === 0 && r.out ? r.out : fail('unknown version');
-  };
+  const resolve = async (sha: string) =>
+    shaLine(await git(['rev-parse', '--verify', '--quiet', `${sha}^{commit}`])) ?? fail('unknown version');
 
   switch (request.op) {
     case 'status': {
@@ -195,11 +269,10 @@ export async function runGit(
       const r = await git(['log', '-n', String(request.limit ?? 50), '--format=%H%x1f%s%x1f%an%x1f%aI']);
 
       // No commit yet makes git log fail; that is an empty history, not an error.
-      const commits = (r.code === 0 && r.out ? r.out.split('\n') : []).map((line) => {
-        const [sha, subject, authorName, at] = line.split('\x1f');
-
-        return { sha, subject, authorName, at };
-      });
+      const commits = (r.code === 0 && r.out ? r.out.split('\n') : [])
+        .map((line) => line.split('\x1f'))
+        .filter((f) => f.length === 4 && FULL_SHA.test(f[0]))
+        .map(([sha, subject, authorName, at]) => ({ sha, subject, authorName, at }));
 
       return { op: 'log', commits };
     }
@@ -209,7 +282,7 @@ export async function runGit(
       const r = await git(['-c', 'core.quotePath=false', 'show', '--name-status', '--format=', sha]);
 
       if (r.code !== 0) {
-        throw new Error(`git show failed: ${r.out}`);
+        throw failed('show', r);
       }
 
       const files = r.out
@@ -227,14 +300,9 @@ export async function runGit(
     case 'commit': {
       if (!(await initialized())) {
         const init = await git(['init', '-b', 'main']);
-        const exclude = await exec(
-          ['sh', '-c', 'mkdir -p .git/info && cat >> .git/info/exclude'],
-          `\n${DEFAULT_EXCLUDES.join('\n')}\n`,
-        );
 
-        // Without the exclude list the first commit would take in node_modules for good.
-        if (init.code !== 0 || exclude.code !== 0) {
-          throw new Error(`git init failed: ${init.out} ${exclude.out}`.trim());
+        if (init.code !== 0) {
+          throw failed('init', init);
         }
       }
 
@@ -260,13 +328,19 @@ export async function runGit(
         const r = await git(['read-tree', '--reset', '-u', sha]);
 
         if (r.code !== 0) {
-          throw new Error(`git read-tree failed: ${r.out}`);
+          throw failed('read-tree', r);
         }
 
         await commit(`Kembali ke versi ${sha.slice(0, 7)}`, request.author);
       }
 
-      return { op: 'restore', restored: !same, head: (await headOf())! };
+      const head = await headOf();
+
+      if (!head) {
+        throw new Error('git restore left no valid head');
+      }
+
+      return { op: 'restore', restored: !same, head };
     }
   }
 }
