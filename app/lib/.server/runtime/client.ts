@@ -9,11 +9,12 @@ export class RuntimeError extends Error {
   }
 }
 
-/** POST <RAKIT_RUNTIME_URL or http://runtime:7070><path> with X-Rakit-Internal; 10 s timeout. */
+/** POST <RAKIT_RUNTIME_URL or http://runtime:7070><path> with X-Rakit-Internal; 10 s timeout unless given. */
 export async function callRuntime<T>(
   context: UsageContext,
   path: string,
   body: unknown,
+  timeoutMs = 10_000,
   doFetch: typeof fetch = fetch,
 ): Promise<T> {
   const secret = readEnv(context, 'RAKIT_INTERNAL_SECRET');
@@ -31,7 +32,8 @@ export async function callRuntime<T>(
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-rakit-internal': secret },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(10_000),
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
     throw new RuntimeError('Runtime unreachable', 503);

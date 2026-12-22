@@ -7,13 +7,29 @@ import { runtimeKind } from '~/lib/runtime-adapter/choice';
 import { savePoints, type SavePoint } from '~/lib/savepoints/client';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
 
-const mocks = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn(), restore: vi.fn(), toast: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  load: vi.fn(),
+  save: vi.fn(),
+  restore: vi.fn(),
+  toast: vi.fn(),
+  saveAll: vi.fn(),
+  loadTree: vi.fn(),
+}));
 
-vi.mock('react-toastify', () => ({ toast: Object.assign(mocks.toast, { error: mocks.toast, info: mocks.toast }) }));
+vi.mock('react-toastify', () => ({
+  toast: Object.assign(mocks.toast, { error: mocks.toast, info: mocks.toast, success: mocks.toast }),
+}));
 vi.mock('~/lib/stores/workbench', async () => {
   const { atom } = await import('nanostores');
 
-  return { workbenchStore: { currentView: atom('history'), selectWorkbenchView: () => undefined } };
+  return {
+    workbenchStore: {
+      currentView: atom('history'),
+      selectWorkbenchView: () => undefined,
+      saveAllFiles: mocks.saveAll,
+      loadTree: mocks.loadTree,
+    },
+  };
 });
 vi.mock('~/lib/savepoints/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/lib/savepoints/client')>()),
@@ -33,6 +49,8 @@ beforeEach(() => {
   seed([]);
   mocks.save.mockResolvedValue(true);
   mocks.restore.mockResolvedValue(true);
+  mocks.saveAll.mockResolvedValue(undefined);
+  mocks.loadTree.mockResolvedValue(true);
   runtimeKind.set('remote');
   open(true);
 });
@@ -44,12 +62,12 @@ describe('HistoryPanel', () => {
     expect(screen.getByText(t('history.empty'))).toBeTruthy();
   });
 
-  it('lists points with one restore button, on the older', () => {
+  it('lists points with a restore button on each, the newest too', () => {
     seed([point('new', 'Versi baru'), point('old', 'Versi lama')]);
     render(<HistoryPanel />);
     expect(screen.getByText('Versi baru')).toBeTruthy();
     expect(screen.getByText('Versi lama')).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: t('history.restore') })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: t('history.restore') })).toHaveLength(2);
   });
 
   it('read-only when not held', () => {
@@ -75,6 +93,17 @@ describe('HistoryPanel', () => {
       fireEvent.click(screen.getByRole('button', { name: t('history.save') }));
     });
     expect(mocks.save).toHaveBeenCalledWith('demo');
+    expect(mocks.saveAll.mock.invocationCallOrder[0]).toBeLessThan(mocks.save.mock.invocationCallOrder[0]);
+  });
+
+  it('does not save when writing open drafts fails', async () => {
+    mocks.saveAll.mockRejectedValue(new Error('disk'));
+    render(<HistoryPanel />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: t('history.save') }));
+    });
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(mocks.toast).toHaveBeenCalledWith(t('history.failed', { error: 'disk' }));
   });
 
   it('shows unavailable without a toast when the save hits a stopped workspace', async () => {
@@ -99,15 +128,32 @@ describe('HistoryPanel', () => {
     expect(input.value).toBe('demo');
   });
 
-  it('restores only after confirming', async () => {
+  it('restores only after confirming, drafts first, then reloads the file tree', async () => {
     seed([point('new', 'a'), point('old', 'b')]);
     render(<HistoryPanel />);
-    fireEvent.click(screen.getByRole('button', { name: t('history.restore') }));
+    fireEvent.click(screen.getAllByRole('button', { name: t('history.restore') })[1]);
     expect(mocks.restore).not.toHaveBeenCalled();
 
     const buttons = await screen.findAllByRole('button', { name: t('history.restore') });
 
     fireEvent.click(buttons[buttons.length - 1]);
-    await waitFor(() => expect(mocks.restore).toHaveBeenCalledWith('old'));
+    await waitFor(() => expect(mocks.loadTree).toHaveBeenCalled());
+    expect(mocks.restore).toHaveBeenCalledWith('old');
+    expect(mocks.saveAll.mock.invocationCallOrder[0]).toBeLessThan(mocks.restore.mock.invocationCallOrder[0]);
+    expect(mocks.restore.mock.invocationCallOrder[0]).toBeLessThan(mocks.loadTree.mock.invocationCallOrder[0]);
+  });
+
+  it('a failing tree reload does not turn a restore into a failure', async () => {
+    mocks.loadTree.mockRejectedValue(new Error('watch'));
+    seed([point('new', 'a')]);
+    render(<HistoryPanel />);
+    fireEvent.click(screen.getByRole('button', { name: t('history.restore') }));
+
+    const buttons = await screen.findAllByRole('button', { name: t('history.restore') });
+
+    fireEvent.click(buttons[buttons.length - 1]);
+    await waitFor(() => expect(mocks.loadTree).toHaveBeenCalled());
+    expect(mocks.restore).toHaveBeenCalledWith('new');
+    expect(mocks.toast).toHaveBeenCalledWith(t('history.restored'));
   });
 });

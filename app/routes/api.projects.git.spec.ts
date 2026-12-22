@@ -44,6 +44,7 @@ describe('/api/projects/:id/git', () => {
     expect((await call('vera', 'GET', `${git}?op=log`)).status).toBe(200);
     expect(runtime.mock.calls[0][1]).toBe(`/runtime/internal/sandboxes/${project.sandboxId}/git`);
     expect(sent()).toEqual({ op: 'log' });
+    expect((runtime.mock.calls[0] as any)[3]).toBeUndefined();
 
     runtime.mockClear();
     expect((await call('dina', 'GET', `${git}?op=log`)).status).toBe(404);
@@ -76,6 +77,7 @@ describe('/api/projects/:id/git', () => {
 
     await call('budi', 'POST', git, { op: 'commit', message: '  Versi demo  ' });
     expect(sent().message).toBe('Versi demo');
+    expect((runtime.mock.calls.at(-1) as any)[3]).toBe(100_000);
   });
 
   it('restore audits project.restored without author or message only when restored', async () => {
@@ -83,6 +85,9 @@ describe('/api/projects/:id/git', () => {
     await call('budi', 'POST', git, { op: 'restore', sha: 'abcdef1' });
     runtime.mockResolvedValueOnce({ restored: true, head: 'bbbbbbb' } as never);
     expect((await call('budi', 'POST', git, { op: 'restore', sha: 'abcdef1' })).status).toBe(200);
+
+    expect(sent()).toEqual({ op: 'restore', sha: 'abcdef1', author: { name: 'budi', email: 'budi@rakit.invalid' } });
+    expect((runtime.mock.calls.at(-1) as any)[3]).toBe(100_000);
 
     const rows = (await db.prepare("SELECT detail FROM audit_log WHERE action = 'project.restored'").all()).results;
     expect(rows).toEqual([{ detail: JSON.stringify({ sha: 'abcdef1', head: 'bbbbbbb' }) }]);
@@ -94,9 +99,17 @@ describe('/api/projects/:id/git', () => {
 
     runtime.mockRejectedValueOnce(new RuntimeError('secret internal trace', 500));
 
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const res = await call('budi', 'POST', git, { op: 'commit' });
     expect(res.status).toBe(503);
     expect(await res.json()).toEqual({ error: 'Runtime unavailable' });
+    expect(log).toHaveBeenCalledWith('[git] runtime call failed', 500);
+    expect(JSON.stringify(log.mock.calls)).not.toContain('secret internal trace');
+
+    runtime.mockRejectedValueOnce(new Error('boom'));
+    expect((await call('budi', 'POST', git, { op: 'commit' })).status).toBe(503);
+    expect(log).toHaveBeenLastCalledWith('[git] runtime call failed', 'unreachable');
+    log.mockRestore();
 
     runtime.mockRejectedValueOnce(new RuntimeError('unknown commit', 400));
 

@@ -391,8 +391,11 @@ export const ChatImpl = memo(
       },
       onFinish: ({ message }) => {
         setProgressAnnotations([]);
-        recordBuiltRequirements(message.parts).catch((e) => logger.error('Marking requirements built failed', e));
-        void autoSavePoint(message.parts);
+
+        // The save point comes after, so it holds the requirements file this writes.
+        void recordBuiltRequirements(message.parts)
+          .catch((e) => logger.error('Marking requirements built failed', e))
+          .then(() => autoSavePoint(message.parts));
 
         const userMessages = messagesRef.current.filter((item) => item.role === 'user');
 
