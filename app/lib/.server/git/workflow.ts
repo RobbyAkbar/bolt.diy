@@ -1,0 +1,349 @@
+import { resolveGitAuth } from './auth';
+import { hostClient } from './hosts';
+import { GitHostError } from './hosts/types';
+import { getGitHost } from './store';
+import { isBaseBranch, WORK_BRANCH } from './validate';
+import { audit } from '~/lib/.server/org/audit';
+import type { SessionUser } from '~/lib/.server/org/auth';
+import type { ProjectEnv } from '~/lib/.server/projects/access';
+import { getProject, updateProjectGit, type Project } from '~/lib/.server/projects/store';
+import { callRuntime, RuntimeError } from '~/lib/.server/runtime/client';
+import { loadMasterKey } from '~/lib/.server/settings/crypto';
+import type { UsageContext } from '~/lib/.server/usage/identity';
+
+export function gitAuthor(user: SessionUser): { name: string; email: string } {
+  return {
+    name: user.name.slice(0, 100),
+    email: (user.email ?? `${user.subject}@rakit.invalid`).slice(0, 100),
+  };
+}
+
+export type RepoView = {
+  connected: boolean;
+  host: { id: string; name: string } | null;
+  repoPath: string | null;
+  baseBranch: string | null;
+  workBranch: string | null;
+  cycle: number;
+  pr: { id: string; url: string; state: 'open' | 'merged' | 'closed' } | null;
+  canPublish: boolean;
+  git: {
+    initialized: boolean;
+    head: string | null;
+    dirty: boolean;
+    branch: string | null;
+    merging: boolean;
+    conflicts: string[];
+  } | null;
+};
+
+export class RepoFlowError extends Error {
+  constructor(
+    readonly status: 400 | 403 | 409 | 502 | 503,
+    readonly code: string,
+    message: string,
+    readonly extra?: Record<string, unknown>,
+  ) {
+    super(message);
+  }
+}
+
+type Remote = { url: string; authHeader: string };
+
+/** One git request in the project's sandbox. Runtime text is forwarded only with a refusal `code`; never otherwise. */
+async function git<T>(
+  env: ProjectEnv,
+  context: UsageContext,
+  req: { op: string } & Record<string, unknown>,
+): Promise<T> {
+  const timeout = ['clone', 'fetch', 'push'].includes(req.op) ? 310_000 : req.op === 'commit' ? 100_000 : undefined;
+
+  try {
+    return await callRuntime<T>(
+      context,
+      `/runtime/internal/sandboxes/${encodeURIComponent(env.project.sandboxId)}/git`,
+      req,
+      timeout,
+    );
+  } catch (e) {
+    if (e instanceof RuntimeError && e.status === 409) {
+      const code = e.body?.code;
+
+      if (typeof code === 'string') {
+        throw new RepoFlowError(
+          409,
+          code,
+          e.message,
+          Array.isArray(e.body?.findings) ? { findings: e.body.findings } : undefined,
+        );
+      }
+
+      throw new RepoFlowError(409, 'not-running', 'Workspace is not running');
+    }
+
+    if (e instanceof RuntimeError && e.status === 400) {
+      throw new RepoFlowError(400, 'invalid', e.message);
+    }
+
+    console.error('[git] runtime call failed', e instanceof RuntimeError ? e.status : 'unreachable');
+    throw new RepoFlowError(503, 'unavailable', 'Runtime unavailable');
+  }
+}
+
+function connected(project: Project): Project & { gitHostId: string; repoPath: string; baseBranch: string } {
+  if (!project.gitHostId || !project.repoPath || !project.baseBranch) {
+    throw new RepoFlowError(400, 'not-connected', 'Project has no repository');
+  }
+
+  if (!isBaseBranch(project.baseBranch)) {
+    throw new RepoFlowError(400, 'bad-base', 'Invalid base branch');
+  }
+
+  return project as never;
+}
+
+async function authedRemote(env: ProjectEnv, context: UsageContext, purpose: 'read' | 'write') {
+  const project = connected(env.project);
+  const host = await getGitHost(env.db, project.gitHostId, await loadMasterKey(context));
+
+  if (!host) {
+    throw new RepoFlowError(409, 'no-host', 'Git host not found');
+  }
+
+  const auth = await resolveGitAuth(env, context, host, purpose);
+
+  if (!auth) {
+    throw new RepoFlowError(503, 'no-token', 'No usable token for the git host');
+  }
+
+  const client = hostClient(host, auth.token);
+
+  const remote: Remote = { url: client.cloneUrl(project.repoPath), authHeader: client.authHeader() };
+
+  return { remote, client, source: auth.source, project };
+}
+
+async function remoteOf(env: ProjectEnv, context: UsageContext): Promise<Remote> {
+  return (await authedRemote(env, context, 'read')).remote;
+}
+
+export async function repoView(env: ProjectEnv, context: UsageContext): Promise<RepoView> {
+  const project = (await getProject(env.db, env.project.id)) ?? env.project;
+  const host = project.gitHostId ? await getGitHost(env.db, project.gitHostId, await loadMasterKey(context)) : null;
+
+  let status: RepoView['git'] = null;
+
+  try {
+    const { op: _op, ...rest } = await git<{ op: string } & NonNullable<RepoView['git']>>(env, context, {
+      op: 'status',
+    });
+    status = rest;
+  } catch (e) {
+    if (!(e instanceof RepoFlowError)) {
+      throw e;
+    }
+  }
+
+  return {
+    connected: !!project.repoPath,
+    host: host ? { id: host.id, name: host.name } : null,
+    repoPath: project.repoPath,
+    baseBranch: project.baseBranch,
+    workBranch: project.workBranch,
+    cycle: project.cycle,
+    pr:
+      project.prId && project.prUrl && project.prState
+        ? { id: project.prId, url: project.prUrl, state: project.prState }
+        : null,
+    canPublish: env.user.role === 'admin' || env.user.role === 'developer',
+    git: status,
+  };
+}
+
+async function savePoint(env: ProjectEnv, context: UsageContext, message: string) {
+  // Nothing to commit answers { committed: false }: success.
+  await git(env, context, { op: 'commit', message, author: gitAuthor(env.user) });
+}
+
+export async function startCycle(env: ProjectEnv, context: UsageContext): Promise<void> {
+  const project = connected(env.project);
+
+  if (project.prState === 'open') {
+    throw new RepoFlowError(409, 'pr-open', 'A merge request is still open');
+  }
+
+  const remote = await remoteOf(env, context);
+  const cycle = project.cycle + 1;
+  const name = `rakit/${project.slug.slice(0, 63)}/${cycle}`;
+
+  if (!WORK_BRANCH.test(name)) {
+    throw new RepoFlowError(400, 'bad-branch', 'Invalid work branch name');
+  }
+
+  // No work branch yet means a fresh clone: a save point would only commit untracked files onto the local base.
+  if (project.workBranch) {
+    await savePoint(env, context, 'Titik simpan sebelum siklus baru');
+  }
+
+  await git(env, context, { op: 'fetch', remote, base: project.baseBranch });
+  await git(env, context, { op: 'branch', name, base: project.baseBranch });
+  await updateProjectGit(env.db, project.id, { workBranch: name, cycle, prId: null, prUrl: null, prState: null });
+}
+
+export async function cloneRepo(env: ProjectEnv, context: UsageContext): Promise<void> {
+  const project = connected(env.project);
+  const remote = await remoteOf(env, context);
+
+  await git(env, context, { op: 'clone', remote, base: project.baseBranch });
+  await startCycle(env, context);
+}
+
+export async function syncBase(
+  env: ProjectEnv,
+  context: UsageContext,
+  onConflict: 'keep' | 'abort',
+): Promise<{ merged: boolean; conflicts: string[] }> {
+  const project = connected(env.project);
+  const remote = await remoteOf(env, context);
+
+  await savePoint(env, context, 'Titik simpan sebelum memperbarui dari induk');
+  await git(env, context, { op: 'fetch', remote, base: project.baseBranch });
+
+  const out = await git<{ merged: boolean; conflicts: string[] }>(env, context, {
+    op: 'merge',
+    base: project.baseBranch,
+    author: gitAuthor(env.user),
+    onConflict,
+  });
+
+  return { merged: out.merged, conflicts: out.conflicts };
+}
+
+export async function mergeStep(env: ProjectEnv, context: UsageContext, op: 'merge-continue' | 'merge-abort') {
+  connected(env.project);
+  await git(env, context, op === 'merge-continue' ? { op, author: gitAuthor(env.user) } : { op });
+}
+
+/** Host failures keep a fixed message: the host's own text is never forwarded. */
+function hostFailure(e: unknown, source: 'user' | 'service'): unknown {
+  if (!(e instanceof GitHostError)) {
+    return e;
+  }
+
+  if (e.code === 'auth') {
+    return new RepoFlowError(409, 'auth', 'Git host refused the token', { tokenSource: source });
+  }
+
+  if (e.code === 'conflict') {
+    return new RepoFlowError(409, 'pr-exists', 'A merge request for this branch already exists');
+  }
+
+  return e.code === 'unreachable'
+    ? new RepoFlowError(503, 'host-unreachable', 'Git host unreachable')
+    : new RepoFlowError(502, 'host-failed', 'Git host request failed');
+}
+
+export async function publish(
+  env: ProjectEnv,
+  context: UsageContext,
+  request: Request,
+  input: { title: string; description: string },
+): Promise<{ prUrl: string; created: boolean }> {
+  if (env.user.role !== 'admin' && env.user.role !== 'developer') {
+    throw new RepoFlowError(403, 'forbidden', 'Forbidden');
+  }
+
+  const project = connected(env.project);
+  const branch = project.workBranch;
+
+  if (!branch) {
+    throw new RepoFlowError(409, 'no-branch', 'No work branch yet');
+  }
+
+  if (!WORK_BRANCH.test(branch) || branch === project.baseBranch) {
+    throw new RepoFlowError(400, 'bad-branch', 'Invalid work branch name');
+  }
+
+  const { remote: readRemote } = await authedRemote(env, context, 'read');
+  const { remote, client, source } = await authedRemote(env, context, 'write');
+
+  await savePoint(env, context, 'Titik simpan sebelum dikirim');
+  await git(env, context, { op: 'fetch', remote: readRemote, base: project.baseBranch });
+
+  const merged = await git<{ merged: boolean; conflicts: string[] }>(env, context, {
+    op: 'merge',
+    base: project.baseBranch,
+    author: gitAuthor(env.user),
+    onConflict: 'abort',
+  });
+
+  if (!merged.merged) {
+    throw new RepoFlowError(409, 'conflict', 'Base branch conflicts with the work branch', {
+      conflicts: merged.conflicts,
+    });
+  }
+
+  let pushed: { head: string };
+
+  try {
+    pushed = await git<{ head: string }>(env, context, { op: 'push', remote, base: project.baseBranch, branch });
+  } catch (e) {
+    throw e instanceof RepoFlowError && e.code === 'auth'
+      ? new RepoFlowError(409, 'auth', e.message, { tokenSource: source })
+      : e;
+  }
+
+  const entry = { targetType: 'project', targetId: project.id, projectId: project.id };
+
+  if (project.prState === 'open' && project.prUrl) {
+    await audit(env, request, {
+      ...entry,
+      action: 'project.pushed',
+      detail: { branch, head: pushed.head, tokenSource: source },
+    });
+
+    return { prUrl: project.prUrl, created: false };
+  }
+
+  const body =
+    `${input.description}\n\n---\nDiajukan lewat RakIT oleh ${env.user.name}.\n` +
+    `Proyek: ${project.name}\nBranch: ${branch} → ${project.baseBranch}`;
+
+  try {
+    const pr = await client.createPullRequest(project.repoPath, {
+      source: branch,
+      target: project.baseBranch,
+      title: input.title,
+      body,
+    });
+
+    await updateProjectGit(env.db, project.id, { prId: pr.id, prUrl: pr.url, prState: 'open' });
+    await audit(env, request, {
+      ...entry,
+      action: 'project.pr_opened',
+      detail: { prId: pr.id, branch, tokenSource: source },
+    });
+
+    return { prUrl: pr.url, created: true };
+  } catch (e) {
+    throw hostFailure(e, source);
+  }
+}
+
+export async function refreshPr(env: ProjectEnv, context: UsageContext): Promise<void> {
+  const project = connected(env.project);
+
+  if (!project.prId) {
+    return;
+  }
+
+  const { client, source } = await authedRemote(env, context, 'read');
+
+  const pr = await client.getPullRequest(project.repoPath, project.prId).catch((e) => {
+    throw hostFailure(e, source);
+  });
+
+  if (pr) {
+    await updateProjectGit(env.db, project.id, { prState: pr.state });
+  }
+}

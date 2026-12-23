@@ -1,22 +1,97 @@
-import type { SandboxProvider } from './provider.js';
+import type { ExecOptions, ExecSession, SandboxProvider } from './provider.js';
 
 export type GitAuthor = { name: string; email: string };
+export type GitRemote = { url: string; authHeader: string };
 export type GitRequest =
   | { op: 'status' }
   | { op: 'log'; limit?: number }
   | { op: 'show'; sha: string }
   | { op: 'commit'; message: string; author: GitAuthor }
-  | { op: 'restore'; sha: string; author: GitAuthor };
+  | { op: 'restore'; sha: string; author: GitAuthor }
+  | { op: 'branch'; name: string; base: string }
+  | { op: 'merge'; base: string; author: GitAuthor; onConflict: 'abort' | 'keep' }
+  | { op: 'merge-continue'; author: GitAuthor }
+  | { op: 'merge-abort' }
+  | { op: 'clone'; remote: GitRemote; base: string }
+  | { op: 'fetch'; remote: GitRemote; base: string }
+  | { op: 'push'; remote: GitRemote; base: string; branch: string };
+export type RemoteRequest = Extract<GitRequest, { op: 'clone' | 'fetch' | 'push' }>;
 export type GitCommit = { sha: string; subject: string; authorName: string; at: string };
 export type GitResult =
-  | { op: 'status'; initialized: boolean; head: string | null; dirty: boolean }
+  | {
+      op: 'status';
+      initialized: boolean;
+      head: string | null;
+      dirty: boolean;
+      branch: string | null;
+      merging: boolean;
+      conflicts: string[];
+    }
   | { op: 'log'; commits: GitCommit[] }
   | { op: 'show'; files: { path: string; status: string }[]; truncated: boolean }
   | { op: 'commit'; committed: boolean; head: string | null }
-  | { op: 'restore'; restored: boolean; head: string };
+  | { op: 'restore'; restored: boolean; head: string }
+  | { op: 'branch'; branch: string; head: string }
+  | { op: 'merge'; merged: boolean; conflicts: string[]; head: string }
+  | { op: 'merge-continue'; head: string }
+  | { op: 'merge-abort'; head: string }
+  | { op: 'clone'; head: string }
+  | { op: 'fetch'; updated: boolean; baseHead: string }
+  | { op: 'push'; head: string };
 
 /** An invalid request or an unknown sha: the caller's fault (HTTP 400). */
 export class GitRequestError extends Error {}
+
+/** The repository is not in a state for this operation (HTTP 409 `{ error, code }`). */
+export class GitStateError extends Error {
+  constructor(
+    readonly code: 'merging' | 'busy' | 'dirty' | 'no-base' | 'unresolved',
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export const WORK_BRANCH = /^rakit\/[a-z0-9][a-z0-9-]{0,62}\/[1-9][0-9]{0,5}$/;
+
+/** 1–100 chars of [A-Za-z0-9._/-]; no leading '-' or '/', no '..', no '//', no trailing '/' or '.lock'. */
+export function isBaseBranch(name: unknown): name is string {
+  return (
+    typeof name === 'string' &&
+    /^[A-Za-z0-9._/-]{1,100}$/.test(name) &&
+    !/^[-/]|\.\.|\/\/|\/$|\.lock$/.test(name)
+  );
+}
+
+const locks = new Map<string, Promise<void>>();
+
+/** Runs `fn` after every earlier call for the same sandbox id has settled; waiting longer than `waitMs` (default 60 000) → GitStateError 'busy'. */
+export async function gitLock<T>(id: string, fn: () => Promise<T>, waitMs = 60_000): Promise<T> {
+  const prev = locks.get(id) ?? Promise.resolve();
+  let release!: () => void;
+  const tail = prev.then(() => new Promise<void>((r) => (release = r)));
+
+  locks.set(id, tail);
+  void tail.then(() => locks.get(id) === tail && locks.delete(id));
+
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<false>((r) => (timer = setTimeout(() => r(false), waitMs)));
+  const turn = await Promise.race([prev.then(() => true), timedOut]);
+
+  clearTimeout(timer);
+
+  if (!turn) {
+    // The slot still waits for `prev`, then frees itself at once.
+    void prev.then(() => release?.());
+    throw new GitStateError('busy', 'Git sedang dipakai proses lain');
+  }
+
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
 
 const WORKDIR = '/home/project';
 const MAX_OUTPUT = 1024 * 1024;
@@ -38,8 +113,10 @@ const DEFAULT_EXCLUDES = [
   'obj/',
   '.rakit/cache/',
 ];
-// Appends the default list once; a repository made before the marker existed gets it on its next commit.
-const ENSURE_EXCLUDES = `mkdir -p .git/info && { grep -qxF '${EXCLUDE_MARKER}' .git/info/exclude 2>/dev/null || cat >> .git/info/exclude; }`;
+const SECRET_EXCLUDES = ['# rakit secrets', '.env', '.env.*', '!.env.example'];
+// Appends a list once, keyed by its first line; a repository made before the marker existed gets it on its next commit.
+const ensureExcludes = (marker: string) =>
+  `mkdir -p .git/info && { grep -qxF '${marker}' .git/info/exclude 2>/dev/null || cat >> .git/info/exclude; }`;
 const SHA = /^[0-9a-f]{7,40}$/;
 const FULL_SHA = /^[0-9a-f]{40}$/;
 // eslint-disable-next-line no-control-regex
@@ -49,14 +126,14 @@ const fail = (message: string): never => {
   throw new GitRequestError(message);
 };
 
-type Run = { code: number; out: string };
+export type Run = { code: number; out: string };
 
 /** A short, single-line error: git output can be long and is logged, so only its first line goes in. */
-const failed = (what: string, r: Run) =>
+export const failed = (what: string, r: Run) =>
   new Error(`git ${what} failed (exit ${r.code}): ${r.out.split('\n')[0].replace(CONTROL, '').slice(0, 200)}`);
 
 /** rev-parse output with stderr merged in: the sha is the last line, and only a full sha counts. */
-const shaLine = (r: Run) => {
+export const shaLine = (r: Run) => {
   const last = r.code === 0 ? r.out.split('\n').at(-1)!.trim() : '';
 
   return FULL_SHA.test(last) ? last : null;
@@ -80,6 +157,35 @@ const clean = (value: unknown, max: number, what: string, { strip = '' } = {}) =
   return text && text.length <= max && !(strip && text.startsWith('-')) ? text : fail(`${what} is invalid`);
 };
 
+const remoteOf = (value: any): GitRemote => {
+  const url = value?.url;
+  const header = value?.authHeader;
+
+  // Whitespace and control characters are checked on the raw string: URL parsing would percent-encode them.
+  // eslint-disable-next-line no-control-regex
+  if (typeof url !== 'string' || url.length > 2048 || /[\s\u0000-\u001f\u007f]/.test(url) || !/^https?:\/\//.test(url)) {
+    fail('remote url is invalid');
+  }
+
+  let parsed: URL | undefined;
+
+  try {
+    parsed = new URL(url);
+  } catch {
+    fail('remote url is invalid');
+  }
+
+  if (parsed!.username || parsed!.password) {
+    fail('remote url must not carry credentials');
+  }
+
+  if (typeof header !== 'string' || !/^Authorization: [\x21-\x7e][\x20-\x7e]{0,4000}$/.test(header)) {
+    fail('remote authHeader is invalid');
+  }
+
+  return { url, authHeader: header };
+};
+
 const author = (value: any): GitAuthor =>
   value && typeof value === 'object'
     ? { name: clean(value.name, 100, 'author name', { strip: '<>' }),
@@ -91,6 +197,82 @@ const shaOf = (value: unknown) => {
 
   return SHA.test(sha) ? sha : fail('sha is invalid');
 };
+
+/** Runs one command; a non-zero exit is a result, output beyond 1 MiB or the deadline is an error. */
+export async function execUntil(
+  open: (argv: string[], opts: ExecOptions) => Promise<ExecSession>,
+  deadline: number,
+  argv: string[],
+  stdin?: string,
+  opts: ExecOptions = {},
+): Promise<Run> {
+  if (Date.now() >= deadline) {
+    throw new Error('git timed out');
+  }
+
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<'timeout'>((r) => (timer = setTimeout(() => r('timeout'), deadline - Date.now())));
+  const opened = await Promise.race([
+    open(argv, { ...opts, stdin: stdin !== undefined }),
+    timedOut,
+  ]).catch((error) => {
+    clearTimeout(timer);
+    throw error;
+  });
+
+  if (opened === 'timeout') {
+    throw new Error('git timed out');
+  }
+
+  const session = opened;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  let killed = false;
+  const stop = () => {
+    if (!killed) {
+      killed = true;
+      session.kill().catch(() => undefined);
+    }
+  };
+  let overflow!: (error: Error) => void;
+  const tooBig = new Promise<never>((_, reject) => (overflow = reject));
+  session.onData((chunk) => {
+    size += chunk.length;
+
+    if (size > MAX_OUTPUT) {
+      overflow(new Error(`git output is larger than ${MAX_OUTPUT} bytes`));
+      stop();
+    } else {
+      chunks.push(chunk);
+    }
+  });
+
+  if (stdin !== undefined) {
+    session.write(stdin);
+    session.end();
+  }
+
+  tooBig.catch(() => undefined);
+
+  let code: number | 'timeout';
+
+  try {
+    code = await Promise.race([session.exit, tooBig, timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (code === 'timeout') {
+    stop();
+    throw new Error('git timed out');
+  }
+
+  if (size > MAX_OUTPUT) {
+    throw new Error(`git output is larger than ${MAX_OUTPUT} bytes`);
+  }
+
+  return { code, out: Buffer.concat(chunks).toString('utf8').trim() };
+}
 
 export function parseGitRequest(body: unknown): GitRequest {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
@@ -117,6 +299,51 @@ export function parseGitRequest(body: unknown): GitRequest {
     }
     case 'restore':
       return { op: 'restore', sha: shaOf(b.sha), author: author(b.author) };
+    case 'branch': {
+      if (typeof b.name !== 'string' || !WORK_BRANCH.test(b.name)) {
+        fail('name is invalid');
+      }
+
+      if (!isBaseBranch(b.base) || b.base === b.name) {
+        fail('base is invalid');
+      }
+
+      return { op: 'branch', name: b.name as string, base: b.base as string };
+    }
+    case 'merge': {
+      if (!isBaseBranch(b.base)) {
+        fail('base is invalid');
+      }
+
+      if (b.onConflict !== 'abort' && b.onConflict !== 'keep') {
+        fail('onConflict is invalid');
+      }
+
+      return { op: 'merge', base: b.base as string, author: author(b.author), onConflict: b.onConflict as 'abort' | 'keep' };
+    }
+    case 'merge-continue':
+      return { op: 'merge-continue', author: author(b.author) };
+    case 'merge-abort':
+      return { op: 'merge-abort' };
+    case 'clone':
+    case 'fetch':
+    case 'push': {
+      const remote = remoteOf(b.remote);
+
+      if (!isBaseBranch(b.base)) {
+        fail('base is invalid');
+      }
+
+      if (b.op !== 'push') {
+        return { op: b.op as 'clone' | 'fetch', remote, base: b.base as string };
+      }
+
+      if (typeof b.branch !== 'string' || !WORK_BRANCH.test(b.branch) || b.branch === b.base) {
+        fail('branch is invalid');
+      }
+
+      return { op: 'push', remote, base: b.base as string, branch: b.branch as string };
+    }
     default:
       return fail('unknown op');
   }
@@ -125,90 +352,60 @@ export function parseGitRequest(body: unknown): GitRequest {
 export async function runGit(
   provider: Pick<SandboxProvider, 'exec'>,
   id: string,
-  request: GitRequest,
+  request: Exclude<GitRequest, RemoteRequest>,
   { deadlineMs = GIT_DEADLINE_MS } = {},
 ): Promise<GitResult> {
   const deadline = Date.now() + deadlineMs;
 
-  /** Runs one command; a non-zero exit is a result, output beyond 1 MiB or the deadline is an error. */
-  async function exec(argv: string[], stdin?: string): Promise<Run> {
-    if (Date.now() >= deadline) {
-      throw new Error('git timed out');
+  const exec = (argv: string[], stdin?: string, env?: Record<string, string>) =>
+    execUntil((a, o) => provider.exec(id, a, o), deadline, argv, stdin, { cwd: WORKDIR, ...(env ? { env } : {}) });
+
+  const git = async (args: string[], env?: Record<string, string>) => {
+    const r = await exec([...GIT, ...args], undefined, env);
+
+    // A process inside the sandbox is using git.
+    if (r.code !== 0 && r.out.includes('index.lock')) {
+      throw new GitStateError('busy', 'Git sedang dipakai proses lain');
     }
 
-    let timer: NodeJS.Timeout | undefined;
-    const timedOut = new Promise<'timeout'>((r) => (timer = setTimeout(() => r('timeout'), deadline - Date.now())));
-    const opened = await Promise.race([
-      provider.exec(id, argv, { cwd: WORKDIR, stdin: stdin !== undefined }),
-      timedOut,
-    ]).catch((error) => {
-      clearTimeout(timer);
-      throw error;
-    });
+    return r;
+  };
+  const merging = async () => (await git(['rev-parse', '-q', '--verify', 'MERGE_HEAD'])).code === 0;
+  const refuseMerging = async () => {
+    if (await merging()) {
+      throw new GitStateError('merging', 'Penggabungan belum selesai');
+    }
+  };
+  const unmerged = async () =>
+    (await git(['-c', 'core.quotePath=false', 'diff', '--name-only', '--diff-filter=U'])).out
+      .split('\n')
+      .filter(Boolean)
+      .slice(0, 200);
+  const needHead = async () => (await headOf()) ?? fail('git left no valid head');
+  const baseRef = async (base: string) => {
+    const ref = `refs/remotes/origin/${base}`;
 
-    if (opened === 'timeout') {
-      throw new Error('git timed out');
+    if ((await git(['rev-parse', '-q', '--verify', ref])).code !== 0) {
+      throw new GitStateError('no-base', 'Cabang dasar belum diambil dari server');
     }
 
-    const session = opened;
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    let killed = false;
-    const stop = () => {
-      if (!killed) {
-        killed = true;
-        session.kill().catch(() => undefined);
-      }
-    };
-    let overflow!: (error: Error) => void;
-    const tooBig = new Promise<never>((_, reject) => (overflow = reject));
-    session.onData((chunk) => {
-      size += chunk.length;
-
-      if (size > MAX_OUTPUT) {
-        overflow(new Error(`git output is larger than ${MAX_OUTPUT} bytes`));
-        stop();
-      } else {
-        chunks.push(chunk);
-      }
-    });
-
-    if (stdin !== undefined) {
-      session.write(stdin);
-      session.end();
+    return ref;
+  };
+  const refuseDirty = async (...extra: string[]) => {
+    if ((await git(['status', '--porcelain', ...extra])).out !== '') {
+      throw new GitStateError('dirty', 'Ada perubahan yang belum disimpan');
     }
-
-    tooBig.catch(() => undefined);
-
-    let code: number | 'timeout';
-
-    try {
-      code = await Promise.race([session.exit, tooBig, timedOut]);
-    } finally {
-      clearTimeout(timer);
-    }
-
-    if (code === 'timeout') {
-      stop();
-      throw new Error('git timed out');
-    }
-
-    if (size > MAX_OUTPUT) {
-      throw new Error(`git output is larger than ${MAX_OUTPUT} bytes`);
-    }
-
-    return { code, out: Buffer.concat(chunks).toString('utf8').trim() };
-  }
-
-  const git = (args: string[]) => exec([...GIT, ...args]);
+  };
   const initialized = async () => (await git(['rev-parse', '--git-dir'])).code === 0;
   const headOf = async () => shaLine(await git(['rev-parse', '--verify', '--quiet', 'HEAD']));
   const staged = async () => {
-    const exclude = await exec(['sh', '-c', ENSURE_EXCLUDES], `\n${DEFAULT_EXCLUDES.join('\n')}\n`);
+    // Without the exclude lists the commit would take in node_modules (or .env) for good.
+    for (const list of [DEFAULT_EXCLUDES, SECRET_EXCLUDES]) {
+      const exclude = await exec(['sh', '-c', ensureExcludes(list[0])], `\n${list.join('\n')}\n`);
 
-    // Without the exclude list the commit would take in node_modules for good.
-    if (exclude.code !== 0) {
-      throw failed('exclude', exclude);
+      if (exclude.code !== 0) {
+        throw failed('exclude', exclude);
+      }
     }
 
     // The advice is forced on so a sandbox config cannot silence the embedded-repository warning.
@@ -252,14 +449,19 @@ export async function runGit(
   switch (request.op) {
     case 'status': {
       if (!(await initialized())) {
-        return { op: 'status', initialized: false, head: null, dirty: false };
+        return { op: 'status', initialized: false, head: null, dirty: false, branch: null, merging: false, conflicts: [] };
       }
+
+      const branch = await git(['symbolic-ref', '--short', '-q', 'HEAD']);
 
       return {
         op: 'status',
         initialized: true,
         head: await headOf(),
-        dirty: (await git(['status', '--porcelain'])).out !== '',
+        dirty: (await git(['--no-optional-locks', 'status', '--porcelain'])).out !== '',
+        branch: branch.code === 0 && branch.out ? branch.out : null,
+        merging: await merging(),
+        conflicts: await unmerged(),
       };
     }
 
@@ -300,6 +502,8 @@ export async function runGit(
     }
 
     case 'commit': {
+      await refuseMerging();
+
       if (!(await initialized())) {
         const init = await git(['init', '-b', 'main']);
 
@@ -318,6 +522,8 @@ export async function runGit(
     }
 
     case 'restore': {
+      await refuseMerging();
+
       const sha = await resolve(request.sha);
 
       if ((await git(['status', '--porcelain'])).out !== '' && (await staged())) {
@@ -343,6 +549,117 @@ export async function runGit(
       }
 
       return { op: 'restore', restored: !same, head };
+    }
+
+    case 'branch': {
+      if (!(await initialized())) {
+        throw new GitStateError('no-base', 'Cabang dasar belum diambil dari server');
+      }
+
+      await refuseMerging();
+      // Checkout keeps untracked files (and refuses to overwrite them), so they move onto the new branch.
+      await refuseDirty('--untracked-files=no');
+
+      if ((await git(['rev-parse', '-q', '--verify', `refs/heads/${request.name}`])).code === 0) {
+        const r = await git(['checkout', request.name]);
+
+        if (r.code !== 0) {
+          throw failed('checkout', r);
+        }
+      } else {
+        const r = await git(['checkout', '-b', request.name, '--no-track', await baseRef(request.base)]);
+
+        if (r.code !== 0) {
+          throw failed('checkout', r);
+        }
+      }
+
+      return { op: 'branch', branch: request.name, head: await needHead() };
+    }
+
+    case 'merge': {
+      await refuseMerging();
+      await refuseDirty();
+
+      const ref = await baseRef(request.base);
+      const r = await git([
+        '-c', `user.name=${request.author.name}`, '-c', `user.email=${request.author.email}`,
+        'merge', '--no-edit', '-m', `Gabung ${request.base} terbaru`, ref,
+      ]);
+
+      if (r.code === 0) {
+        return { op: 'merge', merged: true, conflicts: [], head: await needHead() };
+      }
+
+      const conflicts = await unmerged();
+
+      if (conflicts.length === 0) {
+        throw failed('merge', r);
+      }
+
+      if (request.onConflict === 'abort') {
+        const abort = await git(['merge', '--abort']);
+
+        if (abort.code !== 0) {
+          throw failed('merge --abort', abort);
+        }
+      }
+
+      return { op: 'merge', merged: false, conflicts, head: await needHead() };
+    }
+
+    case 'merge-continue': {
+      if (!(await merging())) {
+        fail('Tidak ada penggabungan yang sedang berjalan');
+      }
+
+      // Before anything is staged, so a refused continue keeps the conflict list.
+      const left = await unmerged();
+      // -s and the output decide, not the exit code: a path removed to resolve a modify/delete conflict is unreadable.
+      const marked = left.length
+        ? (await exec(['grep', '-lsE', '^(<<<<<<<|>>>>>>>)( |$)', '--', ...left])).out.split('\n').filter(Boolean)
+        : [];
+
+      if (marked.length) {
+        throw new GitStateError('unresolved', marked.slice(0, 5).join(', '));
+      }
+
+      await staged();
+
+      const check = await git(['diff', '--cached', '--check'], { LC_ALL: 'C' });
+
+      if (check.out.includes('leftover conflict marker')) {
+        const paths = new Set(
+          check.out.split('\n').filter((l) => l.includes('leftover conflict marker')).map((l) => l.split(':')[0]),
+        );
+
+        throw new GitStateError('unresolved', [...paths].slice(0, 5).join(', '));
+      }
+
+      const r = await git([
+        '-c', `user.name=${request.author.name}`, '-c', `user.email=${request.author.email}`,
+        'commit', '--no-edit',
+      ]);
+
+      if (r.code !== 0) {
+        throw failed('commit', r);
+      }
+
+      return { op: 'merge-continue', head: await needHead() };
+    }
+
+    case 'merge-abort': {
+      if (!(await merging())) {
+        fail('Tidak ada penggabungan yang sedang berjalan');
+      }
+
+      const r = await git(['merge', '--abort']);
+
+      if (r.code !== 0) {
+        throw failed('merge --abort', r);
+      }
+
+      return { op: 'merge-abort', head: await needHead() };
     }
   }
 }

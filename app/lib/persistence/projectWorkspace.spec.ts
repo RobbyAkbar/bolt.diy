@@ -2,13 +2,15 @@ import type { UIMessage } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
 import { openThreadWorkspace, planThreadOpen, settleWorkspace, threadSummary } from './projectWorkspace';
 
-const { remote, enterProject } = vi.hoisted(() => ({
+const { remote, enterProject, loadRepo } = vi.hoisted(() => ({
   remote: { sandboxId: vi.fn(), fresh: vi.fn(), settle: vi.fn() },
-  enterProject: vi.fn(async () => ({ held: true })),
+  enterProject: vi.fn(async (..._args: unknown[]): Promise<Record<string, unknown>> => ({ held: true })),
+  loadRepo: vi.fn(async () => undefined),
 }));
 
 vi.mock('~/lib/runtime-adapter', () => ({ runtime: Promise.resolve({ kind: 'remote', remote }) }));
 vi.mock('~/lib/stores/project', () => ({ enterProject }));
+vi.mock('~/lib/repo/client', () => ({ loadRepo }));
 
 describe('planThreadOpen', () => {
   it.each([
@@ -86,6 +88,20 @@ describe('openThreadWorkspace', () => {
     remote.fresh.mockRejectedValueOnce(new Error('unreachable'));
 
     expect(await openThreadWorkspace({ projectId: 'p1' })).toMatchObject({ fresh: false, unsure: true });
+  });
+
+  it('a held repository project without a work branch loads its repo view (which starts the clone); others do not', async () => {
+    remote.fresh.mockResolvedValue(false);
+    await openThreadWorkspace({ projectId: 'p1' });
+    enterProject.mockResolvedValueOnce({ held: false, repoPath: 'g/a', workBranch: null });
+    await openThreadWorkspace({ projectId: 'p1' });
+    enterProject.mockResolvedValueOnce({ held: true, repoPath: 'g/a', workBranch: 'rakit/a/1' });
+    await openThreadWorkspace({ projectId: 'p1' });
+    expect(loadRepo).not.toHaveBeenCalled();
+
+    enterProject.mockResolvedValueOnce({ held: true, repoPath: 'g/a', workBranch: null });
+    await openThreadWorkspace({ projectId: 'p1' });
+    expect(loadRepo).toHaveBeenCalledTimes(1);
   });
 
   it('settleWorkspace swallows a failed settle', async () => {

@@ -26,6 +26,7 @@ import { isGitLabConnected } from '~/lib/stores/gitlabConnection';
 import { modelControls, useLlmPolicy } from '~/lib/stores/llmPolicy';
 import { useMCPStore, type ConnectorId } from '~/lib/stores/mcp';
 import { netlifyConnection } from '~/lib/stores/netlify';
+import { useCompanyGit } from '~/lib/stores/session';
 import { LOCAL_PROVIDERS } from '~/lib/stores/settings';
 import {
   checkSupabaseServerCredential,
@@ -95,6 +96,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
   const supabaseConnectionState = useStore(supabaseConnection);
   const supabaseConnected = !!supabaseConnectionState.isConnected;
   const supabaseServerAvailable = useStore(supabaseServerCredentialAvailable);
+  const companyGit = useCompanyGit();
   const githubConnected = useStore(isGitHubConnected);
   const gitlabConnected = useStore(isGitLabConnected);
   const vercelConnected = !!useStore(vercelConnection).user;
@@ -104,12 +106,17 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
 
   const connectors = (
     [
-      { id: 'github', name: 'GitHub', icon: <div className="i-ph:github-logo text-lg" />, available: githubConnected },
+      {
+        id: 'github',
+        name: 'GitHub',
+        icon: <div className="i-ph:github-logo text-lg" />,
+        available: githubConnected && !companyGit,
+      },
       {
         id: 'gitlab',
         name: 'GitLab',
         icon: <div className="i-ph:gitlab-logo text-lg" />,
-        available: gitlabConnected,
+        available: gitlabConnected && !companyGit,
       },
       {
         id: 'vercel',

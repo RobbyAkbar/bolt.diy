@@ -222,6 +222,18 @@ describe('project session', () => {
     expect(sendBlock('build')).toBeNull();
   });
 
+  it('sendBlock: a repository project waits for its code (no work branch yet)', async () => {
+    const { enterProject, sendBlock, currentProject } = await load();
+    await enterProject('p1');
+    currentProject.set({ ...currentProject.get()!, repoPath: 'g/a', workBranch: null });
+
+    expect(sendBlock('build')).toBe('repo.chat.blocked');
+    expect(sendBlock('discuss')).toBe('repo.chat.blocked');
+
+    currentProject.set({ ...currentProject.get()!, workBranch: 'rakit/a/1' });
+    expect(sendBlock('build')).toBeNull();
+  });
+
   it('sendBlock: an interview needs the lease like a build; discuss does not', async () => {
     const { enterProject, sendBlock, currentProject } = await load();
     await enterProject('p1');

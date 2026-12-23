@@ -3,7 +3,7 @@ import net from 'node:net';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGuard, listenGuard } from '../src/socket-guard.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'guard-'));
@@ -120,6 +120,41 @@ describe('socket guard', () => {
     ] as const) {
       expect((await call(method, path, body)).status, `${method} ${path}`).toBe(201);
     }
+  });
+
+  describe('git helper containers', () => {
+    const helper = { ...sandbox, Cmd: ['sleep', '900'] };
+    const create = (host: object, name = 'bolt-sb-abc-git') =>
+      call('POST', `/containers/create?name=${name}`, { ...helper, HostConfig: { ...sandbox.HostConfig, ...host } });
+
+    it('allows its own network and exactly its own volume', async () => {
+      expect((await create({})).status).toBe(201);
+    });
+
+    it.each([
+      ['another sandbox volume', { Mounts: [{ Type: 'volume', Source: 'bolt-sb-other-home', Target: '/home/project' }] }],
+      ['another sandbox network', { NetworkMode: 'bolt-sb-other' }],
+      ['two mounts', { Mounts: [sandbox.HostConfig.Mounts[0], { Type: 'volume', Source: 'bolt-sb-abc-x', Target: '/x' }] }],
+      ['no mount', { Mounts: [] }],
+    ])('refuses %s', async (_, host) => {
+      expect((await create(host)).status).toBe(403);
+      expect(seen).toHaveLength(0);
+    });
+
+    it('logs the reason of a denied exec, never its body', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      try {
+        const res = await call('POST', '/containers/x/exec', { Cmd: ['sh'], Privileged: true, Env: ['T=secret'] });
+
+        expect(res.status).toBe(403);
+        expect(warn).toHaveBeenCalled();
+        expect(JSON.stringify(warn.mock.calls)).not.toContain('secret');
+        expect(res.body).not.toContain('secret');
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 
   it('relays the raw stream of an exec attach', async () => {

@@ -1,0 +1,247 @@
+import { useStore } from '@nanostores/react';
+import { useEffect, useState } from 'react';
+import { t } from '~/lib/i18n';
+import { autoClone, loadRepo, publishRepo, repoOp, repoState, type RepoOp, type RepoOpResult } from '~/lib/repo/client';
+import { currentProject } from '~/lib/stores/project';
+import { useSession } from '~/lib/stores/session';
+import { workbenchStore } from '~/lib/stores/workbench';
+
+const BUTTON =
+  'rounded border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-2 py-1 text-sm text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3 disabled:opacity-50';
+const FIELD =
+  'w-full rounded border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-2 py-1 text-sm text-bolt-elements-textPrimary';
+
+/** Runtime codes without their own copy (dirty, no-base, merging, no-host, …) fall back to `repo.error.other`. */
+const KNOWN = [
+  'unresolved',
+  'conflict',
+  'rejected',
+  'unreachable',
+  'host-unreachable',
+  'host-failed',
+  'not-empty',
+  'busy',
+  'pr-open',
+  'pr-exists',
+  'no-token',
+  'not-running',
+];
+
+function errorText(r: Extract<RepoOpResult, { ok: false }>, base: string): string {
+  const { code, extra } = r;
+
+  if (code === 'auth') {
+    // Only publish uses the personal token, and it always says so; everything else uses the service token.
+    return t(extra.tokenSource === 'user' ? 'repo.error.auth.user' : 'repo.error.auth.service');
+  }
+
+  if (code === 'secrets') {
+    const files = ((extra.findings as { file: string }[] | undefined) ?? []).map((f) => f.file);
+
+    return t('repo.error.secrets', {
+      count: files.length,
+      list: [...new Set(files)].slice(0, 3).join(', '),
+      base,
+    });
+  }
+
+  if (code === 'unresolved') {
+    return t('repo.error.unresolved', { files: r.error });
+  }
+
+  return KNOWN.includes(code) ? t(`repo.error.${code}`) : t('repo.error.other', { error: r.error });
+}
+
+export function RepoSection() {
+  const view = useStore(repoState);
+  const project = useStore(currentProject);
+  const auto = useStore(autoClone);
+  const { me } = useSession();
+  const held = project?.held === true;
+  const [busy, setBusy] = useState<string>();
+  const [error, setError] = useState<string>();
+  const [note, setNote] = useState<string>();
+  const [form, setForm] = useState(false);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+
+  useEffect(() => {
+    setError(undefined);
+    setNote(undefined);
+    void loadRepo();
+  }, [project?.id]);
+
+  if (!view?.connected || (me?.role !== 'admin' && me?.role !== 'developer')) {
+    return null;
+  }
+
+  const { git, pr } = view;
+  const mine = auto?.id === project?.id ? auto : null;
+  const cloning = mine?.running === true;
+  const shown = error ?? (mine?.failure && errorText(mine.failure, view.baseBranch ?? ''));
+
+  /** Editor buffers go to the sandbox first (`save`); the tree reloads after a change that bypasses the file watcher. */
+  const run = async (
+    name: string,
+    action: () => Promise<RepoOpResult>,
+    opts: { save?: boolean; tree?: boolean; done?: string },
+  ) => {
+    setBusy(name);
+    autoClone.set(null);
+    setError(undefined);
+    setNote(undefined);
+
+    try {
+      if (opts.save) {
+        await workbenchStore.saveAllFiles();
+      }
+
+      const result = await action();
+
+      if (!result.ok) {
+        setError(errorText(result, view.baseBranch ?? ''));
+
+        return false;
+      }
+
+      if (opts.tree) {
+        workbenchStore.loadTree().catch(() => undefined);
+      }
+
+      setNote(opts.done);
+
+      return true;
+    } catch (e) {
+      setError(t('repo.error.other', { error: e instanceof Error ? e.message : String(e) }));
+
+      return false;
+    } finally {
+      setBusy(undefined);
+    }
+  };
+
+  const op = (o: RepoOp, opts: Parameters<typeof run>[2] = {}) => run(o, () => repoOp(o), opts);
+
+  const send = (name: string, ttl: string, desc: string) =>
+    run(name, () => publishRepo(ttl, desc), { save: true, done: t('repo.published') });
+
+  return (
+    <section className="mb-4 border-b border-bolt-elements-borderColor pb-3">
+      <h3 className="mb-1 text-sm font-medium text-bolt-elements-textPrimary">{t('repo.title')}</h3>
+      <p className="text-xs text-bolt-elements-textSecondary">
+        {t('repo.line', { host: view.host?.name ?? '', path: view.repoPath ?? '', base: view.baseBranch ?? '' })}
+      </p>
+      {git?.initialized && git.branch && (
+        <p className="text-xs text-bolt-elements-textSecondary">{t('repo.branch', { branch: git.branch })}</p>
+      )}
+      {git?.initialized === false && held && (
+        <button className={`${BUTTON} mt-2`} disabled={!!busy || cloning} onClick={() => op('clone', { tree: true })}>
+          {busy === 'clone' || cloning ? t('repo.cloning') : t('repo.clone')}
+        </button>
+      )}
+      {!git && <p className="mt-2 text-xs text-bolt-elements-textSecondary">{t('repo.unavailable')}</p>}
+      {git?.initialized && git.merging && (
+        <div className="mt-2">
+          <p className="text-bolt-elements-textPrimary">{t('repo.conflict')}</p>
+          <ul className="my-1 list-disc pl-4 text-xs text-bolt-elements-textSecondary">
+            {git.conflicts.map((file) => (
+              <li key={file}>{file}</li>
+            ))}
+          </ul>
+          {held && (
+            <div className="flex gap-2">
+              <button className={BUTTON} disabled={!!busy} onClick={() => op('merge-continue', { save: true })}>
+                {t('repo.merge.continue')}
+              </button>
+              <button className={BUTTON} disabled={!!busy} onClick={() => op('merge-abort', { tree: true })}>
+                {t('repo.merge.abort')}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {pr && (
+        <p className="mt-2 flex items-center gap-2 text-bolt-elements-textPrimary">
+          <a className="text-bolt-elements-textLink underline" href={pr.url} target="_blank" rel="noreferrer">
+            {t(`repo.pr.${pr.state}`)}
+          </a>
+          <button className={BUTTON} disabled={!!busy} onClick={() => op('refresh-pr')}>
+            {t('repo.pr.refresh')}
+          </button>
+        </p>
+      )}
+      {git?.initialized && !git.merging && held && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {(pr && pr.state !== 'open') || !view.workBranch ? (
+            <button className={BUTTON} disabled={!!busy} onClick={() => op('start', { tree: true })}>
+              {t('repo.next')}
+            </button>
+          ) : (
+            <>
+              <button
+                className={BUTTON}
+                disabled={!!busy}
+                onClick={() => op('sync', { save: true, tree: true, done: t('repo.synced') })}
+              >
+                {t('repo.sync')}
+              </button>
+              {pr ? (
+                <button className={BUTTON} disabled={!!busy} onClick={() => send('publish', 'Pembaruan', '')}>
+                  {t('repo.publish.again')}
+                </button>
+              ) : (
+                !form && (
+                  <button className={BUTTON} disabled={!!busy} onClick={() => setForm(true)}>
+                    {t('repo.publish')}
+                  </button>
+                )
+              )}
+            </>
+          )}
+        </div>
+      )}
+      {form && !pr && !git?.merging && held && (
+        <form
+          className="mt-2 flex flex-col gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+
+            if (busy) {
+              return;
+            }
+
+            if (title.trim()) {
+              void send('publish', title.trim(), description.trim()).then((ok) => ok && setForm(false));
+            }
+          }}
+        >
+          <input
+            className={FIELD}
+            aria-label={t('repo.publish.title')}
+            placeholder={t('repo.publish.title')}
+            value={title}
+            maxLength={200}
+            onChange={(event) => setTitle(event.target.value)}
+          />
+          <textarea
+            className={FIELD}
+            aria-label={t('repo.publish.description')}
+            placeholder={t('repo.publish.description')}
+            value={description}
+            maxLength={4000}
+            onChange={(event) => setDescription(event.target.value)}
+          />
+          <button type="submit" className={`${BUTTON} self-start`} disabled={!!busy}>
+            {t('repo.publish')}
+          </button>
+        </form>
+      )}
+      {shown && (
+        <p role="alert" className="mt-2 text-xs text-bolt-elements-icon-error">
+          {shown}
+        </p>
+      )}
+      {note && !shown && !git?.merging && <p className="mt-2 text-xs text-bolt-elements-textSecondary">{note}</p>}
+    </section>
+  );
+}

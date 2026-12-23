@@ -19,8 +19,8 @@ const project = async (id: string) => (await db.prepare('SELECT * FROM projects 
 async function fresh() {
   const d = createTestD1();
 
-  // Every migration except 3 (the real DDL path of 3 runs through migrateProjects below).
-  for (const m of MIGRATIONS.filter((x) => x.version !== 3)) {
+  // Every migration except 3 (the real DDL path of 3 runs through migrateProjects below) and 6 (git: ALTERs projects, which 3 creates).
+  for (const m of MIGRATIONS.filter((x) => x.version !== 3 && x.version !== 6)) {
     await m.up(d);
   }
 
@@ -149,7 +149,7 @@ describe('migrateProjects', () => {
       (await d.prepare('SELECT version FROM schema_migrations ORDER BY version').all<any>()).results.map(
         (r) => r.version,
       ),
-    ).toEqual([1, 2, 3, 4]);
+    ).toEqual([1, 2, 3, 4, 6]);
   });
 
   it('two chats with the same runtimeKey (one sandbox) become two threads of one project', async () => {

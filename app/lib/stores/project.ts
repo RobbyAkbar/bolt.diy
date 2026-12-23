@@ -202,5 +202,10 @@ export function sendBlock(chatMode: ChatMode): string | null {
 
   const project = currentProject.get();
 
+  // Any write before the clone would make the repository impossible to clone into the workspace.
+  if (project?.repoPath && !project.workBranch) {
+    return 'repo.chat.blocked';
+  }
+
   return chatMode !== 'discuss' && project && !holdsLease() ? 'project.readonly.send' : null;
 }
