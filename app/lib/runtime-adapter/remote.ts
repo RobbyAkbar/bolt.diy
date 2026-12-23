@@ -268,15 +268,21 @@ export function createRemoteRuntime(options: Options): Runtime {
       } else if (message.type === 'port' && (message.port >= FIRST_EPHEMERAL_PORT || NON_WEB_PORTS.has(message.port))) {
         return;
       } else if (message.type === 'port' && message.state === 'open') {
-        const res = await call(`/preview-token?port=${message.port}`);
-        const { url } = (await res.json()) as { url: string };
-        previewUrls.set(message.port, url);
+        const url = await previewUrl(message.port);
         portListeners.forEach((listener) => listener(message.port, 'open', url));
         readyListeners.forEach((listener) => listener(message.port, url));
       } else if (message.type === 'port' && message.state === 'close') {
         portListeners.forEach((listener) => listener(message.port, 'close', previewUrls.get(message.port) ?? ''));
       }
     });
+  }
+
+  async function previewUrl(port: number) {
+    const res = await call(`/preview-token?port=${port}`);
+    const { url } = (await res.json()) as { url: string };
+    previewUrls.set(port, url);
+
+    return url;
   }
 
   async function run(argv: string[], terminal?: TerminalSize, interactiveShell = false): Promise<RuntimeProcess> {
@@ -382,6 +388,7 @@ export function createRemoteRuntime(options: Options): Runtime {
     spawn: (command, args = [], opts) => run([command, ...args], opts?.terminal),
     spawnShell: (opts) => run(['bash', '-i'], opts?.terminal ?? { cols: 80, rows: 24 }, true),
     exec: (command) => run(['bash', '-lc', command]),
+    previewUrl,
     watchPaths: (watchOptions, callback): Unsubscribe => {
       const watcher = { options: watchOptions, callback };
       watchers.add(watcher);
