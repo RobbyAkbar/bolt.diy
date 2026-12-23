@@ -13,6 +13,7 @@ import { useVercelDeploy } from '~/components/deploy/VercelDeploy.client';
 import { runtimeKind } from '~/lib/runtime-adapter/choice';
 import { isGitLabConnected } from '~/lib/stores/gitlabConnection';
 import { netlifyConnection } from '~/lib/stores/netlify';
+import { useCompanyGit } from '~/lib/stores/session';
 import { streamingState } from '~/lib/stores/streaming';
 import { vercelConnection } from '~/lib/stores/vercel';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -31,6 +32,7 @@ export const DeployButton = ({
   onGitHubDeploy,
   onGitLabDeploy,
 }: DeployButtonProps) => {
+  const companyGit = useCompanyGit();
   const netlifyConn = useStore(netlifyConnection);
   const vercelConn = useStore(vercelConnection);
   const gitlabIsConnected = useStore(isGitLabConnected);
@@ -199,47 +201,53 @@ export const DeployButton = ({
               {vercelConn.user && <VercelDeploymentLink />}
             </DropdownMenu.Item>
 
-            <DropdownMenu.Item
-              className={classNames(
-                'cursor-pointer flex items-center w-full px-4 py-2 text-sm text-bolt-elements-textPrimary hover:bg-bolt-elements-item-backgroundActive gap-2 rounded-md group relative',
-                {
-                  'opacity-60 cursor-not-allowed': isDeploying || !activePreview,
-                },
-              )}
-              disabled={isDeploying || !activePreview}
-              onClick={handleGitHubDeployClick}
-            >
-              <img
-                className="w-5 h-5"
-                height="24"
-                width="24"
-                crossOrigin="anonymous"
-                src="https://cdn.simpleicons.org/github"
-                alt="github"
-              />
-              <span className="mx-auto">Deploy to GitHub</span>
-            </DropdownMenu.Item>
+            {!companyGit && (
+              <>
+                <DropdownMenu.Item
+                  className={classNames(
+                    'cursor-pointer flex items-center w-full px-4 py-2 text-sm text-bolt-elements-textPrimary hover:bg-bolt-elements-item-backgroundActive gap-2 rounded-md group relative',
+                    {
+                      'opacity-60 cursor-not-allowed': isDeploying || !activePreview,
+                    },
+                  )}
+                  disabled={isDeploying || !activePreview}
+                  onClick={handleGitHubDeployClick}
+                >
+                  <img
+                    className="w-5 h-5"
+                    height="24"
+                    width="24"
+                    crossOrigin="anonymous"
+                    src="https://cdn.simpleicons.org/github"
+                    alt="github"
+                  />
+                  <span className="mx-auto">Deploy to GitHub</span>
+                </DropdownMenu.Item>
 
-            <DropdownMenu.Item
-              className={classNames(
-                'cursor-pointer flex items-center w-full px-4 py-2 text-sm text-bolt-elements-textPrimary hover:bg-bolt-elements-item-backgroundActive gap-2 rounded-md group relative',
-                {
-                  'opacity-60 cursor-not-allowed': isDeploying || !activePreview || !gitlabIsConnected,
-                },
-              )}
-              disabled={isDeploying || !activePreview || !gitlabIsConnected}
-              onClick={handleGitLabDeployClick}
-            >
-              <img
-                className="w-5 h-5"
-                height="24"
-                width="24"
-                crossOrigin="anonymous"
-                src="https://cdn.simpleicons.org/gitlab"
-                alt="gitlab"
-              />
-              <span className="mx-auto">{!gitlabIsConnected ? 'No GitLab Account Connected' : 'Deploy to GitLab'}</span>
-            </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  className={classNames(
+                    'cursor-pointer flex items-center w-full px-4 py-2 text-sm text-bolt-elements-textPrimary hover:bg-bolt-elements-item-backgroundActive gap-2 rounded-md group relative',
+                    {
+                      'opacity-60 cursor-not-allowed': isDeploying || !activePreview || !gitlabIsConnected,
+                    },
+                  )}
+                  disabled={isDeploying || !activePreview || !gitlabIsConnected}
+                  onClick={handleGitLabDeployClick}
+                >
+                  <img
+                    className="w-5 h-5"
+                    height="24"
+                    width="24"
+                    crossOrigin="anonymous"
+                    src="https://cdn.simpleicons.org/gitlab"
+                    alt="gitlab"
+                  />
+                  <span className="mx-auto">
+                    {!gitlabIsConnected ? 'No GitLab Account Connected' : 'Deploy to GitLab'}
+                  </span>
+                </DropdownMenu.Item>
+              </>
+            )}
 
             <DropdownMenu.Item
               className={classNames(

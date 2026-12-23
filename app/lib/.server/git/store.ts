@@ -49,6 +49,12 @@ export async function listGitHosts(db: D1Database, mk: MasterKey | null): Promis
   return (await db.prepare('SELECT * FROM git_hosts ORDER BY name, id').all<Row>()).results.map((r) => toHost(r, mk));
 }
 
+export async function hasGitHost(db: D1Database): Promise<boolean> {
+  await migrate(db);
+
+  return !!(await db.prepare('SELECT 1 AS x FROM git_hosts LIMIT 1').first());
+}
+
 export async function getGitHost(db: D1Database, id: string, mk: MasterKey | null): Promise<GitHost | null> {
   await migrate(db);
 

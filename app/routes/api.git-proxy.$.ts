@@ -1,5 +1,7 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
-import { readEnv } from '~/lib/.server/usage/identity';
+import { hasGitHost } from '~/lib/.server/git/store';
+import { isServerMode } from '~/lib/.server/org/auth';
+import { readEnv, type UsageContext } from '~/lib/.server/usage/identity';
 
 export const DEFAULT_GIT_HOSTS = 'github.com,gitlab.com';
 
@@ -66,6 +68,13 @@ async function handleProxyRequest(request: Request, path: string | undefined, co
   try {
     if (!path) {
       return Response.json({ error: 'Invalid proxy URL format' }, { status: 400 });
+    }
+
+    // This route has no session: server mode + a configured company host is all it can see, and it is enough.
+    const ctx = context as UsageContext;
+
+    if (isServerMode(ctx) && (await hasGitHost(ctx.cloudflare!.env!.USAGE_DB!))) {
+      return Response.json({ error: 'Not found' }, { status: 404 });
     }
 
     // Handle CORS preflight request

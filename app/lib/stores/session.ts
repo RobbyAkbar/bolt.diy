@@ -7,7 +7,7 @@ export type Me = {
   email: string | null;
   role: 'admin' | 'developer' | 'business';
   runtimeMode: 'remote-only' | 'hybrid';
-  features: { projects: boolean; orgModels: boolean };
+  features: { projects: boolean; orgModels: boolean; companyGit: boolean };
   logoutUrl: string | null;
 };
 
@@ -70,3 +70,6 @@ export function loadSession(): Promise<Me | null> {
 export function useSession() {
   return useStore(sessionStore);
 }
+
+/** A company Git host exists: the browser-token Git features (clone, import, GitHub/GitLab deploy) are hidden. */
+export const useCompanyGit = () => useSession().me?.features.companyGit === true;

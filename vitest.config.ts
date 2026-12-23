@@ -38,6 +38,8 @@ const DOM_TESTS = [
   'app/routes.spec.tsx',
   'app/components/chat/Artifact.spec.tsx',
   'app/components/chat/BaseChat.spec.tsx',
+  'app/components/deploy/DeployButton.spec.tsx',
+  'app/components/@settings/tabs/connectors/ConnectorsTab.spec.tsx',
   'app/components/chat/Chat.spec.tsx',
   'app/components/chat/RequirementsSummaryCard.spec.tsx',
   'app/components/workbench/requirements/RequirementsPanel.spec.tsx',

@@ -73,7 +73,7 @@ beforeEach(() => {
       email: null,
       role: 'developer',
       runtimeMode: 'hybrid',
-      features: { projects: true, orgModels: false },
+      features: { projects: true, orgModels: false, companyGit: false },
       logoutUrl: null,
     },
   });

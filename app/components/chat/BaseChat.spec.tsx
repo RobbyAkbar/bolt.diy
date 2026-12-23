@@ -2,6 +2,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BaseChat } from './BaseChat';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
+import { sessionStore, type Me } from '~/lib/stores/session';
 
 vi.mock('./GitCloneButton', () => ({ default: () => <button>Clone a repo</button> }));
 vi.mock('./StarterTemplates', () => ({ default: () => <div>Starter templates</div> }));
@@ -43,5 +44,20 @@ describe('BaseChat new-project controls', () => {
     for (const name of NEW_PROJECT_CONTROLS) {
       expect(screen.getByText(name)).toBeTruthy();
     }
+  });
+
+  it('company git hides clone and folder/zip import, keeps starter templates', () => {
+    sessionStore.set({
+      status: 'ready',
+      me: { userId: 'u1', features: { projects: true, orgModels: false, companyGit: true } } as Me,
+    });
+    render(<BaseChat />);
+
+    for (const name of ['Clone a repo', 'Import Folder', 'Import ZIP']) {
+      expect(screen.queryByText(name)).toBeNull();
+    }
+
+    expect(screen.getByText('Starter templates')).toBeTruthy();
+    sessionStore.set({ status: 'loading', me: null });
   });
 });
