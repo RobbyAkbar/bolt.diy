@@ -16,6 +16,18 @@ export type ProjectView = {
   lease: { userId: string; name: string; expiresAt: string } | null;
   archivedAt: string | null;
   updatedAt: string;
+
+  // Git fields are optional: the server always sends them, older fixtures do not.
+  kind?: 'new' | 'existing';
+  registeredRepoId?: string | null;
+  gitHostId?: string | null;
+  repoPath?: string | null;
+  baseBranch?: string | null;
+  workBranch?: string | null;
+  cycle?: number;
+  prId?: string | null;
+  prUrl?: string | null;
+  prState?: 'open' | 'merged' | 'closed' | null;
 };
 
 export type Member = {

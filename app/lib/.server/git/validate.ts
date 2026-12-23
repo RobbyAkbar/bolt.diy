@@ -19,3 +19,7 @@ export const baseUrlSchema = z
 
     return z.NEVER;
   });
+
+/** Same rule as `isBaseBranch` in services/runtime/src/git-ops.ts (the app cannot import from there): keep them equal. */
+export const isBaseBranch = (name: unknown): name is string =>
+  typeof name === 'string' && /^[A-Za-z0-9._/-]{1,100}$/.test(name) && !/^[-/]|\.\.|\/\/|\/$|\.lock$/.test(name);
