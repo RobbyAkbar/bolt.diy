@@ -491,6 +491,153 @@ function readBody(req: http.IncomingMessage): Promise<Buffer> {
   });
 }
 
+/**
+ * Node < 24 does not parse the body of an upgrade request: it stays on the socket (`head`, then later packets) and
+ * `req` ends empty. Newer Node hands it to `req`. Asked once, of this Node, with a request to ourselves.
+ */
+let upgradeBodyParsed: Promise<boolean> | undefined;
+
+function nodeParsesUpgradeBody(): Promise<boolean> {
+  upgradeBodyParsed ??= new Promise<boolean>((resolve, reject) => {
+    const probe = http.createServer();
+    probe.on('upgrade', (req: http.IncomingMessage, socket: Duplex) => {
+      let seen = false;
+      const done = () => {
+        clearTimeout(timer);
+        socket.destroy();
+        probe.close();
+        resolve(seen);
+      };
+      // ponytail: every Node tried ends `req` at once; the timer only keeps a Node that does not from hanging upgrades.
+      const timer = setTimeout(done, 2000);
+      req.on('data', () => (seen = true));
+      req.on('end', done);
+    });
+    probe.on('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const client = net.connect((probe.address() as net.AddressInfo).port, '127.0.0.1');
+      client.on('error', () => undefined);
+      client.write(
+        'POST / HTTP/1.1\r\nHost: probe\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: 1\r\n\r\nx',
+      );
+    });
+  });
+
+  return upgradeBodyParsed;
+}
+
+/**
+ * Reads a request body Node left on the raw socket: `Content-Length` bytes, or strictly framed chunks (no
+ * extensions, no trailers). `rest` is whatever followed the body. The socket is paused again before this settles.
+ */
+export function readRawBody(
+  headers: http.IncomingHttpHeaders,
+  socket: Duplex,
+  head: Buffer,
+): Promise<{ body: Buffer; rest: Buffer }> {
+  return new Promise((resolve, reject) => {
+    const encoding = headers['transfer-encoding'];
+    const length = headers['content-length'];
+    let buffered = head;
+    let settled = false;
+
+    // The body once `buffered` holds all of it, undefined while more is needed; throws on framing it will not relay.
+    const parse = (): { body: Buffer; rest: Buffer } | undefined => {
+      if (encoding === undefined) {
+        if (length !== undefined && !/^\d{1,7}$/.test(length)) {
+          throw new Error('bad Content-Length');
+        }
+
+        const size = Number(length ?? 0);
+
+        if (size > MAX_BODY_BYTES) {
+          throw new Error('request body too large');
+        }
+
+        return buffered.length < size ? undefined : { body: buffered.subarray(0, size), rest: buffered.subarray(size) };
+      }
+
+      if (length !== undefined || encoding.trim().toLowerCase() !== 'chunked') {
+        throw new Error('unsupported body framing');
+      }
+
+      const chunks: Buffer[] = [];
+      let total = 0;
+
+      for (let at = 0; ;) {
+        const eol = buffered.indexOf('\r\n', at);
+        const line = buffered.subarray(at, eol === -1 ? buffered.length : eol).toString('latin1');
+
+        if (eol === -1 ? line.length > 6 : !/^[0-9a-f]{1,6}$/i.test(line)) {
+          throw new Error('bad chunk size');
+        }
+
+        if (eol === -1) {
+          return undefined;
+        }
+
+        const size = parseInt(line, 16);
+        const data = eol + 2;
+        total += size;
+
+        if (total > MAX_BODY_BYTES) {
+          throw new Error('request body too large');
+        }
+
+        if (buffered.length < data + size + 2) {
+          return undefined;
+        }
+
+        // After the last (empty) chunk this is the end of the body: a trailer would start here instead.
+        if (buffered[data + size] !== 13 || buffered[data + size + 1] !== 10) {
+          throw new Error('bad chunk end');
+        }
+
+        if (size === 0) {
+          return { body: Buffer.concat(chunks), rest: buffered.subarray(data + 2) };
+        }
+
+        chunks.push(buffered.subarray(data, data + size));
+        at = data + size + 2;
+      }
+    };
+
+    const settle = (outcome: () => void) => {
+      settled = true;
+      socket.pause();
+      socket.off('data', onData);
+      socket.off('end', onEnd);
+      socket.off('close', onEnd);
+      outcome();
+    };
+    const step = () => {
+      try {
+        const done = parse();
+
+        if (done) {
+          settle(() => resolve(done));
+        }
+      } catch (error) {
+        settle(() => reject(error as Error));
+      }
+    };
+    const onData = (chunk: Buffer) => {
+      buffered = Buffer.concat([buffered, chunk]);
+      step();
+    };
+    const onEnd = () => settle(() => reject(new Error('the request body ended early')));
+
+    step();
+
+    if (!settled) {
+      socket.on('data', onData);
+      socket.on('end', onEnd);
+      socket.on('close', onEnd);
+      socket.resume();
+    }
+  });
+}
+
 export function createGuard(upstreamSocket: string, policy: GuardPolicy) {
   const forward = (req: http.IncomingMessage, body?: Buffer) =>
     http.request({
@@ -583,15 +730,19 @@ export function createGuard(upstreamSocket: string, policy: GuardPolicy) {
     }
 
     // Validated, but only the daemon's 101 makes this a byte stream. Until then every client byte (including
-    // `head`, which may hold a pipelined request) is held back: relaying after any other answer would let the
-    // client talk to the daemon unchecked. Node's parser hands the sized request body (exec start options) to
-    // `req`, not to the socket; it is sent first.
+    // what follows the body, which may hold a pipelined request) is held back: relaying after any other answer
+    // would let the client talk to the daemon unchecked. The request body (exec start options) is sent first,
+    // read from wherever this Node puts it.
     socket.pause();
 
     let upstream: net.Socket | undefined;
 
-    readBody(req).then(
-      (body) => {
+    const read = nodeParsesUpgradeBody().then((parsed) =>
+      parsed ? readBody(req).then((body) => ({ body, rest: head })) : readRawBody(req.headers, socket, head),
+    );
+
+    read.then(
+      ({ body, rest }) => {
         const daemon = net.connect(upstreamSocket, () => {
           const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
 
@@ -623,7 +774,7 @@ export function createGuard(upstreamSocket: string, policy: GuardPolicy) {
           if (eol !== -1 && /^HTTP\/1\.1 101( |$)/.test(answer.subarray(0, eol).toString('latin1'))) {
             settled = true;
             socket.write(answer);
-            daemon.write(head);
+            daemon.write(rest);
             socket.pipe(daemon);
             daemon.pipe(socket);
 
@@ -650,7 +801,10 @@ export function createGuard(upstreamSocket: string, policy: GuardPolicy) {
           }
         });
       },
-      () => socket.destroy(),
+      (error: Error) => {
+        log(req, error.message);
+        socket.destroy();
+      },
     );
     socket.on('error', () => upstream?.destroy());
     socket.on('close', () => upstream?.destroy());

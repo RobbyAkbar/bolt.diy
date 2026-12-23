@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { makeCert, site } from './fixture';
@@ -74,7 +74,10 @@ describe('rakit preflight', () => {
     expect(r.stdout).not.toMatch(/^FAIL/m);
   });
 
-  it('fails rootless when dockerd-rootless-setuptool.sh is not on PATH', () => {
+  // The check needs the system PATH for its own tools, so it cannot be hidden on a host that has the real one there.
+  const hostHasRootless = ['/usr/bin', '/bin'].some((dir) => existsSync(`${dir}/dockerd-rootless-setuptool.sh`));
+
+  it.skipIf(hostHasRootless)('fails rootless when dockerd-rootless-setuptool.sh is not on PATH', () => {
     // a PATH without the fakes: nothing named dockerd-rootless-setuptool.sh is found
     const r = site().run(['preflight'], {
       fakes: { 'dockerd-rootless-setuptool.sh': 'exit 0' },

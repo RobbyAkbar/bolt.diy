@@ -117,7 +117,7 @@ function MembersBody({ project, onClose }: { project: ProjectView; onClose: () =
   const candidate = candidates.find((c) => c.userId === picked);
 
   return (
-    <div className="p-6 bg-white dark:bg-gray-950 relative z-10">
+    <div className="p-6 bg-white dark:bg-gray-950 text-bolt-elements-textPrimary relative z-10">
       <DialogTitle>{t('project.members.title', { name: project.name })}</DialogTitle>
       <DialogDescription className="mb-4">{t('project.members.hint')}</DialogDescription>
       {error && (
