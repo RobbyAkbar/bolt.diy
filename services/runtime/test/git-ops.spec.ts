@@ -578,7 +578,7 @@ describe('branch and merge commands', () => {
 });
 
 describe('merge-continue staging', () => {
-  const GREP = 'grep -lE ^(<<<<<<<|>>>>>>>)( |$) -- a.txt';
+  const GREP = 'grep -lsE ^(<<<<<<<|>>>>>>>)( |$) -- a.txt';
   const merging = {
     'rev-parse --git-dir': { out: '.git' },
     'rev-parse -q --verify MERGE_HEAD': { out: SHA },

@@ -544,16 +544,13 @@ export async function runGit(
 
       // Before anything is staged, so a refused continue keeps the conflict list.
       const left = await unmerged();
+      // -s and the output decide, not the exit code: a path removed to resolve a modify/delete conflict is unreadable.
       const marked = left.length
-        ? await exec(['grep', '-lE', '^(<<<<<<<|>>>>>>>)( |$)', '--', ...left])
-        : { code: 1, out: '' };
+        ? (await exec(['grep', '-lsE', '^(<<<<<<<|>>>>>>>)( |$)', '--', ...left])).out.split('\n').filter(Boolean)
+        : [];
 
-      if (marked.code > 1) {
-        throw failed('grep', marked);
-      }
-
-      if (marked.code === 0) {
-        throw new GitStateError('unresolved', marked.out.split('\n').filter(Boolean).slice(0, 5).join(', '));
+      if (marked.length) {
+        throw new GitStateError('unresolved', marked.slice(0, 5).join(', '));
       }
 
       await staged();

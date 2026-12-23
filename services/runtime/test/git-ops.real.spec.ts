@@ -86,6 +86,43 @@ describe('git operations on a real repository', () => {
     expect(await status()).toMatchObject({ merging: false, conflicts: [], dirty: false });
   });
 
+  /** Both sides touch b.txt (mine edits, theirs deletes it); with `withA` they also both edit a.txt. */
+  async function modifyDelete(withA: boolean) {
+    write('b.txt', 'b\n');
+    await commit('add b');
+    sh('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await run({ op: 'branch', name: 'rakit/demo/1', base: 'main' });
+    write('b.txt', 'mine\n');
+    withA && write('a.txt', 'mine\n');
+    await commit('mine');
+    sh('checkout', '-q', '--detach', 'origin/main');
+    sh('rm', '-q', 'b.txt');
+    withA && write('a.txt', 'theirs\n');
+    sh('-c', 'user.name=T', '-c', 'user.email=t@x', 'commit', '-qam', 'theirs');
+    sh('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    sh('checkout', '-q', 'rakit/demo/1');
+    const merged = (await run({ op: 'merge', base: 'main', author: AUTHOR, onConflict: 'keep' })) as any;
+    expect(merged.conflicts).toEqual(withA ? ['a.txt', 'b.txt'] : ['b.txt']);
+  }
+
+  it('a modify/delete conflict resolved by removing the file continues', async () => {
+    await modifyDelete(false);
+    rmSync(join(dir, 'b.txt'));
+    const done = (await run({ op: 'merge-continue', author: AUTHOR })) as any;
+    expect(sh('rev-list', '--parents', '-n', '1', done.head).split(' ')).toHaveLength(3);
+    expect(await status()).toMatchObject({ merging: false, dirty: false });
+  });
+
+  it('a marker file next to a removed unmerged path is unresolved', async () => {
+    await modifyDelete(true);
+    rmSync(join(dir, 'b.txt'));
+    await expect(run({ op: 'merge-continue', author: AUTHOR })).rejects.toMatchObject({
+      code: 'unresolved',
+      message: 'a.txt',
+    });
+    expect(await status()).toMatchObject({ merging: true, conflicts: ['a.txt', 'b.txt'] });
+  });
+
   it('merge abort leaves a clean tree at the old head', async () => {
     await diverge();
     const before = sh('rev-parse', 'HEAD');
