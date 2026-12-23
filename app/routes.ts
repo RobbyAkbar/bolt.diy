@@ -48,6 +48,8 @@ export default [
   { file: 'routes/api.configured-providers.ts', path: '/api/configured-providers' },
   { file: 'routes/api.enhancer.ts', path: '/api/enhancer' },
   { file: 'routes/api.export-api-keys.ts', path: '/api/export-api-keys' },
+  { file: 'routes/api.git.hosts.ts', path: '/api/git/hosts' },
+  { file: 'routes/api.git.hosts.$id.token.ts', path: '/api/git/hosts/:id/token' },
   { file: 'routes/api.git-info.ts', path: '/api/git-info' },
   { file: 'routes/api.git-proxy.$.ts', path: '/api/git-proxy/*' },
   { file: 'routes/api.github-branches.ts', path: '/api/github-branches' },
