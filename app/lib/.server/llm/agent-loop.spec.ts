@@ -5,6 +5,8 @@ import { createAgentLoopTools } from './agent-loop';
 import { repairBuildToolCall } from './project-tool-input';
 import { toSafeStreamErrorMessage } from '~/lib/.server/api/errors';
 import type { AgentPlan } from '~/lib/common/agentLoop';
+import { getAgentLoopProgress } from '~/lib/common/agentLoop';
+import type { Requirements } from '~/lib/common/requirements';
 import type { AnyMessage } from '~/lib/persistence/messageMigration';
 
 const plan: AgentPlan = {
@@ -368,6 +370,100 @@ describe('agent plan and completion tools', () => {
     });
     expect(model.doGenerateCalls[1].prompt[0]).toMatchObject({
       content: expect.stringContaining('Base project instructions.'),
+    });
+  });
+});
+
+const item = (id: string, status: Requirements['items'][number]['status']): Requirements['items'][number] => ({
+  id,
+  title: `Item ${id}`,
+  story: 'As a user I want it.',
+  acceptance: ['It works'],
+  priority: 'wajib',
+  status,
+  origin: 'wawancara',
+});
+const doc = (...items: Requirements['items']): Requirements => ({
+  version: 1,
+  summary: 'Summary',
+  users: [],
+  items,
+  data: [],
+  screens: [],
+  outOfScope: [],
+  openQuestions: [],
+});
+
+const requirements = doc(item('K-1', 'disepakati'), item('K-2', 'usulan'), item('K-3', 'dibangun'));
+
+describe('agent plans that reference requirements', () => {
+  const plan$ = (loop: ReturnType<typeof createAgentLoopTools>, input: Record<string, unknown>) =>
+    loop.tools.agent_plan.execute!({ ...plan, ...input } as never, executeOptions) as unknown as Promise<
+      Record<string, unknown>
+    >;
+
+  it('rejects a plan without requirements and names the agreed ids', async () => {
+    const loop = createAgentLoopTools([user], true, true, undefined, requirements);
+    const result = await plan$(loop, {});
+    expect(result).toMatchObject({ isError: true, error: expect.stringContaining('K-1') });
+    expect(result.plan).toBeUndefined();
+  });
+
+  it('rejects ids that are proposed or unknown', async () => {
+    const loop = createAgentLoopTools([user], true, true, undefined, requirements);
+    expect(await plan$(loop, { requirements: ['K-2'] })).toMatchObject({
+      isError: true,
+      error: 'Requirement K-2 is not agreed or does not exist.',
+    });
+    expect(await plan$(loop, { requirements: ['K-1', 'K-9'] })).toMatchObject({
+      isError: true,
+      error: 'Requirement K-9 is not agreed or does not exist.',
+    });
+  });
+
+  it('records a plan that references agreed or built items', async () => {
+    const loop = createAgentLoopTools([user], true, true, undefined, requirements);
+    expect(await plan$(loop, { requirements: ['K-1'] })).toMatchObject({ plan: { requirements: ['K-1'] } });
+    expect(await plan$(loop, { requirements: ['K-3'] })).toMatchObject({ plan: { requirements: ['K-3'] } });
+  });
+
+  it('keeps the old behaviour without a document or without agreed items', async () => {
+    for (const reqs of [undefined, doc(item('K-2', 'usulan'), item('K-3', 'dibangun'))]) {
+      const loop = createAgentLoopTools([user], true, true, undefined, reqs);
+      expect(await plan$(loop, {})).toMatchObject({ plan: { goal: plan.goal } });
+    }
+  });
+
+  it('still needs a plan after a rejection', async () => {
+    const loop = createAgentLoopTools([user], true, true, undefined, requirements);
+    const output = await plan$(loop, {});
+    const messages: AnyMessage[] = [user, { role: 'assistant', parts: [part('agent_plan', output)] }];
+    const progress = getAgentLoopProgress(messages, true);
+    expect(progress.plan).toBeUndefined();
+    expect(progress.status).toBe('pending');
+  });
+
+  it('agent_complete reports the planned requirements', async () => {
+    const planned: AgentPlan = { ...plan, requirements: ['K-1'] };
+
+    const messages: AnyMessage[] = [
+      user,
+      {
+        role: 'assistant',
+        parts: [part('agent_plan', { plan: planned }), ...(verified[1] as { parts: never[] }).parts.slice(1)],
+      },
+    ];
+
+    const loop = createAgentLoopTools(messages, true, true, undefined, requirements);
+    expect(await loop.tools.agent_complete.execute!(completion, executeOptions)).toMatchObject({
+      completed: true,
+      requirements: ['K-1'],
+    });
+
+    const bare = createAgentLoopTools(verified, true, true);
+    expect(await bare.tools.agent_complete.execute!(completion, executeOptions)).toMatchObject({
+      completed: true,
+      requirements: [],
     });
   });
 });

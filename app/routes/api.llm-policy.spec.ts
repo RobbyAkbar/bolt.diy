@@ -317,6 +317,99 @@ describe('LLM routes enforce the org model policy', () => {
     });
   });
 
+  describe('S6a: interview mode and the requirements block', () => {
+    beforeEach(() => seedOrgLlm(kit.db));
+
+    const doc = {
+      version: 1,
+      summary: 'Gudang',
+      users: [],
+      items: [
+        {
+          id: 'K-1',
+          title: 'Catat stok',
+          story: 's',
+          acceptance: [],
+          priority: 'wajib',
+          status: 'disepakati',
+          origin: 'wawancara',
+        },
+      ],
+      data: [],
+      screens: [],
+      outOfScope: [],
+      openQuestions: [],
+    };
+
+    const sent = async (body: unknown) => {
+      const res = await post('/api/chat', body, asRole('developer'));
+      await res.text();
+      await Promise.all(kit.pending);
+
+      const call = openAILike.model.doStreamCalls[0];
+
+      return {
+        res,
+        tools: (call?.tools ?? []).map((t) => t.name),
+        system: JSON.stringify(call?.prompt.find((m) => m.role === 'system')?.content ?? ''),
+      };
+    };
+
+    it('an interview chat needs the workspace lease, like build: a viewer -> 403, no model call', async () => {
+      const projectId = (await createProject(kit.db, { name: 'G', ownerId: await userIdOf(kit.db, 'someone-else') }))
+        .id;
+      await setMember(kit.db, projectId, await userIdOf(kit.db, 'biz1'), 'viewer', 'x');
+
+      const res = await post('/api/chat', { ...chat('hi'), chatMode: 'interview', projectId }, asRole('business'));
+      expect(res.status).toBe(403);
+      expect(openAILike.spy).not.toHaveBeenCalled();
+    });
+
+    it('interview: the model gets exactly the requirements_update tool', async () => {
+      const { res, tools } = await sent({ ...chat('hi'), chatMode: 'interview' });
+      expect(res.status).toBe(200);
+      expect(tools).toEqual(['requirements_update']);
+    });
+
+    it('interview: the system prompt carries no web research instructions', async () => {
+      const interview = await sent({ ...chat('hi'), chatMode: 'interview' });
+      expect(interview.system).toContain('requirements interviewer');
+      expect(interview.system).not.toContain('web_research_tools');
+
+      openAILike.model.doStreamCalls.length = 0;
+
+      expect((await sent({ ...chat('hi'), chatMode: 'build' })).system).toContain('web_research_tools');
+    });
+
+    it('a request without chatMode is discuss: a viewer may send it, and it carries no requirements block', async () => {
+      const projectId = (await createProject(kit.db, { name: 'G', ownerId: await userIdOf(kit.db, 'someone-else') }))
+        .id;
+      await setMember(kit.db, projectId, await userIdOf(kit.db, 'biz1'), 'viewer', 'x');
+
+      const { chatMode: _discuss, ...noMode } = chat('hi');
+      const res = await post('/api/chat', { ...noMode, projectId }, asRole('business'));
+      await res.text();
+      await Promise.all(kit.pending);
+      expect(res.status).toBe(200);
+
+      openAILike.model.doStreamCalls.length = 0;
+
+      const { system } = await sent({ ...noMode, projectContext: { requirements: doc } });
+      expect(system).not.toContain('<project_requirements>');
+    });
+
+    it('build with projectContext.requirements carries the block; discuss does not', async () => {
+      const build = await sent({ ...chat('hi'), chatMode: 'build', projectContext: { requirements: doc } });
+      expect(build.system).toContain('<project_requirements>');
+      expect(build.system).toContain('Catat stok');
+
+      openAILike.model.doStreamCalls.length = 0;
+
+      const discuss = await sent({ ...chat('hi'), projectContext: { requirements: doc } });
+      expect(discuss.system).not.toContain('<project_requirements>');
+    });
+  });
+
   it('byok (no policy row): the requested model and the account key are used as before', async () => {
     const mk = (await loadMasterKey({ cloudflare: { env: { SECRETS_ENCRYPTION_KEY: TEST_MASTER_KEY } } }))!;
     await putSecret(kit.db, mk, await userIdOf(kit.db, 'dev1'), 'OpenAI', USER_KEY);

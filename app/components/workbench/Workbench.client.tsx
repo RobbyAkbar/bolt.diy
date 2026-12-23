@@ -11,6 +11,7 @@ import { toast } from 'react-toastify';
 import { EditorPanel } from './EditorPanel';
 import type { ElementInfo } from './Inspector';
 import { RunControls } from './RunControls';
+import { RequirementsPanel, RequirementsTabButton } from './requirements/RequirementsPanel';
 import { DEFAULT_TERMINAL_SIZE, TerminalTabs } from './terminal/TerminalTabs';
 
 import { ExportChatButton } from '~/components/chat/chatExportAndImport/ExportChatButton';
@@ -454,6 +455,7 @@ export const Workbench = memo(
                     }}
                   />
                   <Slider selected={selectedView} options={sliderOptions} setSelected={setSelectedView} />
+                  <RequirementsTabButton selected={selectedView === 'requirements'} />
                   <div className="ml-auto" />
                   <RunControls sendMessage={(text) => sendMessage?.(text)} />
                   {selectedView === 'code' && (
@@ -563,6 +565,11 @@ export const Workbench = memo(
                           >
                             <Preview selectedElement={selectedElement} setSelectedElement={setSelectedElement} />
                           </Suspense>
+                        </View>
+                      ) : null}
+                      {loadedViews.has('requirements') ? (
+                        <View initial={{ x: '100%' }} animate={{ x: selectedView === 'requirements' ? '0%' : '100%' }}>
+                          <RequirementsPanel />
                         </View>
                       ) : null}
                     </div>

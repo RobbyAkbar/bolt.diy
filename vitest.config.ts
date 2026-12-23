@@ -39,6 +39,8 @@ const DOM_TESTS = [
   'app/components/chat/Artifact.spec.tsx',
   'app/components/chat/BaseChat.spec.tsx',
   'app/components/chat/Chat.spec.tsx',
+  'app/components/chat/RequirementsSummaryCard.spec.tsx',
+  'app/components/workbench/requirements/RequirementsPanel.spec.tsx',
   'app/components/admin/llm/LlmPolicyPage.spec.tsx',
   'app/components/admin/network/EgressPage.spec.tsx',
   'app/components/admin/rules/RulesPage.spec.tsx',
@@ -58,6 +60,7 @@ const DOM_TESTS = [
   'app/lib/hooks/useMessageParser.spec.ts',
   'app/lib/hooks/useDataOperations.spec.ts',
   'app/lib/hooks/usePromptEnhancer.spec.ts',
+  'app/lib/requirements/useRequirementsCard.spec.tsx',
   'app/lib/persistence/useChatHistory.spec.tsx',
   'app/lib/persistence/migrateSettingsToServer.spec.ts',
 

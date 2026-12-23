@@ -5,6 +5,7 @@ import { toast } from 'react-toastify';
 import { AssistantMessage } from './AssistantMessage';
 import { isModelThinking, ThinkingIndicator } from './Thinking';
 import { UserMessage } from './UserMessage';
+import type { ChatMode } from '~/lib/common/chat-mode';
 import { forkChat, isServerHistory } from '~/lib/persistence/db';
 import { getMessageText, hasMessageFlag } from '~/lib/persistence/messageMigration';
 import { db, chatId } from '~/lib/persistence/useChatHistory';
@@ -30,8 +31,8 @@ interface MessagesProps {
   messages?: DisplayMessage[];
   archivedMessages?: UIMessage[];
   append?: (message: UIMessage) => void;
-  chatMode?: 'discuss' | 'build';
-  setChatMode?: (mode: 'discuss' | 'build') => void;
+  chatMode?: ChatMode;
+  setChatMode?: (mode: ChatMode) => void;
   model?: string;
   provider?: ProviderInfo;
   addToolResult: (options: { tool: string; toolCallId: string; output: unknown }) => void;

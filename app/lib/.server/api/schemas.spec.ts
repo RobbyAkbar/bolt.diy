@@ -354,3 +354,49 @@ describe('chatRequestSchema projectContext', () => {
     expect(r.projectContext).toEqual({ rules: 'x' });
   });
 });
+
+describe('chatRequestSchema requirements', () => {
+  const req = {
+    version: 1,
+    summary: 's',
+    users: [],
+    items: [],
+    data: [],
+    screens: [],
+    outOfScope: [],
+    openQuestions: [],
+  };
+
+  const body = { messages: [userMessage()] };
+
+  it('accepts a valid requirements document and the interview mode', () => {
+    expect(
+      chatRequestSchema.safeParse({
+        ...body,
+        chatMode: 'interview',
+        projectContext: { requirements: req, requirementsEdited: true },
+      }).success,
+    ).toBe(true);
+  });
+
+  it('rejects a requirements document that fails the schema', () => {
+    expect(chatRequestSchema.safeParse({ ...body, projectContext: { requirements: { version: 2 } } }).success).toBe(
+      false,
+    );
+  });
+
+  it('rejects a requirements document over the byte limit', () => {
+    const many = Array.from({ length: 40 }, (_, n) => ({
+      id: `K-${n + 1}`,
+      title: 't',
+      story: 'é'.repeat(300),
+      acceptance: Array(10).fill('é'.repeat(150)),
+      priority: 'wajib',
+      status: 'usulan',
+      origin: 'wawancara',
+    }));
+    expect(
+      chatRequestSchema.safeParse({ ...body, projectContext: { requirements: { ...req, items: many } } }).success,
+    ).toBe(false);
+  });
+});

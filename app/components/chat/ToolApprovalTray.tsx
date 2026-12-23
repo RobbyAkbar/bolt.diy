@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { useMemo, useState } from 'react';
-import { isServerAgentTool } from '~/lib/common/agentLoop';
+import { skipsApproval } from '~/lib/common/requirements-tool';
 import {
   getMessageParts,
   getToolCallId,
@@ -33,7 +33,7 @@ export function ToolApprovalTray({
         (getMessageParts(message) ?? [])
           .filter(
             (part) =>
-              isToolCallPart(part) && getToolState(part) === 'input-available' && !isServerAgentTool(getToolName(part)),
+              isToolCallPart(part) && getToolState(part) === 'input-available' && !skipsApproval(getToolName(part)),
           )
           .map((part) => ({ id: getToolCallId(part), name: getToolName(part), input: getToolInput(part) }))
           .filter((tool): tool is { id: string; name: string; input: unknown } => Boolean(tool.id && tool.name)),

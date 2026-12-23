@@ -2,7 +2,9 @@ import { z } from 'zod';
 import { ValidationError } from './errors';
 import type { FileMap } from '~/lib/.server/llm/constants';
 import type { Messages } from '~/lib/.server/llm/stream-text';
+import { CHAT_MODES } from '~/lib/common/chat-mode';
 import { RULES_LIMITS, utf8Bytes } from '~/lib/common/project-context';
+import { checkLimits, requirementsSchema } from '~/lib/common/requirements';
 import type { DesignScheme } from '~/types/design-scheme';
 import type { ProviderInfo } from '~/types/model';
 
@@ -155,7 +157,7 @@ export const chatRequestSchema = z
     files: fileMapSchema.optional(),
     promptId: z.string().max(REQUEST_LIMITS.MAX_PROMPT_ID_CHARS).optional(),
     contextOptimization: z.boolean().optional(),
-    chatMode: z.enum(['discuss', 'build']).optional(),
+    chatMode: z.enum(CHAT_MODES).optional(),
     runtime: z.enum(['webcontainer', 'remote']).optional(),
     agentMode: z.boolean().optional(),
     designScheme: designSchemeSchema.optional(),
@@ -169,6 +171,10 @@ export const chatRequestSchema = z
           .string()
           .refine((s) => utf8Bytes(s) <= RULES_LIMITS.PROJECT_BYTES, '.rakit/rules.md exceeds 16 KB')
           .optional(),
+        requirements: requirementsSchema
+          .refine((d) => checkLimits(d) === null, 'requirements.json is too large')
+          .optional(),
+        requirementsEdited: z.literal(true).optional(),
       })
       .optional(),
     connectorEnabled: z

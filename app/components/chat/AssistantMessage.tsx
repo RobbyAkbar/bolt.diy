@@ -5,6 +5,7 @@ import { ThinkingDetails } from './Thinking';
 import { ToolInvocations } from './ToolInvocations';
 import Popover from '~/components/ui/Popover';
 import WithTooltip from '~/components/ui/Tooltip';
+import type { ChatMode } from '~/lib/common/chat-mode';
 import {
   getMessageAnnotations,
   getMessageText,
@@ -25,8 +26,8 @@ interface AssistantMessageProps {
   onRewind?: (messageId: string) => void;
   onFork?: (messageId: string) => void;
   append?: (message: UIMessage) => void;
-  chatMode?: 'discuss' | 'build';
-  setChatMode?: (mode: 'discuss' | 'build') => void;
+  chatMode?: ChatMode;
+  setChatMode?: (mode: ChatMode) => void;
   model?: string;
   provider?: ProviderInfo;
   parts: AnyPart[] | undefined;
@@ -122,6 +123,9 @@ export const AssistantMessage = memo(
      */
     const toolInvocations = parts?.filter((part) => isToolPart(part));
 
+    // The interview's requirements_update call and its summary card render with the tools.
+    const toolsShown = chatMode === 'build' || chatMode === 'interview';
+
     const toolCallAnnotations = filteredAnnotations.filter(
       (annotation) => annotation.type === 'toolCall',
     ) as ToolCallAnnotation[];
@@ -203,7 +207,7 @@ export const AssistantMessage = memo(
           </div>
         </>
         <ThinkingDetails text={reasoningText} />
-        {chatMode === 'build' && toolInvocations && toolInvocations.length > 0 && (
+        {toolsShown && toolInvocations && toolInvocations.length > 0 && (
           <ToolInvocations
             toolInvocations={toolInvocations}
             toolCallAnnotations={toolCallAnnotations}
@@ -211,7 +215,7 @@ export const AssistantMessage = memo(
             orderedParts={parts}
           />
         )}
-        {(chatMode !== 'build' || !toolInvocations || toolInvocations.length === 0) && (
+        {(!toolsShown || !toolInvocations || toolInvocations.length === 0) && (
           <Markdown
             append={append}
             chatMode={chatMode}

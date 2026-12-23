@@ -1,4 +1,12 @@
-import { createUIMessageStreamResponse, generateId, isStepCount, toUIMessageStream, type UIMessage } from 'ai';
+import {
+  createUIMessageStreamResponse,
+  generateId,
+  isStepCount,
+  tool,
+  toUIMessageStream,
+  type ToolSet,
+  type UIMessage,
+} from 'ai';
 import type { ActionFunctionArgs } from 'react-router';
 import { createChatUIMessageStream } from '~/lib/.server/api/chat-stream';
 import { toApiErrorResponse, toMissingCredentialError, toSafeStreamErrorMessage } from '~/lib/.server/api/errors';
@@ -18,6 +26,7 @@ import { getRecentChatStart, shouldOptimizeRequestContext } from '~/lib/.server/
 import { createSummary } from '~/lib/.server/llm/create-summary';
 import { repairBuildToolCall } from '~/lib/.server/llm/project-tool-input';
 import { getWebResearchInstructions } from '~/lib/.server/llm/prompt-web-tools';
+import { buildRequirementsPrompt } from '~/lib/.server/llm/requirements-prompt';
 import { buildRulesPrompt } from '~/lib/.server/llm/rules-prompt';
 import { getFilePaths, selectContext } from '~/lib/.server/llm/select-context';
 import { streamText, type StreamingOptions } from '~/lib/.server/llm/stream-text';
@@ -29,6 +38,7 @@ import { requireLlmUser, type UsageContext } from '~/lib/.server/usage/identity'
 import { isFinalChatSegment, trackUsage } from '~/lib/.server/usage/store';
 import { getAgentLoopProgress } from '~/lib/common/agentLoop';
 import { CONTINUE_PROMPT } from '~/lib/common/prompts/prompts';
+import { REQUIREMENTS_TOOL, requirementsToolDefinition } from '~/lib/common/requirements-tool';
 import { getStarterBuildProgress } from '~/lib/common/starterBuild';
 import { createMessage, getMessageText } from '~/lib/persistence/messageMigration';
 import { getPluginToolDescriptions, getPluginTools } from '~/lib/plugins/adapters';
@@ -90,8 +100,11 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   const files = asFileMap(body.files);
   const designScheme = asDesignScheme(body.designScheme);
 
+  // A request without chatMode is discuss everywhere: no lease, no requirements block.
+  const writesProject = chatMode === 'build' || chatMode === 'interview';
+
   // S2: build needs the project's workspace lease, discuss a role in it; only a checked id reaches the usage row.
-  const projectId = await checkedProjectId(request, context, body.projectId, chatMode === 'build');
+  const projectId = await checkedProjectId(request, context, body.projectId, writesProject);
 
   if (projectId instanceof Response) {
     return projectId;
@@ -108,7 +121,15 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   }
 
   const { apiKeys, providerSettings } = grant;
-  const rules = buildRulesPrompt(await loadOrgRules(context as unknown as UsageContext), body.projectContext);
+
+  const contextPrompt = [
+    buildRulesPrompt(await loadOrgRules(context as unknown as UsageContext), body.projectContext),
+    writesProject
+      ? buildRequirementsPrompt(body.projectContext?.requirements, body.projectContext?.requirementsEdited === true)
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 
   /*
    * SwitchableStream is no longer used: its .switches counter was the only
@@ -325,6 +346,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           agentLoopEnabled,
           starterBuild.status !== 'inactive',
           [...Object.keys(mcpTools), ...Object.keys(projectTools), ...Object.keys(pluginTools)],
+          body.projectContext?.requirements,
         );
 
         const agentTools = agentProgress.status !== 'inactive' ? agentLoop.tools : {};
@@ -343,7 +365,11 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           throw new Error(`Built-in MCP tool name conflict: ${collisions.join(', ')}`);
         }
 
-        const tools = { ...mcpTools, ...projectTools, ...pluginTools, ...agentTools };
+        const tools: ToolSet =
+          chatMode === 'interview'
+            ? { [REQUIREMENTS_TOOL]: tool(requirementsToolDefinition) }
+            : { ...mcpTools, ...projectTools, ...pluginTools, ...agentTools };
+
         const pluginToolDescriptions = getPluginToolDescriptions(enabledPlugins);
         const hasTools = Object.keys(tools).length > 0;
         const recoveringAgent = agentProgress.status === 'pending';
@@ -402,12 +428,15 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
         const options: Omit<StreamingOptions, 'messages'> = {
           supabaseConnection: supabase,
-          system: getWebResearchInstructions({
-            browserUseToolNames,
-            webToolNames: Object.keys(projectTools).filter(
-              (toolName) => toolName === 'web_search' || toolName === 'web_fetch',
-            ),
-          }),
+          system:
+            chatMode === 'interview'
+              ? undefined
+              : getWebResearchInstructions({
+                  browserUseToolNames,
+                  webToolNames: Object.keys(projectTools).filter(
+                    (toolName) => toolName === 'web_search' || toolName === 'web_fetch',
+                  ),
+                }),
 
           ...(hasTools
             ? { tools, ...(agentProgress.status !== 'inactive' ? { prepareStep: agentLoop.prepareStep } : {}) }
@@ -571,7 +600,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
               designScheme,
               summary,
               messageSliceId,
-              rules,
+              contextPrompt,
               ...grant.pin,
             });
 
@@ -615,7 +644,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           designScheme,
           summary,
           messageSliceId,
-          rules,
+          contextPrompt,
           ...grant.pin,
         });
 

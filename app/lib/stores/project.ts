@@ -1,6 +1,7 @@
 import { atom } from 'nanostores';
 import { toast } from 'react-toastify';
 import { sessionStore } from './session';
+import type { ChatMode } from '~/lib/common/chat-mode';
 import { LEASE_HEARTBEAT_MS, LEASE_TTL_MS } from '~/lib/common/projectLease';
 import { t } from '~/lib/i18n';
 import { getProject, lease, type ProjectView } from '~/lib/persistence/serverProjects';
@@ -192,7 +193,7 @@ export const startEditing = () => change('acquire');
 export const takeOver = () => change('takeover');
 
 /** i18n key of why this message may not be sent, or null. */
-export function sendBlock(chatMode: 'discuss' | 'build'): string | null {
+export function sendBlock(chatMode: ChatMode): string | null {
   const author = threadAuthorId.get();
 
   if (author && author !== sessionStore.get().me?.userId) {
@@ -201,5 +202,5 @@ export function sendBlock(chatMode: 'discuss' | 'build'): string | null {
 
   const project = currentProject.get();
 
-  return chatMode === 'build' && project && !holdsLease() ? 'project.readonly.send' : null;
+  return chatMode !== 'discuss' && project && !holdsLease() ? 'project.readonly.send' : null;
 }
