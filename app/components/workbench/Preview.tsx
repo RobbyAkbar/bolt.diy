@@ -7,6 +7,7 @@ import { PortDropdown } from './PortDropdown';
 import { ScreenshotSelector } from './ScreenshotSelector';
 import { IconButton } from '~/components/ui/IconButton';
 import { ExpoQrModal } from '~/components/workbench/ExpoQrModal';
+import { runtime } from '~/lib/runtime-adapter';
 import { applyPreferredPort } from '~/lib/stores/previews';
 import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -109,12 +110,23 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
       setIframeUrl(undefined);
       setDisplayPath('/');
 
-      return;
+      return undefined;
     }
 
-    const { baseUrl } = activePreview;
-    setIframeUrl(baseUrl);
+    const { baseUrl, port } = activePreview;
     setDisplayPath('/');
+
+    let current = true;
+
+    // A remote preview link works for a minute after it is minted, and this pane may open much later: ask for a new one.
+    runtime
+      .then((rt) => rt.previewUrl?.(port) ?? baseUrl)
+      .catch(() => baseUrl)
+      .then((url) => current && setIframeUrl(url));
+
+    return () => {
+      current = false;
+    };
   }, [activePreview]);
 
   const findMinPortIndex = useCallback(
