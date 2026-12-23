@@ -33,6 +33,8 @@ export default [
   { file: 'routes/webcontainer.connect.$id.tsx', path: '/webcontainer/connect/:id' },
   { file: 'routes/webcontainer.preview.$id.tsx', path: '/webcontainer/preview/:id' },
   { file: 'routes/api.admin.egress.ts', path: '/api/admin/egress' },
+  { file: 'routes/api.admin.git-hosts.ts', path: '/api/admin/git-hosts' },
+  { file: 'routes/api.admin.git-hosts.$id.ts', path: '/api/admin/git-hosts/:id' },
   { file: 'routes/api.admin.llm.ts', path: '/api/admin/llm' },
   { file: 'routes/api.admin.llm.models.ts', path: '/api/admin/llm/models' },
   { file: 'routes/api.admin.llm.providers.$provider.ts', path: '/api/admin/llm/providers/:provider' },

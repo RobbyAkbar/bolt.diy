@@ -185,3 +185,19 @@ describe('migration 2 (org)', () => {
     expect(await versions(db)).toContain(2);
   });
 });
+
+describe('migration 6 (git)', () => {
+  it('creates git tables and project columns; a second run is a no-op', async () => {
+    const db = createTestD1();
+    await migrate(db);
+    await migrate(createSameDb(db));
+    expect(await tables(db)).toEqual(expect.arrayContaining(['git_hosts', 'registered_repos']));
+    expect(await versions(db)).toContain(6);
+
+    const cols = async (t: string) =>
+      (await db.prepare(`PRAGMA table_info(${t})`).all<{ name: string }>()).results.map((c) => c.name);
+
+    expect(await cols('projects')).toEqual(expect.arrayContaining(['cycle', 'pr_id', 'pr_url', 'pr_state']));
+    expect(await cols('git_hosts')).toContain('svc_last4');
+  });
+});
