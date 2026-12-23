@@ -1,0 +1,437 @@
+import { describe, expect, it, vi } from 'vitest';
+import { GIT_DEADLINE_MS, GitRequestError, parseGitRequest, runGit } from '../src/git-ops.js';
+
+const SHA = 'a'.repeat(40);
+const SHA2 = 'b'.repeat(40);
+const AUTHOR = { name: 'Ana', email: 'ana@x' };
+const PREFIX = ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'safe.directory=/home/project'];
+const ENSURE =
+  "sh -c mkdir -p .git/info && { grep -qxF '# rakit defaults' .git/info/exclude 2>/dev/null || cat >> .git/info/exclude; }";
+const NESTED = (path: string) =>
+  `Folder "${path}" punya repositori git sendiri, jadi isinya tidak bisa disimpan sebagai versi. Hapus folder .git di dalamnya, lalu simpan lagi.`;
+
+type Reply = { code?: number; out?: string };
+
+/** Records argv; `script` maps a git subcommand line (argv after the prefix, -c pairs dropped) to its reply. */
+function fakeProvider(script: Record<string, Reply | Reply[]>) {
+  const calls: string[][] = [];
+  const exec = vi.fn(async (_id: string, argv: string[]) => {
+    calls.push(argv);
+    const key = argv[0] === 'git' ? sub(argv) : argv.join(' ');
+    const entry = script[key];
+    const reply = (Array.isArray(entry) ? entry.shift() : entry) ?? {};
+    return {
+      write: vi.fn(),
+      end: vi.fn(),
+      onData: (cb: (c: Uint8Array) => void) => {
+        // The real session replays chunks emitted before the listener attached.
+        cb(new TextEncoder().encode(reply.out ?? ''));
+      },
+      exit: Promise.resolve(reply.code ?? 0),
+      resize: vi.fn(),
+      kill: vi.fn(async () => undefined),
+    };
+  });
+
+  return { provider: { exec } as any, calls, subs: () => calls.map(sub) };
+}
+
+function sub(argv: string[]) {
+  if (argv[0] !== 'git') {
+    return argv.join(' ');
+  }
+
+  const rest = argv.slice(PREFIX.length);
+
+  while (rest[0] === '-c') {
+    rest.splice(0, 2);
+  }
+
+  return rest.join(' ');
+}
+
+describe('parseGitRequest', () => {
+  it.each([
+    [{ op: 'nope' }],
+    [null],
+    [{ op: 'show', sha: 'HEAD' }],
+    [{ op: 'show', sha: '-x' }],
+    [{ op: 'show', sha: 'abc' }],
+    [{ op: 'log', limit: 0 }],
+    [{ op: 'log', limit: 101 }],
+    [{ op: 'log', limit: '5' }],
+    [{ op: 'commit', message: 'a\nb', author: AUTHOR }],
+    [{ op: 'commit', message: ' \u0007 ', author: AUTHOR }],
+    [{ op: 'commit', message: 'ok' }],
+    [{ op: 'restore', sha: SHA }],
+    [{ op: 'commit', message: 'm', author: { name: '-x', email: 'a@b' } }],
+    [{ op: 'commit', message: 'm', author: { name: 'A', email: '-a@b' } }],
+    [{ op: 'commit', message: 'm', author: { name: 'A', email: 'a'.repeat(101) } }],
+  ])('rejects %j', (body) => {
+    expect(() => parseGitRequest(body)).toThrow(GitRequestError);
+  });
+
+  it('cleans author fields', () => {
+    expect(parseGitRequest({ op: 'commit', message: 'm', author: { name: 'A <b>\n', email: 'a@b' } })).toEqual({
+      op: 'commit',
+      message: 'm',
+      author: { name: 'A b', email: 'a@b' },
+    });
+  });
+
+  it('keeps < and > in a message', () => {
+    expect((parseGitRequest({ op: 'commit', message: 'fix a<b', author: AUTHOR }) as any).message).toBe('fix a<b');
+  });
+
+  it('accepts a valid log and show', () => {
+    expect(parseGitRequest({ op: 'log', limit: 100 })).toEqual({ op: 'log', limit: 100 });
+    expect(parseGitRequest({ op: 'show', sha: SHA.toUpperCase() })).toEqual({ op: 'show', sha: SHA });
+  });
+});
+
+describe('runGit', () => {
+  it('reports an uninitialised workspace', async () => {
+    const { provider } = fakeProvider({ 'rev-parse --git-dir': { code: 128 } });
+    expect(await runGit(provider, 'id', { op: 'status' })).toEqual({
+      op: 'status',
+      initialized: false,
+      head: null,
+      dirty: false,
+    });
+    expect(await runGit(provider, 'id', { op: 'log' })).toEqual({ op: 'log', commits: [] });
+  });
+
+  it('reports head and dirtiness', async () => {
+    const { provider } = fakeProvider({
+      'rev-parse --git-dir': { out: '.git\n' },
+      'rev-parse --verify --quiet HEAD': { out: SHA + '\n' },
+      'status --porcelain': { out: ' M a.ts\n' },
+    });
+    expect(await runGit(provider, 'id', { op: 'status' })).toEqual({
+      op: 'status',
+      initialized: true,
+      head: SHA,
+      dirty: true,
+    });
+  });
+
+  it('every command carries the safe prefix and the message stays its own element', async () => {
+    const { provider, calls } = fakeProvider({
+      'rev-parse --git-dir': { code: 128 },
+      'diff --cached --quiet': { code: 1 },
+      'rev-parse --verify --quiet HEAD': [{ code: 1 }, { out: SHA + '\n' }],
+    });
+    await runGit(provider, 'id', { op: 'commit', message: 'hello; rm -rf /', author: AUTHOR });
+
+    for (const argv of calls.filter((a) => a[0] === 'git')) {
+      expect(argv.slice(0, PREFIX.length)).toEqual(PREFIX);
+    }
+
+    const commit = calls.find((a) => a.includes('commit'))!;
+    expect(commit[commit.indexOf('-m') + 1]).toBe('hello; rm -rf /');
+    expect(calls.flat().filter((a) => a.includes('hello'))).toEqual(['hello; rm -rf /']);
+  });
+
+  it('initialises, excludes and commits with the author only on the commit', async () => {
+    const { provider, calls, subs } = fakeProvider({
+      'rev-parse --git-dir': { code: 128 },
+      'diff --cached --quiet': { code: 1 },
+      'rev-parse --verify --quiet HEAD': { out: SHA + '\n' },
+    });
+    const result = await runGit(provider, 'id', { op: 'commit', message: 'm', author: AUTHOR });
+    expect(result).toEqual({ op: 'commit', committed: true, head: SHA });
+
+    const s = subs().filter((x) => !x.startsWith('rev-parse'));
+    expect(s.slice(0, 3)).toEqual(['init -b main', ENSURE, 'add -A']);
+
+    const ensure = (provider.exec.mock.calls as any[]).find((c) => c[1].join(' ') === ENSURE)!;
+    expect(ensure[2]).toEqual({ cwd: '/home/project', stdin: true });
+
+    const withAuthor = calls.filter((a) => a.includes('user.name=Ana'));
+    expect(withAuthor).toHaveLength(1);
+    expect(withAuthor[0]).toContain('user.email=ana@x');
+    expect(withAuthor[0]).toContain('commit');
+  });
+
+  it.each([
+    ['init', { 'init -b main': { code: 1 } }, /git init failed/],
+    ['the exclude append', { [ENSURE]: { code: 1 } }, /git exclude failed/],
+  ])('a failing %s rejects before add or commit', async (_n, extra, error) => {
+    const { provider, subs } = fakeProvider({ 'rev-parse --git-dir': { code: 128 }, ...extra });
+    await expect(runGit(provider, 'id', { op: 'commit', message: 'm', author: AUTHOR })).rejects.toThrow(error);
+    expect(subs().some((x) => x.startsWith('add') || x.startsWith('commit'))).toBe(false);
+  });
+
+  it('ensures the exclude list before add on an existing repository too', async () => {
+    const { provider, subs } = fakeProvider({
+      'rev-parse --git-dir': { out: '.git' },
+      'diff --cached --quiet': { code: 1 },
+      'rev-parse --verify --quiet HEAD': { out: SHA },
+    });
+    await runGit(provider, 'id', { op: 'commit', message: 'm', author: AUTHOR });
+    const s = subs();
+    expect(s).not.toContain('init -b main');
+    expect(s.indexOf(ENSURE)).toBeGreaterThan(-1);
+    expect(s.indexOf(ENSURE)).toBeLessThan(s.indexOf('add -A'));
+  });
+
+  it('the default exclude list starts with the marker and leaves bin/ alone', async () => {
+    const { provider } = fakeProvider({ 'rev-parse --git-dir': { out: '.git' }, 'diff --cached --quiet': { code: 0 } });
+    let stdin = '';
+    const exec = provider.exec.getMockImplementation()!;
+    provider.exec.mockImplementation(async (...args: any[]) => {
+      const session: any = await (exec as any)(...args);
+      session.write = (text: string) => (stdin += text);
+      return session;
+    });
+    await runGit(provider, 'id', { op: 'commit', message: 'm', author: AUTHOR });
+    const lines = stdin.split('\n').filter(Boolean);
+    expect(lines[0]).toBe('# rakit defaults');
+    expect(lines).toContain('node_modules/');
+    expect(lines).not.toContain('bin/');
+  });
+
+  it('commits pass the gc settings right after the prefix', async () => {
+    const { provider, calls } = fakeProvider({
+      'rev-parse --git-dir': { out: '.git' },
+      'diff --cached --quiet': { code: 1 },
+      'rev-parse --verify --quiet HEAD': { out: SHA },
+    });
+    await runGit(provider, 'id', { op: 'commit', message: 'm', author: AUTHOR });
+    const commit = calls.find((a) => a.includes('commit'))!;
+    expect(commit.slice(PREFIX.length, PREFIX.length + 4)).toEqual(['-c', 'gc.auto=64', '-c', 'gc.autoDetach=false']);
+  });
+
+  it('refuses a folder with its own repository and unstages', async () => {
+    const base = { 'rev-parse --git-dir': { out: '.git' }, 'diff --cached --quiet': { code: 1 } };
+    const w = fakeProvider({
+      ...base,
+      'add -A': { out: 'warning: adding embedded git repository: sub\nhint: You have added another repository' },
+    });
+    const err = await runGit(w.provider, 'id', { op: 'commit', message: 'm', author: AUTHOR }).catch((e) => e);
+    expect(err).toBeInstanceOf(GitRequestError);
+    expect(err.message).toBe(NESTED('sub'));
+    expect(w.subs()).toContain('reset -q');
+    expect(w.subs().some((x) => x.startsWith('commit'))).toBe(false);
+
+    const a = fakeProvider({ ...base, 'add -A': { code: 128, out: "error: 'x/' does not have a commit checked out\nfatal: adding files failed" } });
+    const err2 = await runGit(a.provider, 'id', { op: 'commit', message: 'm', author: AUTHOR }).catch((e) => e);
+    expect(err2).toBeInstanceOf(GitRequestError);
+    expect(err2.message).toBe(NESTED('x'));
+    expect(a.subs()).toContain('reset -q');
+    expect(a.subs().some((x) => x.startsWith('commit'))).toBe(false);
+  });
+
+  it('adds with the embedded-repository advice forced on and never lists the index', async () => {
+    const { provider, calls, subs } = fakeProvider({
+      'rev-parse --git-dir': { out: '.git' },
+      'diff --cached --quiet': { code: 1 },
+      'rev-parse --verify --quiet HEAD': { out: SHA },
+    });
+    await runGit(provider, 'id', { op: 'commit', message: 'm', author: AUTHOR });
+    const add = calls.find((a) => a.includes('add'))!;
+    expect(add.slice(PREFIX.length, PREFIX.length + 2)).toEqual(['-c', 'advice.addEmbeddedRepo=true']);
+    expect(subs().some((x) => x.startsWith('ls-files'))).toBe(false);
+  });
+
+  it('the pre-restore commit refuses a nested repository too', async () => {
+    const { provider, subs } = fakeProvider({
+      'rev-parse --git-dir': { out: '.git' },
+      [`rev-parse --verify --quiet ${SHA}^{commit}`]: { out: SHA },
+      'status --porcelain': { out: '?? sub/\n' },
+      'add -A': { out: 'warning: adding embedded git repository: sub/' },
+    });
+    await expect(runGit(provider, 'id', { op: 'restore', sha: SHA, author: AUTHOR })).rejects.toThrow(NESTED('sub'));
+    expect(subs().some((x) => x.startsWith('read-tree') || x.startsWith('commit'))).toBe(false);
+  });
+
+  it('a failing command reports a short single line', async () => {
+    const out = Array.from({ length: 100 }, (_, i) => `line ${i} ` + 'y'.repeat(50)).join('\n');
+    const { provider } = fakeProvider({ 'rev-parse --git-dir': { out: '.git' }, 'add -A': { code: 128, out } });
+    const err = await runGit(provider, 'id', { op: 'commit', message: 'm', author: AUTHOR }).catch((e) => e);
+    expect(out.length).toBeGreaterThan(5000);
+    expect(err.message.length).toBeLessThanOrEqual(300);
+    expect(err.message).not.toContain('\n');
+    expect(err.message).toMatch(/^git add failed \(exit 128\): line 0/);
+  });
+
+  it('times out a hanging command and kills it once', async () => {
+    const kill = vi.fn(async () => undefined);
+    const provider = {
+      exec: vi.fn(async () => ({
+        write: vi.fn(),
+        end: vi.fn(),
+        onData: vi.fn(),
+        exit: new Promise<number>(() => undefined),
+        resize: vi.fn(),
+        kill,
+      })),
+    } as any;
+    await expect(runGit(provider, 'id', { op: 'status' }, { deadlineMs: 20 })).rejects.toThrow(/timed out/);
+    expect(kill).toHaveBeenCalledTimes(1);
+    expect(GIT_DEADLINE_MS).toBe(90_000);
+  });
+
+  it('times out when opening the session hangs', async () => {
+    const provider = { exec: vi.fn(() => new Promise(() => undefined)) } as any;
+    await expect(runGit(provider, 'id', { op: 'status' }, { deadlineMs: 20 })).rejects.toThrow(/timed out/);
+  });
+
+  it('kills an overflowing command once', async () => {
+    const kill = vi.fn(async () => undefined);
+    const provider = {
+      exec: vi.fn(async () => ({
+        write: vi.fn(),
+        end: vi.fn(),
+        onData: (cb: (c: Uint8Array) => void) => {
+          for (let i = 0; i < 3; i++) {
+            cb(new Uint8Array(1024 * 1024));
+          }
+        },
+        exit: new Promise<number>(() => undefined),
+        resize: vi.fn(),
+        kill,
+      })),
+    } as any;
+    await expect(runGit(provider, 'id', { op: 'status' })).rejects.toThrow(/larger than/);
+    expect(kill).toHaveBeenCalledTimes(1);
+  });
+
+  it('only trusts a full sha on the last line of rev-parse', async () => {
+    const ok = fakeProvider({
+      'rev-parse --git-dir': { out: '.git' },
+      'rev-parse --verify --quiet HEAD': { out: `warning: something\n${SHA}\n` },
+    });
+    expect(((await runGit(ok.provider, 'id', { op: 'status' })) as any).head).toBe(SHA);
+    const bad = fakeProvider({
+      'rev-parse --git-dir': { out: '.git' },
+      'rev-parse --verify --quiet HEAD': { out: `${SHA}\nwarning: something` },
+    });
+    expect(((await runGit(bad.provider, 'id', { op: 'status' })) as any).head).toBeNull();
+  });
+
+  it('restore without a valid head afterwards is an error', async () => {
+    const { provider } = fakeProvider({
+      'rev-parse --git-dir': { out: '.git' },
+      [`rev-parse --verify --quiet ${SHA}^{commit}`]: { out: SHA },
+      'status --porcelain': { out: '' },
+      [`rev-parse ${SHA}^{tree}`]: { out: 'T1' },
+      'rev-parse HEAD^{tree}': { out: 'T1' },
+      'rev-parse --verify --quiet HEAD': { out: 'nonsense' },
+    });
+    const err = await runGit(provider, 'id', { op: 'restore', sha: SHA, author: AUTHOR }).catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(GitRequestError);
+  });
+
+  it('a failing add or diff is an error, not a change', async () => {
+    const base = { 'rev-parse --git-dir': { out: '.git' } };
+    const a = fakeProvider({ ...base, 'add -A': { code: 128 } });
+    await expect(runGit(a.provider, 'id', { op: 'commit', message: 'm', author: AUTHOR })).rejects.toThrow(/git add/);
+    const d = fakeProvider({ ...base, 'diff --cached --quiet': { code: 128 } });
+    await expect(runGit(d.provider, 'id', { op: 'commit', message: 'm', author: AUTHOR })).rejects.toThrow(/git diff/);
+  });
+
+  it('commits nothing when nothing is staged', async () => {
+    const { provider, subs } = fakeProvider({
+      'rev-parse --git-dir': { out: '.git' },
+      'diff --cached --quiet': { code: 0 },
+      'rev-parse --verify --quiet HEAD': { out: SHA },
+    });
+    expect(await runGit(provider, 'id', { op: 'commit', message: 'm', author: AUTHOR })).toEqual({
+      op: 'commit',
+      committed: false,
+      head: SHA,
+    });
+    expect(subs().some((x) => x.startsWith('commit'))).toBe(false);
+  });
+
+  it('restore of a dirty tree saves it first, then reads the tree, then commits', async () => {
+    const { provider, subs } = fakeProvider({
+      'rev-parse --git-dir': { out: '.git' },
+      'rev-parse --verify --quiet aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa^{commit}': { out: SHA },
+      'status --porcelain': { out: ' M a\n' },
+      'diff --cached --quiet': { code: 1 },
+      [`rev-parse ${SHA}^{tree}`]: { out: 'T1' },
+      'rev-parse HEAD^{tree}': { out: 'T2' },
+      'rev-parse --verify --quiet HEAD': { out: SHA2 },
+    });
+    const result = await runGit(provider, 'id', { op: 'restore', sha: SHA, author: AUTHOR });
+    expect(result).toEqual({ op: 'restore', restored: true, head: SHA2 });
+
+    const { calls } = { calls: subs() };
+    const msgs = (provider.exec.mock.calls as any[]).map((c) => c[1] as string[]).filter((a) => a.includes('commit'));
+    expect(msgs.map((a) => a[a.indexOf('-m') + 1])).toEqual([
+      'Otomatis sebelum mengembalikan versi',
+      'Kembali ke versi aaaaaaa',
+    ]);
+    const idx = (p: string) => calls.findIndex((x) => x.startsWith(p));
+    expect(idx('read-tree --reset -u ' + SHA)).toBeGreaterThan(idx('commit'));
+    expect(calls.lastIndexOf(calls.filter((x) => x.startsWith('commit')).at(-1)!)).toBeGreaterThan(idx('read-tree'));
+  });
+
+  it('restore to the same tree changes nothing', async () => {
+    const { provider, subs } = fakeProvider({
+      'rev-parse --git-dir': { out: '.git' },
+      'rev-parse --verify --quiet aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa^{commit}': { out: SHA },
+      'status --porcelain': { out: '' },
+      [`rev-parse ${SHA}^{tree}`]: { out: 'T1' },
+      'rev-parse HEAD^{tree}': { out: 'T1' },
+      'rev-parse --verify --quiet HEAD': { out: SHA2 },
+    });
+    expect(await runGit(provider, 'id', { op: 'restore', sha: SHA, author: AUTHOR })).toEqual({
+      op: 'restore',
+      restored: false,
+      head: SHA2,
+    });
+    expect(subs().some((x) => x.startsWith('read-tree'))).toBe(false);
+  });
+
+  it('refuses an unknown sha', async () => {
+    const { provider } = fakeProvider({
+      'rev-parse --git-dir': { out: '.git' },
+      'rev-parse --verify --quiet aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa^{commit}': { code: 1 },
+    });
+    await expect(runGit(provider, 'id', { op: 'show', sha: SHA })).rejects.toThrow(GitRequestError);
+    await expect(runGit(provider, 'id', { op: 'restore', sha: SHA, author: AUTHOR })).rejects.toThrow(GitRequestError);
+  });
+
+  it('parses the log', async () => {
+    const { provider } = fakeProvider({
+      'rev-parse --git-dir': { out: '.git' },
+      'log -n 50 --format=%H%x1f%s%x1f%an%x1f%aI': {
+        out:
+          `${SHA}\x1ffirst\x1fAna\x1f2026-12-22T10:00:00+07:00\n${SHA2}\x1fsecond\x1fBo\x1f2026-12-21T09:00:00Z\n` +
+          `${SHA}\x1fsub\x1fject\x1fAna\x1f2026-12-20T09:00:00Z\nwarning: noise\nabc\x1fs\x1fa\x1f2026\n`,
+      },
+    });
+    expect(await runGit(provider, 'id', { op: 'log' })).toEqual({
+      op: 'log',
+      commits: [
+        { sha: SHA, subject: 'first', authorName: 'Ana', at: '2026-12-22T10:00:00+07:00' },
+        { sha: SHA2, subject: 'second', authorName: 'Bo', at: '2026-12-21T09:00:00Z' },
+      ],
+    });
+  });
+
+  it('lists changed files of a commit, capped at 500', async () => {
+    const lines = Array.from({ length: 501 }, (_, i) => `M\tf${i}`).join('\n');
+    const { provider } = fakeProvider({
+      'rev-parse --git-dir': { out: '.git' },
+      'rev-parse --verify --quiet aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa^{commit}': { out: SHA },
+      [`show --name-status --format= ${SHA}`]: { out: lines + '\nR100\told\tnew\n' },
+    });
+    const result: any = await runGit(provider, 'id', { op: 'show', sha: SHA });
+    expect(result.files).toHaveLength(500);
+    expect(result.truncated).toBe(true);
+    expect(result.files[0]).toEqual({ path: 'f0', status: 'M' });
+  });
+
+  it('fails plainly when output exceeds 1 MiB', async () => {
+    const { provider } = fakeProvider({
+      'rev-parse --git-dir': { out: '.git' },
+      'log -n 50 --format=%H%x1f%s%x1f%an%x1f%aI': { out: 'x'.repeat(1024 * 1024 + 1) },
+    });
+    await expect(runGit(provider, 'id', { op: 'log' })).rejects.toThrow(/larger than/);
+  });
+});

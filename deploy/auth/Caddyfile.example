@@ -41,6 +41,10 @@
 		handle /api/internal/* {
 			respond 404
 		}
+		# App-to-runtime only; must stay before the /runtime/* proxy block.
+		handle /runtime/internal/* {
+			respond 404
+		}
 
 		# Keep the strip above first in this route and keep every copy_headers target under X-Auth-*: Caddy 2.10
 		# copy_headers only sets a header the auth response has; it never deletes a client-sent one.

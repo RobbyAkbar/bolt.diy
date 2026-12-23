@@ -44,6 +44,7 @@ import {
 import { useRequirementsCard } from '~/lib/requirements/useRequirementsCard';
 import { callProjectMcpTool, PROJECT_TOOL_NAMES, startRestoredProject } from '~/lib/runtime/projectMcp';
 import { runtimeKind } from '~/lib/runtime-adapter/choice';
+import { autoSavePoint } from '~/lib/savepoints/client';
 import { chatStore } from '~/lib/stores/chat';
 import { defaultSelection, orgProviderList, useLlmPolicy } from '~/lib/stores/llmPolicy';
 import { logStore } from '~/lib/stores/logs';
@@ -390,7 +391,11 @@ export const ChatImpl = memo(
       },
       onFinish: ({ message }) => {
         setProgressAnnotations([]);
-        recordBuiltRequirements(message.parts).catch((e) => logger.error('Marking requirements built failed', e));
+
+        // The save point comes after, so it holds the requirements file this writes.
+        void recordBuiltRequirements(message.parts)
+          .catch((e) => logger.error('Marking requirements built failed', e))
+          .then(() => autoSavePoint(message.parts));
 
         const userMessages = messagesRef.current.filter((item) => item.role === 'user');
 
