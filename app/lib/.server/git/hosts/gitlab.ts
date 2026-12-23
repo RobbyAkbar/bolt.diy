@@ -54,7 +54,17 @@ export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fet
     return res;
   }
 
+  async function json<T>(res: Response): Promise<T> {
+    try {
+      return (await res.json()) as T;
+    } catch {
+      throw new GitHostError('Git host sent an invalid answer', 'failed');
+    }
+  }
+
   /** Returns null on 404 when `nullOn404`, otherwise maps every non-2xx status to a GitHostError. */
+  async function request(path: string, init: RequestInit | undefined, nullOn404: false): Promise<Response>;
+  async function request(path: string, init?: RequestInit, nullOn404?: boolean): Promise<Response | null>;
   async function request(path: string, init?: RequestInit, nullOn404 = true): Promise<Response | null> {
     const res = await send(path, init);
 
@@ -79,20 +89,22 @@ export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fet
     async listRepos(q) {
       const res = await request(
         `/projects?search=${encodeURIComponent(q)}&simple=true&per_page=50&order_by=last_activity_at&min_access_level=30`,
+        undefined,
+        false,
       );
 
-      return ((await res!.json()) as GlProject[]).map(toRepo);
+      return (await json<GlProject[]>(res)).map(toRepo);
     },
 
     async getRepo(path) {
       const res = await request(project(path));
 
-      return res && toRepo((await res.json()) as GlProject);
+      return res && toRepo(await json<GlProject>(res));
     },
 
     async listNamespaces() {
-      const res = await request('/namespaces?per_page=100');
-      const rows = (await res!.json()) as { full_path: string; name: string; kind: HostNamespace['kind'] }[];
+      const res = await request('/namespaces?per_page=100', undefined, false);
+      const rows = await json<{ full_path: string; name: string; kind: HostNamespace['kind'] }[]>(res);
 
       return rows.map((n) => ({ path: n.full_path, name: n.name, kind: n.kind }));
     },
@@ -136,13 +148,13 @@ export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fet
         false,
       );
 
-      return toPullRequest((await res!.json()) as GlMergeRequest);
+      return toPullRequest(await json<GlMergeRequest>(res));
     },
 
     async getPullRequest(path, id) {
       const res = await request(`${project(path)}/merge_requests/${encodeURIComponent(id)}`);
 
-      return res && toPullRequest((await res.json()) as GlMergeRequest);
+      return res && toPullRequest(await json<GlMergeRequest>(res));
     },
   };
 }

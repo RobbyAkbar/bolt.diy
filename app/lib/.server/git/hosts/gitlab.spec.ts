@@ -142,6 +142,19 @@ describe('gitlab host client', () => {
     expect(await client(reply(404)).getPullRequest('g/r', '3')).toBeNull();
   });
 
+  it('maps a 404 on the list calls to not-found', async () => {
+    expect((await codeOf(client(reply(404)).listRepos('x'))).code).toBe('not-found');
+    expect((await codeOf(client(reply(404)).listNamespaces())).code).toBe('not-found');
+  });
+
+  it('maps a non-JSON 200 to failed', async () => {
+    const err = await codeOf(client(reply(200, '<html>login</html>')).getRepo('g/r'));
+
+    expect(err).toBeInstanceOf(GitHostError);
+    expect(err.code).toBe('failed');
+    expect(err.message).toBe('Git host sent an invalid answer');
+  });
+
   it('refuses other host kinds', () => {
     try {
       hostClient({ kind: 'github', baseUrl: BASE }, 'tok');
