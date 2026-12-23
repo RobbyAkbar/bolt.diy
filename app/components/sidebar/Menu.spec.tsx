@@ -13,7 +13,7 @@ vi.mock('~/lib/persistence', () => ({
 }));
 vi.mock('./ProjectList.client', () => ({ ProjectList: () => null }));
 
-const as = (role: string) =>
+const as = (role: string, companyGit = true) =>
   sessionStore.set({
     status: 'ready',
     me: {
@@ -22,7 +22,7 @@ const as = (role: string) =>
       email: null,
       role,
       runtimeMode: 'hybrid',
-      features: { projects: true, orgModels: false },
+      features: { projects: true, orgModels: false, companyGit },
       logoutUrl: null,
     },
   } as never);
@@ -38,6 +38,12 @@ describe('Menu Repo link', () => {
     as(role);
     render(<Menu />);
     expect(screen.getByText(t('repos.nav')).closest('a')).toHaveAttribute('href', '/repos');
+  });
+
+  it.each(['admin', 'developer'])('is not shown to %s without a company Git host', (role) => {
+    as(role, false);
+    render(<Menu />);
+    expect(screen.queryByText(t('repos.nav'))).toBeNull();
   });
 
   it('is not shown to business users', () => {

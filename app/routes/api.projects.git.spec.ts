@@ -124,6 +124,30 @@ describe('/api/projects/:id/git', () => {
     expect(await res400.json()).toEqual({ error: 'unknown commit' });
   });
 
+  it('a repository project without a work branch refuses commit and restore with not-cloned; runtime untouched', async () => {
+    const repo = await createProject(db, {
+      name: 'Toko',
+      ownerId: project.ownerId,
+      repo: { id: 'r1', gitHostId: 'h1', repoPath: 'corp/shop', baseBranch: 'main' },
+    });
+
+    const url = `/api/projects/${repo.id}/git`;
+
+    for (const body of [
+      { op: 'commit', reason: 'agent' },
+      { op: 'restore', sha: 'abc1234' },
+    ]) {
+      const res = await call('ani', 'POST', url, body);
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: 'Repository code has not been taken yet', code: 'not-cloned' });
+    }
+
+    expect(runtime).not.toHaveBeenCalled();
+
+    // A project without a repository is unchanged.
+    expect((await call('ani', 'POST', git, { op: 'commit' })).status).toBe(200);
+  });
+
   it('POST from a foreign origin is 403', async () => {
     expect((await call('budi', 'POST', git, { op: 'commit' }, { Origin: 'http://evil.example' })).status).toBe(403);
     expect(runtime).not.toHaveBeenCalled();

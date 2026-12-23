@@ -29,6 +29,15 @@ export type RepoOpResult = { ok: true } | { ok: false; code: string; error: stri
 
 export const repoState = atom<RepoView | null>(null);
 
+/** The automatic first clone of a project (see `afterLoad`): running, or how it failed. */
+export const autoClone = atom<{ id: string; running: boolean; failure?: Extract<RepoOpResult, { ok: false }> } | null>(
+  null,
+);
+
+/** Project ids already cloned or refreshed automatically in this page load: each happens once. */
+const cloneTried = new Set<string>();
+const prRefreshed = new Set<string>();
+
 /** The project the stored view belongs to. */
 let loadedFor: string | undefined;
 
@@ -54,6 +63,36 @@ export async function loadRepo(): Promise<void> {
   if (currentProject.get()?.id === id) {
     loadedFor = ok ? id : undefined;
     repoState.set(ok ? body : null);
+
+    if (ok) {
+      afterLoad(id, body);
+    }
+  }
+}
+
+/** A repository project held here gets its code before anything else writes to it; an open merge request is refreshed. */
+function afterLoad(id: string, view: RepoView) {
+  if (view.connected && view.canPublish && view.git?.initialized === false && currentProject.get()?.held === true) {
+    if (!cloneTried.has(id)) {
+      cloneTried.add(id);
+      autoClone.set({ id, running: true });
+      void repoOp('clone').then(async (result) => {
+        autoClone.set(result.ok ? { id, running: false } : { id, running: false, failure: result });
+
+        if (result.ok) {
+          // The copy bypasses the file watcher.
+          const { workbenchStore } = await import('~/lib/stores/workbench');
+          workbenchStore.loadTree().catch(() => undefined);
+        }
+      });
+    }
+
+    return;
+  }
+
+  if (view.pr?.state === 'open' && view.git && !prRefreshed.has(id)) {
+    prRefreshed.add(id);
+    void repoOp('refresh-pr');
   }
 }
 
@@ -72,8 +111,21 @@ async function post(body: unknown): Promise<RepoOpResult> {
     return { ok: false, code: typeof code === 'string' ? code : 'other', error: String(error), extra };
   }
 
+  const open = currentProject.get();
+
+  // The op succeeded, but its view belongs to a project that is no longer open.
+  if (open?.id !== id) {
+    return { ok: true };
+  }
+
   repoState.set(res.body);
   loadedFor = id;
+
+  // The chat guard reads the open project's work branch.
+  if (open.workBranch !== res.body.workBranch) {
+    currentProject.set({ ...open, workBranch: res.body.workBranch });
+  }
+
   await loadSavePoints().catch((e) => console.warn('Reloading save points failed', e));
 
   return { ok: true };

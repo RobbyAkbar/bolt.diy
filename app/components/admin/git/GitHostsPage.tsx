@@ -139,17 +139,19 @@ export function GitHostsPage() {
                   <td className={cell}>
                     <code>{host.tokenUnreadable ? t('admin.git.token.unreadable') : `••••${host.tokenLast4}`}</code>
                   </td>
-                  <td className={`${cell} flex flex-wrap items-center gap-2`}>
-                    <button type="button" className={btn} onClick={() => edit(host)}>
-                      {t('admin.git.edit')}
-                    </button>
-                    <button type="button" className={btn} onClick={() => void test(host)}>
-                      {t('admin.git.test')}
-                    </button>
-                    <button type="button" className={btn} onClick={() => void remove(host)}>
-                      {t('admin.git.delete')}
-                    </button>
-                    {results[host.id] && <span role="status">{results[host.id]}</span>}
+                  <td className={cell}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button type="button" className={btn} onClick={() => edit(host)}>
+                        {t('admin.git.edit')}
+                      </button>
+                      <button type="button" className={btn} onClick={() => void test(host)}>
+                        {t('admin.git.test')}
+                      </button>
+                      <button type="button" className={btn} onClick={() => void remove(host)}>
+                        {t('admin.git.delete')}
+                      </button>
+                      {results[host.id] && <span role="status">{results[host.id]}</span>}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -184,7 +186,7 @@ export function GitHostsPage() {
         </label>
         <p className="text-sm text-bolt-elements-textSecondary">
           {t('admin.git.token.hint')}
-          {editing && ` ${t('admin.git.token.keep', { last4: editing.tokenLast4 })}`}
+          {editing && !editing.tokenUnreadable && ` ${t('admin.git.token.keep', { last4: editing.tokenLast4 })}`}
         </p>
         <label className="flex flex-col gap-1 text-sm">
           {t('admin.git.namespace')}
@@ -211,7 +213,7 @@ export function GitHostsPage() {
           </button>
           {editing && (
             <button type="button" className={btn} onClick={() => edit(null)}>
-              {t('admin.git.add')}
+              {t('admin.git.cancel')}
             </button>
           )}
         </div>

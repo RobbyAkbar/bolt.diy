@@ -1,4 +1,12 @@
 import { z } from 'zod';
+import { normalizeSecretValue } from '~/lib/.server/settings/store';
+
+/** A Git token goes into an HTTP header (and `btoa`): printable ASCII without spaces only. */
+export function normalizeGitToken(value: unknown): string | null {
+  const v = normalizeSecretValue(value);
+
+  return v && /^[\x21-\x7e]+$/.test(v) ? v : null;
+}
 
 /** http(s) only, no user-info, query or fragment; trailing slashes removed. */
 export const baseUrlSchema = z

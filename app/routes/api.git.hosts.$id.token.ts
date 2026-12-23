@@ -1,9 +1,10 @@
 import type { ActionFunctionArgs } from 'react-router';
 import { getGitHost, gitSecretName } from '~/lib/.server/git/store';
+import { normalizeGitToken } from '~/lib/.server/git/validate';
 import { audit } from '~/lib/.server/org/audit';
 import { withUser } from '~/lib/.server/org/auth';
 import { loadMasterKey } from '~/lib/.server/settings/crypto';
-import { deleteSecret, normalizeSecretValue, putSecret } from '~/lib/.server/settings/store';
+import { deleteSecret, putSecret } from '~/lib/.server/settings/store';
 import type { UsageContext } from '~/lib/.server/usage/identity';
 
 const fail = (error: string, status: number) => Response.json({ error }, { status });
@@ -42,7 +43,7 @@ export async function action(args: ActionFunctionArgs) {
     }
 
     const body = (await args.request.json().catch(() => null)) as { token?: unknown } | null;
-    const token = normalizeSecretValue(body?.token);
+    const token = normalizeGitToken(body?.token);
 
     if (!token) {
       return fail('Invalid token', 400);

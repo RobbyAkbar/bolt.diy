@@ -1,11 +1,10 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { z } from 'zod';
 import { createGitHost, listGitHosts } from '~/lib/.server/git/store';
-import { baseUrlSchema } from '~/lib/.server/git/validate';
+import { baseUrlSchema, normalizeGitToken } from '~/lib/.server/git/validate';
 import { audit } from '~/lib/.server/org/audit';
 import { withUser } from '~/lib/.server/org/auth';
 import { loadMasterKey } from '~/lib/.server/settings/crypto';
-import { normalizeSecretValue } from '~/lib/.server/settings/store';
 import type { UsageContext } from '~/lib/.server/usage/identity';
 
 const schema = z
@@ -32,7 +31,7 @@ export async function loader(args: LoaderFunctionArgs) {
 export async function action(args: ActionFunctionArgs) {
   return withUser(args, { roles: ['admin'], methods: ['POST'] }, async (env) => {
     const parsed = schema.safeParse(await args.request.json().catch(() => null));
-    const token = parsed.success ? normalizeSecretValue(parsed.data.token) : null;
+    const token = parsed.success ? normalizeGitToken(parsed.data.token) : null;
 
     if (!parsed.success || !token) {
       return fail('Invalid Git host');

@@ -243,6 +243,7 @@ export const en: Record<string, string> = {
   'admin.git.title': 'Company Git hosts',
   'admin.git.empty': 'No Git hosts yet.',
   'admin.git.add': 'Add host',
+  'admin.git.cancel': 'Cancel',
   'admin.git.name': 'Name',
   'admin.git.baseUrl': 'Address (URL)',
   'admin.git.token': 'Service account token',
@@ -327,6 +328,9 @@ export const en: Record<string, string> = {
   'repo.error.host-unreachable': 'The Git host is not reachable from the RakIT server. Try again or contact an admin.',
   'repo.error.host-failed': 'The Git host answered with an error. Try again or contact an admin.',
   'repo.error.not-empty': 'The workspace already contains files, so the code was not fetched.',
+  'repo.error.not-cloned': 'The code from Git has not been fetched yet.',
+  'repo.chat.blocked':
+    'The code from Git has not been fetched yet. Wait until it finishes, or open the History tab to retry.',
   'repo.error.busy': 'Git is in use by another process in the workspace. Try again.',
   'repo.error.pr-open': 'The previous merge request is still open.',
   'repo.error.pr-exists': 'A merge request for this branch already exists on the Git host.',

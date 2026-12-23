@@ -71,6 +71,14 @@ describe('personal git token api', () => {
     expect((await send('PUT', `/api/git/hosts/${ok.id}/token`, { token: TOKEN })).status).toBe(503);
   });
 
+  it('PUT with a token that is not printable ASCII → 400', async () => {
+    const h = await makeHost();
+
+    for (const token of ['glpat abc123', 'glpat-tökén123']) {
+      expect((await send('PUT', `/api/git/hosts/${h.id}/token`, { token })).status).toBe(400);
+    }
+  });
+
   it('PUT then GET shows hasUserToken without the token; DELETE clears it; audit rows have no token', async () => {
     const h = await makeHost();
     const path = `/api/git/hosts/${h.id}/token`;

@@ -87,6 +87,11 @@ export async function action(args: ActionFunctionArgs) {
       return bad('invalid sha');
     }
 
+    // Before the code is cloned, a commit would `git init` the folder and make the clone impossible for good.
+    if (env.project.repoPath && !env.project.workBranch) {
+      return Response.json({ error: 'Repository code has not been taken yet', code: 'not-cloned' }, { status: 409 });
+    }
+
     const refused = await requireWorkspaceLease(env);
 
     if (refused) {

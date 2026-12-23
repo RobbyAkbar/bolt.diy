@@ -93,10 +93,11 @@ afterEach(() => vi.unstubAllEnvs());
 const ctx = () => kit.context as any;
 
 describe('workflow', () => {
-  it('cloneRepo clones with the service token, fetches, branches rakit/<slug>/1 and stores it', async () => {
+  it('cloneRepo clones with the service token, fetches, branches rakit/<slug>/1 and stores it, no save point', async () => {
     await cloneRepo(env, ctx());
 
-    expect(reqs()).toEqual(['clone', 'commit', 'fetch', 'branch']);
+    // A fresh clone has nothing to save; a save point would commit an untracked .rakit/ onto the local base.
+    expect(reqs()).toEqual(['clone', 'fetch', 'branch']);
     expect(reqOf('clone')).toEqual({
       op: 'clone',
       remote: { url: 'https://git.corp/corp/shop.git', authHeader: 'Authorization: Bearer svc-token-000000' },
@@ -127,6 +128,12 @@ describe('workflow', () => {
 
     const stored = (await getProject(kit.db, project.id))!;
     expect([stored.cycle, stored.prId, stored.prUrl, stored.prState]).toEqual([2, null, null, null]);
+  });
+
+  it('startCycle after a half-finished clone (no work branch) skips the save point', async () => {
+    await startCycle(env, ctx());
+    expect(reqs()).toEqual(['fetch', 'branch']);
+    expect((await getProject(kit.db, project.id))!.workBranch).toBe(`rakit/${project.slug}/1`);
   });
 
   it('syncBase commits, fetches, merges and passes the runtime result through', async () => {

@@ -160,8 +160,16 @@ export async function deleteGitHost(db: D1Database, id: string): Promise<'delete
   }
 
   await db.prepare('DELETE FROM git_hosts WHERE id = ?').bind(id).run();
+  await deleteUserGitTokens(db, id);
 
   return 'deleted';
+}
+
+/** Every user's personal token for the host: it must not follow the host to a new address, nor outlive it. */
+export async function deleteUserGitTokens(db: D1Database, hostId: string): Promise<number> {
+  const r = await db.prepare('DELETE FROM user_secrets WHERE name = ?').bind(gitSecretName(hostId)).run();
+
+  return r.meta.changes ?? 0;
 }
 
 export async function readServiceToken(db: D1Database, mk: MasterKey, id: string): Promise<string | null> {

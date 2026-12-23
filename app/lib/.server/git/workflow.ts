@@ -180,7 +180,11 @@ export async function startCycle(env: ProjectEnv, context: UsageContext): Promis
     throw new RepoFlowError(400, 'bad-branch', 'Invalid work branch name');
   }
 
-  await savePoint(env, context, 'Titik simpan sebelum siklus baru');
+  // No work branch yet means a fresh clone: a save point would only commit untracked files onto the local base.
+  if (project.workBranch) {
+    await savePoint(env, context, 'Titik simpan sebelum siklus baru');
+  }
+
   await git(env, context, { op: 'fetch', remote, base: project.baseBranch });
   await git(env, context, { op: 'branch', name, base: project.baseBranch });
   await updateProjectGit(env.db, project.id, { workBranch: name, cycle, prId: null, prUrl: null, prState: null });

@@ -107,6 +107,53 @@ describe('admin git-hosts api', () => {
     expect(await auditRows('git_host.deleted')).toHaveLength(1);
   });
 
+  describe('personal tokens do not follow the host', () => {
+    const secret = (userId: string, name: string) =>
+      kit.db
+        .prepare(
+          "INSERT INTO user_secrets (user_id, name, ciphertext, iv, key_version, key_fp, last4, updated_at) VALUES (?, ?, 'c', 'i', 1, 'fp', '1234', 'now')",
+        )
+        .bind(userId, name)
+        .run();
+    const names = async () =>
+      (await kit.db.prepare('SELECT user_id, name FROM user_secrets ORDER BY user_id').all<any>()).results.map(
+        (r) => `${r.user_id}:${r.name}`,
+      );
+
+    it('a new baseUrl removes every user token for the host; a rename keeps them', async () => {
+      const host = await create();
+      const path = `/api/admin/git-hosts/${host.id}`;
+      await secret('u1', `git.${host.id}`);
+      await secret('u2', `git.${host.id}`);
+      await secret('u1', 'OPENAI_API_KEY');
+
+      expect((await send('PUT', path, { name: 'Renamed' })).status).toBe(200);
+      expect(await names()).toHaveLength(3);
+
+      expect((await send('PUT', path, { baseUrl: 'https://other.corp', token: 'glpat-zzzzzzzz9999' })).status).toBe(
+        200,
+      );
+      expect(await names()).toEqual(['u1:OPENAI_API_KEY']);
+    });
+
+    it('DELETE removes every user token for the host', async () => {
+      const host = await create();
+      await secret('u1', `git.${host.id}`);
+      expect((await send('DELETE', `/api/admin/git-hosts/${host.id}`)).status).toBe(204);
+      expect(await names()).toEqual([]);
+    });
+  });
+
+  it.each(['glpat abc123', 'glpat-tökén123', 'glpat-\u2028x'])(
+    'a token %j that is not printable ASCII → 400',
+    async (token) => {
+      expect((await send('POST', '/api/admin/git-hosts', { ...body, token })).status).toBe(400);
+
+      const host = await create();
+      expect((await send('PUT', `/api/admin/git-hosts/${host.id}`, { token })).status).toBe(400);
+    },
+  );
+
   it('test action reports the host error code', async () => {
     const host = await create();
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 401 })));

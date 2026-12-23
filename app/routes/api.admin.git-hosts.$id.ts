@@ -2,12 +2,17 @@ import type { ActionFunctionArgs } from 'react-router';
 import { z } from 'zod';
 import { hostClient } from '~/lib/.server/git/hosts';
 import { GitHostError } from '~/lib/.server/git/hosts/types';
-import { deleteGitHost, getGitHost, readServiceToken, updateGitHost } from '~/lib/.server/git/store';
-import { baseUrlSchema } from '~/lib/.server/git/validate';
+import {
+  deleteGitHost,
+  deleteUserGitTokens,
+  getGitHost,
+  readServiceToken,
+  updateGitHost,
+} from '~/lib/.server/git/store';
+import { baseUrlSchema, normalizeGitToken } from '~/lib/.server/git/validate';
 import { audit } from '~/lib/.server/org/audit';
 import { withUser } from '~/lib/.server/org/auth';
 import { loadMasterKey } from '~/lib/.server/settings/crypto';
-import { normalizeSecretValue } from '~/lib/.server/settings/store';
 import type { UsageContext } from '~/lib/.server/usage/identity';
 
 const putSchema = z
@@ -88,25 +93,27 @@ export async function action(args: ActionFunctionArgs) {
 
     const parsed = putSchema.safeParse(body);
 
-    const token =
-      parsed.success && parsed.data.token !== undefined ? normalizeSecretValue(parsed.data.token) : undefined;
+    const token = parsed.success && parsed.data.token !== undefined ? normalizeGitToken(parsed.data.token) : undefined;
 
     if (!parsed.success || token === null) {
       return fail('Invalid Git host');
     }
 
-    // The stored token must not follow the host to a new address.
-    if (parsed.data.baseUrl !== undefined && parsed.data.baseUrl !== current.baseUrl && token === undefined) {
+    // The stored tokens must not follow the host to a new address.
+    const moved = parsed.data.baseUrl !== undefined && parsed.data.baseUrl !== current.baseUrl;
+
+    if (moved && token === undefined) {
       return fail('Changing the base URL requires a new token');
     }
 
     const host = await updateGitHost(env.db, mk, id, { ...parsed.data, token });
+    const userTokensRemoved = moved ? await deleteUserGitTokens(env.db, id) : 0;
 
     await audit(env, args.request, {
       action: 'git_host.updated',
       targetType: 'git_host',
       targetId: id,
-      detail: { name: host?.name, baseUrl: host?.baseUrl, tokenChanged: token !== undefined },
+      detail: { name: host?.name, baseUrl: host?.baseUrl, tokenChanged: token !== undefined, userTokensRemoved },
     });
 
     return Response.json(host);

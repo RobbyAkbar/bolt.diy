@@ -1,7 +1,7 @@
 import { useStore } from '@nanostores/react';
 import { useEffect, useState } from 'react';
 import { t } from '~/lib/i18n';
-import { loadRepo, publishRepo, repoOp, repoState, type RepoOp, type RepoOpResult } from '~/lib/repo/client';
+import { autoClone, loadRepo, publishRepo, repoOp, repoState, type RepoOp, type RepoOpResult } from '~/lib/repo/client';
 import { currentProject } from '~/lib/stores/project';
 import { useSession } from '~/lib/stores/session';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -31,7 +31,8 @@ function errorText(r: Extract<RepoOpResult, { ok: false }>, base: string): strin
   const { code, extra } = r;
 
   if (code === 'auth') {
-    return t(extra.tokenSource === 'service' ? 'repo.error.auth.service' : 'repo.error.auth.user');
+    // Only publish uses the personal token, and it always says so; everything else uses the service token.
+    return t(extra.tokenSource === 'user' ? 'repo.error.auth.user' : 'repo.error.auth.service');
   }
 
   if (code === 'secrets') {
@@ -54,6 +55,7 @@ function errorText(r: Extract<RepoOpResult, { ok: false }>, base: string): strin
 export function RepoSection() {
   const view = useStore(repoState);
   const project = useStore(currentProject);
+  const auto = useStore(autoClone);
   const { me } = useSession();
   const held = project?.held === true;
   const [busy, setBusy] = useState<string>();
@@ -74,6 +76,9 @@ export function RepoSection() {
   }
 
   const { git, pr } = view;
+  const mine = auto?.id === project?.id ? auto : null;
+  const cloning = mine?.running === true;
+  const shown = error ?? (mine?.failure && errorText(mine.failure, view.baseBranch ?? ''));
 
   /** Editor buffers go to the sandbox first (`save`); the tree reloads after a change that bypasses the file watcher. */
   const run = async (
@@ -82,6 +87,7 @@ export function RepoSection() {
     opts: { save?: boolean; tree?: boolean; done?: string },
   ) => {
     setBusy(name);
+    autoClone.set(null);
     setError(undefined);
     setNote(undefined);
 
@@ -129,8 +135,8 @@ export function RepoSection() {
         <p className="text-xs text-bolt-elements-textSecondary">{t('repo.branch', { branch: git.branch })}</p>
       )}
       {git?.initialized === false && held && (
-        <button className={`${BUTTON} mt-2`} disabled={!!busy} onClick={() => op('clone', { tree: true })}>
-          {busy === 'clone' ? t('repo.cloning') : t('repo.clone')}
+        <button className={`${BUTTON} mt-2`} disabled={!!busy || cloning} onClick={() => op('clone', { tree: true })}>
+          {busy === 'clone' || cloning ? t('repo.cloning') : t('repo.clone')}
         </button>
       )}
       {!git && <p className="mt-2 text-xs text-bolt-elements-textSecondary">{t('repo.unavailable')}</p>}
@@ -166,7 +172,7 @@ export function RepoSection() {
       )}
       {git?.initialized && !git.merging && held && (
         <div className="mt-2 flex flex-wrap gap-2">
-          {pr && pr.state !== 'open' ? (
+          {(pr && pr.state !== 'open') || !view.workBranch ? (
             <button className={BUTTON} disabled={!!busy} onClick={() => op('start', { tree: true })}>
               {t('repo.next')}
             </button>
@@ -230,12 +236,12 @@ export function RepoSection() {
           </button>
         </form>
       )}
-      {error && (
+      {shown && (
         <p role="alert" className="mt-2 text-xs text-bolt-elements-icon-error">
-          {error}
+          {shown}
         </p>
       )}
-      {note && !error && <p className="mt-2 text-xs text-bolt-elements-textSecondary">{note}</p>}
+      {note && !shown && !git?.merging && <p className="mt-2 text-xs text-bolt-elements-textSecondary">{note}</p>}
     </section>
   );
 }

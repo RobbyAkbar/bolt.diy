@@ -162,6 +162,12 @@ function fail(error: unknown, setDown: (down: boolean) => void) {
     return;
   }
 
+  if (status === 409 && code === 'not-cloned') {
+    toast.error(t('repo.error.not-cloned'));
+
+    return;
+  }
+
   if (status === 409 && message === 'Workspace is not running') {
     setDown(true);
 

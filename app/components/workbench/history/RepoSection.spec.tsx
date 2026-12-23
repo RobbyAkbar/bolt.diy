@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RepoSection } from './RepoSection';
 import { t } from '~/lib/i18n';
-import { repoState, type RepoView } from '~/lib/repo/client';
+import { autoClone, repoState, type RepoView } from '~/lib/repo/client';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
 import { sessionStore, type Me } from '~/lib/stores/session';
 
@@ -59,6 +59,7 @@ beforeEach(() => {
   mocks.loadTree.mockResolvedValue(true);
   as('developer');
   repoState.set(make());
+  autoClone.set(null);
 });
 afterEach(cleanup);
 
@@ -179,6 +180,45 @@ describe('RepoSection', () => {
     render(<RepoSection />);
     fireEvent.click(screen.getByText(t('repo.sync')));
     expect((await screen.findByRole('alert')).textContent).toBe(t('repo.error.auth.service'));
+  });
+
+  it('an auth failure without tokenSource blames the service token', async () => {
+    mocks.op.mockResolvedValue({ ok: false, code: 'auth', error: 'x', extra: {} });
+    render(<RepoSection />);
+    fireEvent.click(screen.getByText(t('repo.sync')));
+    expect((await screen.findByRole('alert')).textContent).toBe(t('repo.error.auth.service'));
+  });
+
+  it('cloned without a work branch (half-finished clone) offers the next cycle', async () => {
+    repoState.set(make({ workBranch: null }, { branch: 'main' }));
+    render(<RepoSection />);
+    fireEvent.click(screen.getByText(t('repo.next')));
+    await waitFor(() => expect(mocks.op).toHaveBeenCalledWith('start'));
+  });
+
+  it('a sync that left conflicts does not claim it is synced', async () => {
+    mocks.op.mockImplementation(async () => {
+      repoState.set(make({}, { merging: true, conflicts: ['a.ts'] }));
+
+      return { ok: true };
+    });
+    render(<RepoSection />);
+    fireEvent.click(screen.getByText(t('repo.sync')));
+    await screen.findByText('a.ts');
+    expect(screen.queryByText(t('repo.synced'))).toBeNull();
+  });
+
+  it('the automatic clone shows as cloning, and its failure as the usual error with the button to retry', () => {
+    repoState.set(make({ workBranch: null }, { initialized: false }));
+    autoClone.set({ id: 'p1', running: true });
+
+    const { rerender } = render(<RepoSection />);
+    expect(screen.getByText(t('repo.cloning')).closest('button')!.disabled).toBe(true);
+
+    autoClone.set({ id: 'p1', running: false, failure: { ok: false, code: 'not-empty', error: 'x', extra: {} } });
+    rerender(<RepoSection />);
+    expect(screen.getByRole('alert').textContent).toBe(t('repo.error.not-empty'));
+    expect(screen.getByText(t('repo.clone')).closest('button')!.disabled).toBe(false);
   });
 
   it('an unknown code falls back to the generic text with the server error', async () => {

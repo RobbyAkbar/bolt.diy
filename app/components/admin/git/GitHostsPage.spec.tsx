@@ -93,6 +93,23 @@ describe('GitHostsPage', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('editing: the cancel button says Batal; the keep hint only when the stored token is readable', async () => {
+    stub([host, { ...host, id: 'h2', name: 'Broken', tokenUnreadable: true }]);
+    render(<GitHostsPage />);
+
+    const [first, second] = await screen.findAllByRole('button', { name: t('admin.git.edit') });
+    expect(first.closest('td')!.className).not.toMatch(/\bflex\b/);
+    expect(first.parentElement!.tagName).toBe('DIV');
+
+    fireEvent.click(first);
+    expect(screen.getByRole('button', { name: t('admin.git.cancel') })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: t('admin.git.add') })).toBeNull();
+    expect(screen.getByText(t('admin.git.token.keep', { last4: '1234' }), { exact: false })).toBeTruthy();
+
+    fireEvent.click(second);
+    expect(screen.queryByText(t('admin.git.token.keep', { last4: '1234' }), { exact: false })).toBeNull();
+  });
+
   it('shows the failure of a connection test', async () => {
     stub([host], () => Response.json({ ok: false, code: 'auth' }));
     render(<GitHostsPage />);
