@@ -33,7 +33,7 @@ type Call = { url: string; method: string; body: any };
 let calls: Call[];
 
 function stub(
-  data: { hosts?: unknown[]; repos?: unknown[]; found?: unknown[] },
+  data: { hosts?: unknown[]; repos?: unknown[]; found?: unknown[]; reposFail?: boolean },
   answer: (c: Call) => Response = () => new Response(null, { status: 204 }),
 ) {
   calls = [];
@@ -46,6 +46,10 @@ function stub(
       }
 
       if (url === '/api/registered-repos') {
+        if (data.reposFail) {
+          return Response.json({ error: 'D1 down' }, { status: 500 });
+        }
+
         return Response.json(data.repos ?? []);
       }
 
@@ -72,6 +76,20 @@ describe('ReposPage', () => {
     stub({});
     render(<ReposPage />);
     expect(await screen.findByText(t('repos.noHost'))).toBeTruthy();
+  });
+
+  it('shows the error, not the empty state, when the repository list fails to load', async () => {
+    stub({ hosts: [host()], reposFail: true });
+    render(<ReposPage />);
+    expect(await screen.findByText(t('admin.error', { error: 'D1 down' }))).toBeTruthy();
+    expect(screen.queryByText(t('repos.list.empty'))).toBeNull();
+  });
+
+  it('never pre-fills the token field, even when a token is saved', async () => {
+    stub({ hosts: [host({ hasUserToken: true, userTokenLast4: '9876' })] });
+    render(<ReposPage />);
+    await screen.findByText(t('repos.tokens.saved', { last4: '9876' }));
+    expect(((await screen.findByLabelText('Corp GitLab')) as HTMLInputElement).value).toBe('');
   });
 
   it('PUTs the token, clears the field and never shows the typed value', async () => {
@@ -169,6 +187,19 @@ describe('ReposPage', () => {
         method: 'POST',
         body: { name: 'Gudang API', registeredRepoId: 'r1' },
       });
+    });
+
+    it('creates only one project on a double click', async () => {
+      stub({ hosts: [host()], repos: [repo({ status: 'active' })] }, () =>
+        Response.json({ id: 'p1', name: 'Gudang API' }, { status: 201 }),
+      );
+      await open();
+
+      const confirm = screen.getByRole('button', { name: t('repos.createProject.confirm') });
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+      await waitFor(() => expect(assign).toHaveBeenCalled());
+      expect(calls.filter((c) => c.url === '/api/projects')).toHaveLength(1);
     });
 
     it('shows the failure and does not navigate on a 400', async () => {

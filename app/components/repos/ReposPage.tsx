@@ -14,7 +14,7 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function ReposPage() {
   const [hosts, setHosts] = useState<Host[] | null>(null);
-  const [repos, setRepos] = useState<RegisteredRepo[]>([]);
+  const [repos, setRepos] = useState<RegisteredRepo[] | null>(null);
   const [tokens, setTokens] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<string | null>(null);
@@ -27,6 +27,7 @@ export function ReposPage() {
   const [audience, setAudience] = useState<Audience>('developer');
 
   const [creating, setCreating] = useState<{ id: string; name: string } | null>(null);
+  const [busy, setBusy] = useState(false);
   const [createFailure, setCreateFailure] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -40,6 +41,8 @@ export function ReposPage() {
 
     if (r.ok) {
       setRepos(r.body);
+    } else {
+      setFailure(t('admin.error', { error: r.body.error }));
     }
   }, []);
 
@@ -54,11 +57,19 @@ export function ReposPage() {
       return undefined;
     }
 
+    let ignore = false;
+    setFailure(null);
+
     const timer = setTimeout(async () => {
       const res = await request(
         'GET',
         `/api/git/hosts/${encodeURIComponent(hostId)}/repos?q=${encodeURIComponent(q.trim())}`,
       );
+
+      if (ignore) {
+        return;
+      }
+
       setFound(res.ok ? res.body : []);
 
       if (!res.ok) {
@@ -66,7 +77,10 @@ export function ReposPage() {
       }
     }, 300);
 
-    return () => clearTimeout(timer);
+    return () => {
+      ignore = true;
+      clearTimeout(timer);
+    };
   }, [hostId, q]);
 
   async function saveToken(host: Host) {
@@ -126,10 +140,11 @@ export function ReposPage() {
   }
 
   async function confirmCreate() {
-    if (!creating) {
+    if (!creating || busy) {
       return;
     }
 
+    setBusy(true);
     setCreateFailure(null);
 
     try {
@@ -137,6 +152,7 @@ export function ReposPage() {
       window.location.assign(`/?project=${encodeURIComponent(project.id)}`);
     } catch (error) {
       setCreateFailure(t('repos.createProject.failed', { error: msg(error) }));
+      setBusy(false);
     }
   }
 
@@ -190,8 +206,8 @@ export function ReposPage() {
 
       <section className="flex flex-col gap-3">
         <h2 className="text-lg font-medium">{t('repos.list.title')}</h2>
-        {repos.length === 0 && <p className="text-sm">{t('repos.list.empty')}</p>}
-        {repos.length > 0 && (
+        {repos?.length === 0 && <p className="text-sm">{t('repos.list.empty')}</p>}
+        {repos && repos.length > 0 && (
           <div className={tableWrap}>
             <table className="w-full text-sm">
               <tbody>
@@ -241,7 +257,7 @@ export function ReposPage() {
                               onChange={(e) => setCreating({ id: repo.id, name: e.target.value })}
                             />
                           </label>
-                          <button type="button" className={btn} onClick={() => void confirmCreate()}>
+                          <button type="button" className={btn} disabled={busy} onClick={() => void confirmCreate()}>
                             {t('repos.createProject.confirm')}
                           </button>
                           {createFailure && <p role="alert">{createFailure}</p>}
