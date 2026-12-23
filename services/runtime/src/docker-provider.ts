@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Duplex, PassThrough } from 'node:stream';
 import Docker from 'dockerode';
-import type { ExecOptions, ExecSession, SandboxInfo, SandboxProvider, SandboxSpec } from './provider.js';
+import type { ExecOptions, ExecSession, HelperSession, SandboxInfo, SandboxProvider, SandboxSpec } from './provider.js';
 
 const WORKDIR = '/home/project';
 const PID_DIR = '/tmp/.bolt-exec';
@@ -19,6 +19,7 @@ const KILL_TREE = `t(){ for c in $(pgrep -P "$1"); do t "$c"; done; kill -9 "$1"
 const containerName = (id: string) => `bolt-sb-${id}`;
 const volumeName = (id: string) => `bolt-sb-${id}-home`;
 const networkName = containerName;
+const helperName = (id: string) => `${containerName(id)}-git`;
 const isNotFound = (error: any) => error?.statusCode === 404;
 
 // Not needed by dev tooling (apt/pip/npm still chown and switch users); raw sockets, device nodes and audit are.
@@ -106,7 +107,7 @@ export class DockerProvider implements SandboxProvider {
     if (!running) {
       try {
         await container.start();
-        await this.#writeResolvConf(spec.id);
+        await this.#writeResolvConf(containerName(spec.id));
       } catch (error) {
         // The volume we just created is still empty: remove it with the container, so a retry sees a new volume again.
         if (createdVolume) {
@@ -121,17 +122,17 @@ export class DockerProvider implements SandboxProvider {
   }
 
   // Docker leaves an edited resolv.conf alone from then on, so this survives restarts too.
-  async #writeResolvConf(id: string) {
+  async #writeResolvConf(name: string) {
     if (!this.#dns) {
       return;
     }
 
     const content = `${this.#dns.map((ns) => `nameserver ${ns}`).join('\n')}\noptions ndots:0\n`;
-    const session = await this.exec(id, ['sh', '-c', 'printf %s "$1" > /etc/resolv.conf', '_', content]);
+    const session = await this.#exec(name, ['sh', '-c', 'printf %s "$1" > /etc/resolv.conf', '_', content]);
     session.onData(() => undefined);
 
     if ((await session.exit) !== 0) {
-      throw new Error(`Could not set the sandbox resolvers for ${id}`);
+      throw new Error(`Could not set the resolvers for ${name}`);
     }
   }
 
@@ -207,8 +208,59 @@ export class DockerProvider implements SandboxProvider {
     ]);
   }
 
-  async exec(id: string, argv: string[], opts: ExecOptions = {}): Promise<ExecSession> {
-    const container = this.#docker.getContainer(containerName(id));
+  exec(id: string, argv: string[], opts: ExecOptions = {}): Promise<ExecSession> {
+    return this.#exec(containerName(id), argv, opts);
+  }
+
+  async helper(id: string): Promise<HelperSession> {
+    const name = helperName(id);
+    const container = this.#docker.getContainer(name);
+    const remove = () =>
+      container.remove({ force: true }).then(
+        () => undefined,
+        (error) => (isNotFound(error) ? undefined : Promise.reject(error)),
+      );
+    const image = (await this.#docker.getContainer(containerName(id)).inspect()).Config.Image;
+
+    await remove();
+    await this.#docker.createContainer({
+      name,
+      Image: image,
+      Cmd: ['sleep', '900'],
+      WorkingDir: WORKDIR,
+      Env: this.#env,
+      Labels: { 'bolt.helper': id },
+      HostConfig: {
+        NanoCpus: 1e9,
+        Memory: 512 * 1024 * 1024,
+        PidsLimit: 256,
+        Privileged: false,
+        SecurityOpt: ['no-new-privileges'],
+        CapDrop: CAP_DROP,
+        ...(this.#ociRuntime ? { Runtime: this.#ociRuntime } : {}),
+        Init: true,
+        Mounts: [{ Type: 'volume', Source: volumeName(id), Target: WORKDIR }],
+        NetworkMode: networkName(id),
+      },
+    });
+
+    try {
+      await container.start();
+      await this.#writeResolvConf(name);
+    } catch (error) {
+      await remove().catch(() => undefined);
+
+      throw error;
+    }
+
+    return {
+      exec: (argv, opts) => this.#exec(name, argv, opts),
+      remove: () => remove().catch(() => undefined),
+    };
+  }
+
+  async #exec(name: string, argv: string[], opts: ExecOptions = {}): Promise<ExecSession> {
+    const container = this.#docker.getContainer(name);
     const token = randomUUID();
     const tty = Boolean(opts.tty);
 

@@ -34,6 +34,7 @@ function fakeProvider(initial: SandboxInfo[] = []) {
     }),
     exec: vi.fn(),
     connect: vi.fn(),
+    helper: vi.fn(async () => { throw new Error('not implemented'); }),
     list: vi.fn(async () => [...sandboxes.values()].map((s) => ({ ...s }))),
   } satisfies SandboxProvider & { sandboxes: Map<string, SandboxInfo> };
 }

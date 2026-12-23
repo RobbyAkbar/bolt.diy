@@ -132,6 +132,27 @@ describe.skipIf(!socketPath)('DockerProvider', () => {
     expect(Number(out().trim())).toBeLessThanOrEqual(1);
   });
 
+  itDocker('a git helper shares the project volume, keeps exec env out of its Config, and is removed by remove()', async () => {
+    const helper = await provider.helper(id);
+
+    try {
+      await collect(await helper.exec(['sh', '-c', 'echo from-helper > /home/project/helper.txt']));
+      expect((await collect(await provider.exec(id, ['cat', '/home/project/helper.txt']))).out().trim()).toBe('from-helper');
+
+      expect((await collect(await helper.exec(['sh', '-c', 'echo $T'], { env: { T: 'x' } }))).out().trim()).toBe('x');
+
+      const info = await docker().getContainer(`bolt-sb-${id}-git`).inspect();
+
+      expect(info.Config.Env.some((e: string) => e.startsWith('T='))).toBe(false);
+      expect(info.Config.Labels).not.toHaveProperty('bolt.id');
+      expect(await provider.list()).toHaveLength(1);
+    } finally {
+      await helper.remove();
+    }
+
+    await expect(docker().getContainer(`bolt-sb-${id}-git`).inspect()).rejects.toMatchObject({ statusCode: 404 });
+  });
+
   itDocker('gives every sandbox its own network', async () => {
     const info = await docker().getContainer(`bolt-sb-${id}`).inspect();
 
