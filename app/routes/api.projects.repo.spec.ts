@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { action, loader } from './api.projects.$id.repo';
+import { GitHostError } from '~/lib/.server/git/hosts/types';
 import { createGitHost } from '~/lib/.server/git/store';
 import { acquireLease } from '~/lib/.server/projects/leases';
 import { createProject, setMember, type Project } from '~/lib/.server/projects/store';
@@ -174,6 +175,15 @@ describe('/api/projects/:id/repo — merge steps and sending out', () => {
     const all = JSON.stringify((await kit.db.prepare('SELECT detail FROM audit_log').all()).results);
     expect(all).not.toContain(TOKEN);
     expect(all).not.toContain('Authorization');
+  });
+
+  it('a host failure after the push answers { error, code } with its status, not a 500', async () => {
+    await call('dev-eko', 'POST', repo, { op: 'clone' });
+    hostApi.createPullRequest.mockRejectedValueOnce(new GitHostError('host secret', 'unreachable'));
+
+    const res = await call('dev-eko', 'POST', repo, { op: 'publish', title: 'Fitur' });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: 'Git host unreachable', code: 'host-unreachable' });
   });
 
   it('refresh-pr by a viewer → 200 and stores the host state; no lease needed', async () => {

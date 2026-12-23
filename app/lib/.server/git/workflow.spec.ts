@@ -226,8 +226,8 @@ describe('workflow', () => {
     });
 
     it('a user without a stored token pushes with the service token', async () => {
-      const other = await kit.user('dev-eko');
-      await publish({ ...env, ...other, project: env.project, role: 'owner' }, ctx(), req(), input).catch(() => 0);
+      const eko = await kit.user('dev-eko');
+      await publish({ ...eko, project: env.project, role: 'owner' }, ctx(), req(), input);
       expect(reqOf('push').remote.authHeader).toBe('Authorization: Bearer svc-token-000000');
     });
 
@@ -279,8 +279,52 @@ describe('workflow', () => {
         extra: { tokenSource: 'user' },
       });
 
+      const kept = (await getProject(kit.db, project.id))!;
+      expect([kept.prId, kept.prUrl, kept.prState]).toEqual([null, null, null]);
+
       hostApi.createPullRequest.mockRejectedValueOnce(new GitHostError('dup', 'conflict'));
       await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({ status: 409, code: 'pr-exists' });
+    });
+
+    it('other host failures after a push become fixed-message flow errors; the PR columns stay unset', async () => {
+      hostApi.createPullRequest.mockRejectedValueOnce(new GitHostError('secret host text', 'unreachable'));
+      await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({
+        status: 503,
+        code: 'host-unreachable',
+        message: 'Git host unreachable',
+      });
+      expect(reqs()).toContain('push');
+
+      const kept = (await getProject(kit.db, project.id))!;
+      expect([kept.prId, kept.prUrl, kept.prState]).toEqual([null, null, null]);
+
+      hostApi.createPullRequest.mockRejectedValueOnce(new GitHostError('secret host text', 'failed'));
+      await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({ status: 502, code: 'host-failed' });
+    });
+
+    it('a runtime push refusal with code auth → 409 auth with tokenSource', async () => {
+      runtime.mockImplementation(async (_c, _p, body: any) => {
+        if (body.op === 'push') {
+          throw new RuntimeError('Auth failed', 409, { code: 'auth' });
+        }
+
+        return { op: body.op, merged: true, conflicts: [] } as never;
+      });
+      await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({
+        status: 409,
+        code: 'auth',
+        extra: { tokenSource: 'user' },
+      });
+    });
+
+    it('refreshPr: a host auth failure → 409 auth with the read source', async () => {
+      await withProject({ prId: '7', prUrl: 'https://x/7', prState: 'open' });
+      hostApi.getPullRequest.mockRejectedValueOnce(new GitHostError('nope', 'auth'));
+      await expect(refreshPr(env, ctx())).rejects.toMatchObject({
+        status: 409,
+        code: 'auth',
+        extra: { tokenSource: 'service' },
+      });
     });
 
     it('refreshPr stores the host state; nothing to do without a merge request', async () => {

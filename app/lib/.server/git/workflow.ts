@@ -39,7 +39,7 @@ export type RepoView = {
 
 export class RepoFlowError extends Error {
   constructor(
-    readonly status: 400 | 403 | 409 | 503,
+    readonly status: 400 | 403 | 409 | 502 | 503,
     readonly code: string,
     message: string,
     readonly extra?: Record<string, unknown>,
@@ -220,6 +220,25 @@ export async function mergeStep(env: ProjectEnv, context: UsageContext, op: 'mer
   await git(env, context, op === 'merge-continue' ? { op, author: gitAuthor(env.user) } : { op });
 }
 
+/** Host failures keep a fixed message: the host's own text is never forwarded. */
+function hostFailure(e: unknown, source: 'user' | 'service'): unknown {
+  if (!(e instanceof GitHostError)) {
+    return e;
+  }
+
+  if (e.code === 'auth') {
+    return new RepoFlowError(409, 'auth', 'Git host refused the token', { tokenSource: source });
+  }
+
+  if (e.code === 'conflict') {
+    return new RepoFlowError(409, 'pr-exists', 'A merge request for this branch already exists');
+  }
+
+  return e.code === 'unreachable'
+    ? new RepoFlowError(503, 'host-unreachable', 'Git host unreachable')
+    : new RepoFlowError(502, 'host-failed', 'Git host request failed');
+}
+
 export async function publish(
   env: ProjectEnv,
   context: UsageContext,
@@ -303,15 +322,7 @@ export async function publish(
 
     return { prUrl: pr.url, created: true };
   } catch (e) {
-    if (e instanceof GitHostError && e.code === 'conflict') {
-      throw new RepoFlowError(409, 'pr-exists', 'A merge request for this branch already exists');
-    }
-
-    if (e instanceof GitHostError && e.code === 'auth') {
-      throw new RepoFlowError(409, 'auth', 'Git host refused the token', { tokenSource: source });
-    }
-
-    throw e;
+    throw hostFailure(e, source);
   }
 }
 
@@ -322,8 +333,11 @@ export async function refreshPr(env: ProjectEnv, context: UsageContext): Promise
     return;
   }
 
-  const { client } = await authedRemote(env, context, 'read');
-  const pr = await client.getPullRequest(project.repoPath, project.prId);
+  const { client, source } = await authedRemote(env, context, 'read');
+
+  const pr = await client.getPullRequest(project.repoPath, project.prId).catch((e) => {
+    throw hostFailure(e, source);
+  });
 
   if (pr) {
     await updateProjectGit(env.db, project.id, { prState: pr.state });
