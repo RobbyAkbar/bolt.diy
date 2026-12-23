@@ -34,6 +34,23 @@ describe('repo client', () => {
     expect(repoState.get()).toEqual(view);
   });
 
+  it('clears the view of the previous project while the next loads, and when that load fails', async () => {
+    fetchMock.mockReturnValueOnce(json(view));
+    await loadRepo();
+    expect(repoState.get()).toEqual(view);
+
+    currentProject.set({ id: 'p2', held: true } as unknown as OpenProject);
+
+    let settle!: (r: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => (settle = resolve)));
+
+    const pending = loadRepo();
+    expect(repoState.get()).toBeNull();
+    settle(new Response(JSON.stringify({ error: 'nope' }), { status: 403 }));
+    await pending;
+    expect(repoState.get()).toBeNull();
+  });
+
   it('repoOp POSTs the op, stores the view and reloads save points', async () => {
     fetchMock.mockReturnValueOnce(json(view)).mockReturnValueOnce(json({ op: 'log', commits: [] }));
     expect(await repoOp('sync')).toEqual({ ok: true });

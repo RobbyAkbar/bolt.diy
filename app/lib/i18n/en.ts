@@ -332,4 +332,6 @@ export const en: Record<string, string> = {
   'repo.error.pr-exists': 'A merge request for this branch already exists on the Git host.',
   'repo.error.no-token': 'The Git host token cannot be read yet. Contact an admin.',
   'repo.error.other': 'Failed: {error}.',
+  'repo.unavailable': 'Git status cannot be read yet: the workspace is not running.',
+  'repo.error.not-running': 'The workspace is not running. Wait until it is ready, then try again.',
 };

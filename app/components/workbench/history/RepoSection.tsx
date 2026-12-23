@@ -24,6 +24,7 @@ const KNOWN = [
   'pr-open',
   'pr-exists',
   'no-token',
+  'not-running',
 ];
 
 function errorText(r: Extract<RepoOpResult, { ok: false }>, base: string): string {
@@ -127,11 +128,12 @@ export function RepoSection() {
       {git?.initialized && git.branch && (
         <p className="text-xs text-bolt-elements-textSecondary">{t('repo.branch', { branch: git.branch })}</p>
       )}
-      {!git?.initialized && held && (
+      {git?.initialized === false && held && (
         <button className={`${BUTTON} mt-2`} disabled={!!busy} onClick={() => op('clone', { tree: true })}>
           {busy === 'clone' ? t('repo.cloning') : t('repo.clone')}
         </button>
       )}
+      {!git && <p className="mt-2 text-xs text-bolt-elements-textSecondary">{t('repo.unavailable')}</p>}
       {git?.initialized && git.merging && (
         <div className="mt-2">
           <p className="text-bolt-elements-textPrimary">{t('repo.conflict')}</p>
@@ -197,6 +199,10 @@ export function RepoSection() {
           className="mt-2 flex flex-col gap-2"
           onSubmit={(event) => {
             event.preventDefault();
+
+            if (busy) {
+              return;
+            }
 
             if (title.trim()) {
               void send('publish', title.trim(), description.trim()).then((ok) => ok && setForm(false));

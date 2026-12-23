@@ -89,6 +89,20 @@ describe('RepoSection', () => {
     expect(screen.queryByText(t('repo.clone'))).toBeNull();
   });
 
+  it('git unreadable: no clone button, only the unavailable text', () => {
+    repoState.set(make({}, null));
+    render(<RepoSection />);
+    expect(screen.queryByText(t('repo.clone'))).toBeNull();
+    expect(screen.getByText(t('repo.unavailable'))).toBeTruthy();
+  });
+
+  it('a stopped workspace has its own text', async () => {
+    mocks.op.mockResolvedValue({ ok: false, code: 'not-running', error: 'Workspace is not running', extra: {} });
+    render(<RepoSection />);
+    fireEvent.click(screen.getByText(t('repo.sync')));
+    expect((await screen.findByRole('alert')).textContent).toBe(t('repo.error.not-running'));
+  });
+
   it('cloned: sync saves the editor first, publish is offered', async () => {
     render(<RepoSection />);
     expect(screen.getByText(t('repo.publish'))).toBeTruthy();

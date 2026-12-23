@@ -336,4 +336,6 @@ export const id: Record<string, string> = {
   'repo.error.pr-exists': 'Permintaan gabung untuk branch ini sudah ada di host Git.',
   'repo.error.no-token': 'Token host Git belum bisa dibaca. Hubungi admin.',
   'repo.error.other': 'Gagal: {error}.',
+  'repo.unavailable': 'Status Git belum bisa dibaca: workspace belum berjalan.',
+  'repo.error.not-running': 'Workspace belum berjalan. Tunggu sampai workspace siap, lalu coba lagi.',
 };

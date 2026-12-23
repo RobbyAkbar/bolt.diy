@@ -29,6 +29,9 @@ export type RepoOpResult = { ok: true } | { ok: false; code: string; error: stri
 
 export const repoState = atom<RepoView | null>(null);
 
+/** The project the stored view belongs to. */
+let loadedFor: string | undefined;
+
 const url = (id: string) => `/api/projects/${encodeURIComponent(id)}/repo`;
 
 export async function loadRepo(): Promise<void> {
@@ -40,11 +43,17 @@ export async function loadRepo(): Promise<void> {
     return;
   }
 
+  // Never show another project's view, not even while this one loads or if it fails.
+  if (loadedFor !== id) {
+    repoState.set(null);
+  }
+
   const { ok, body } = await request('GET', url(id));
 
   // The project may have changed while the request was in flight.
-  if (ok && currentProject.get()?.id === id) {
-    repoState.set(body);
+  if (currentProject.get()?.id === id) {
+    loadedFor = ok ? id : undefined;
+    repoState.set(ok ? body : null);
   }
 }
 
@@ -64,6 +73,7 @@ async function post(body: unknown): Promise<RepoOpResult> {
   }
 
   repoState.set(res.body);
+  loadedFor = id;
   await loadSavePoints().catch((e) => console.warn('Reloading save points failed', e));
 
   return { ok: true };
