@@ -44,9 +44,10 @@ export async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
 
   if (!response.ok) {
-    const { error } = (await response.json().catch(() => ({}))) as { error?: string };
+    const { error, code } = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
     throw Object.assign(new Error(error || `Project request failed (${response.status})`), {
       status: response.status,
+      code,
     });
   }
 

@@ -1,0 +1,176 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RepoSection } from './RepoSection';
+import { t } from '~/lib/i18n';
+import { repoState, type RepoView } from '~/lib/repo/client';
+import { currentProject, type OpenProject } from '~/lib/stores/project';
+import { sessionStore, type Me } from '~/lib/stores/session';
+
+const mocks = vi.hoisted(() => ({
+  load: vi.fn(),
+  op: vi.fn(),
+  publish: vi.fn(),
+  saveAll: vi.fn(),
+  loadTree: vi.fn(),
+}));
+
+vi.mock('~/lib/stores/workbench', () => ({
+  workbenchStore: { saveAllFiles: mocks.saveAll, loadTree: mocks.loadTree },
+}));
+vi.mock('~/lib/repo/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('~/lib/repo/client')>()),
+  loadRepo: mocks.load,
+  repoOp: mocks.op,
+  publishRepo: mocks.publish,
+}));
+
+const make = (over: Partial<RepoView> = {}, git: Partial<NonNullable<RepoView['git']>> | null = {}): RepoView => ({
+  connected: true,
+  host: { id: 'h', name: 'GitLab' },
+  repoPath: 'grp/app',
+  baseBranch: 'main',
+  workBranch: 'rakit/app/1',
+  cycle: 1,
+  pr: null,
+  canPublish: true,
+  git: git && {
+    initialized: true,
+    head: 'abc',
+    dirty: false,
+    branch: 'rakit/app/1',
+    merging: false,
+    conflicts: [],
+    ...git,
+  },
+  ...over,
+});
+
+const as = (role: Me['role'], held = true) => {
+  sessionStore.set({ status: 'ready', me: { role } as Me });
+  currentProject.set({ id: 'p1', held } as unknown as OpenProject);
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.load.mockResolvedValue(undefined);
+  mocks.op.mockResolvedValue({ ok: true });
+  mocks.publish.mockResolvedValue({ ok: true });
+  mocks.saveAll.mockResolvedValue(undefined);
+  mocks.loadTree.mockResolvedValue(true);
+  as('developer');
+  repoState.set(make());
+});
+afterEach(cleanup);
+
+describe('RepoSection', () => {
+  it('renders nothing for a business user', () => {
+    as('business');
+
+    const { container } = render(<RepoSection />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('renders nothing when the project is not connected', () => {
+    repoState.set(make({ connected: false }));
+
+    const { container } = render(<RepoSection />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('not cloned: the clone button for the holder, none otherwise', async () => {
+    repoState.set(make({}, { initialized: false }));
+    render(<RepoSection />);
+    fireEvent.click(screen.getByText(t('repo.clone')));
+    await waitFor(() => expect(mocks.op).toHaveBeenCalledWith('clone'));
+    await waitFor(() => expect(mocks.loadTree).toHaveBeenCalled());
+    cleanup();
+    as('developer', false);
+    render(<RepoSection />);
+    expect(screen.queryByText(t('repo.clone'))).toBeNull();
+  });
+
+  it('cloned: sync saves the editor first, publish is offered', async () => {
+    render(<RepoSection />);
+    expect(screen.getByText(t('repo.publish'))).toBeTruthy();
+    fireEvent.click(screen.getByText(t('repo.sync')));
+    await waitFor(() => expect(mocks.op).toHaveBeenCalledWith('sync'));
+    expect(mocks.saveAll).toHaveBeenCalled();
+    await waitFor(() => expect(mocks.loadTree).toHaveBeenCalled());
+  });
+
+  it('publish with an empty title does not call publishRepo', async () => {
+    render(<RepoSection />);
+    fireEvent.click(screen.getByText(t('repo.publish')));
+    fireEvent.submit(screen.getByLabelText(t('repo.publish.title')).closest('form')!);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(mocks.publish).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText(t('repo.publish.title')), { target: { value: 'Judul' } });
+    fireEvent.submit(screen.getByLabelText(t('repo.publish.title')).closest('form')!);
+    await waitFor(() => expect(mocks.publish).toHaveBeenCalledWith('Judul', ''));
+  });
+
+  it('merging: conflict text, files, both merge buttons and no publish/sync', () => {
+    repoState.set(make({}, { merging: true, conflicts: ['src/a.ts', 'src/b.ts'] }));
+    render(<RepoSection />);
+    expect(screen.getByText(t('repo.conflict'))).toBeTruthy();
+    expect(screen.getByText('src/a.ts')).toBeTruthy();
+    expect(screen.getByText('src/b.ts')).toBeTruthy();
+    expect(screen.getByText(t('repo.merge.continue'))).toBeTruthy();
+    expect(screen.getByText(t('repo.merge.abort'))).toBeTruthy();
+    expect(screen.queryByText(t('repo.publish'))).toBeNull();
+    expect(screen.queryByText(t('repo.sync'))).toBeNull();
+  });
+
+  it('an open PR links out and sends "Kirim perubahan terbaru" with the title Pembaruan', async () => {
+    repoState.set(make({ pr: { id: '7', url: 'https://git.example/mr/7', state: 'open' } }));
+    render(<RepoSection />);
+
+    const link = screen.getByText(t('repo.pr.open')).closest('a') ?? screen.getByRole('link');
+    expect(link.getAttribute('href')).toBe('https://git.example/mr/7');
+    expect(link.getAttribute('rel')).toBe('noreferrer');
+    fireEvent.click(screen.getByText(t('repo.publish.again')));
+    await waitFor(() => expect(mocks.publish).toHaveBeenCalledWith('Pembaruan', ''));
+  });
+
+  it('a merged PR offers the next cycle', async () => {
+    repoState.set(make({ pr: { id: '7', url: 'https://git.example/mr/7', state: 'merged' } }));
+    render(<RepoSection />);
+    fireEvent.click(screen.getByText(t('repo.next')));
+    await waitFor(() => expect(mocks.op).toHaveBeenCalledWith('start'));
+  });
+
+  it('a secrets failure shows the count and the first file', async () => {
+    mocks.op.mockResolvedValue({
+      ok: false,
+      code: 'secrets',
+      error: 'x',
+      extra: {
+        findings: [
+          { rule: 'r', file: 'config/.env', commit: 'abc' },
+          { rule: 'r', file: 'b.txt', commit: 'abc' },
+        ],
+      },
+    });
+    render(<RepoSection />);
+    fireEvent.click(screen.getByText(t('repo.sync')));
+
+    const text = await screen.findByRole('alert');
+    expect(text.textContent).toContain('2');
+    expect(text.textContent).toContain('config/.env');
+  });
+
+  it('an auth failure picks the text by tokenSource', async () => {
+    mocks.op.mockResolvedValue({ ok: false, code: 'auth', error: 'x', extra: { tokenSource: 'service' } });
+    render(<RepoSection />);
+    fireEvent.click(screen.getByText(t('repo.sync')));
+    expect((await screen.findByRole('alert')).textContent).toBe(t('repo.error.auth.service'));
+  });
+
+  it('an unknown code falls back to the generic text with the server error', async () => {
+    mocks.op.mockResolvedValue({ ok: false, code: 'dirty', error: 'boom', extra: {} });
+    render(<RepoSection />);
+    fireEvent.click(screen.getByText(t('repo.sync')));
+    expect((await screen.findByRole('alert')).textContent).toBe(t('repo.error.other', { error: 'boom' }));
+  });
+});

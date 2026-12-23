@@ -1,6 +1,7 @@
 import { useStore } from '@nanostores/react';
 import { useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
+import { RepoSection } from './RepoSection';
 import { ConfirmationDialog } from '~/components/ui/Dialog';
 import { t } from '~/lib/i18n';
 import { runtimeKind } from '~/lib/runtime-adapter/choice';
@@ -88,6 +89,7 @@ export function HistoryPanel() {
 
   return (
     <div className="h-full overflow-auto p-4 text-sm text-bolt-elements-textPrimary">
+      <RepoSection />
       {held ? (
         <form
           className="mb-4 flex gap-2"
@@ -152,7 +154,13 @@ export function HistoryPanel() {
 }
 
 function fail(error: unknown, setDown: (down: boolean) => void) {
-  const { message, status } = error as { message?: string; status?: number };
+  const { message, status, code } = error as { message?: string; status?: number; code?: string };
+
+  if (status === 409 && code === 'merging') {
+    toast.error(t('repo.merging.save'));
+
+    return;
+  }
 
   if (status === 409 && message === 'Workspace is not running') {
     setDown(true);
