@@ -23,3 +23,6 @@ export const baseUrlSchema = z
 /** Same rule as `isBaseBranch` in services/runtime/src/git-ops.ts (the app cannot import from there): keep them equal. */
 export const isBaseBranch = (name: unknown): name is string =>
   typeof name === 'string' && /^[A-Za-z0-9._/-]{1,100}$/.test(name) && !/^[-/]|\.\.|\/\/|\/$|\.lock$/.test(name);
+
+/** Same rule as `WORK_BRANCH` in services/runtime/src/git-ops.ts: keep them equal. */
+export const WORK_BRANCH = /^rakit\/[a-z0-9][a-z0-9-]{0,62}\/[1-9][0-9]{0,5}$/;

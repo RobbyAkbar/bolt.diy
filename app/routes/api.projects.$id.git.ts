@@ -1,4 +1,5 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
+import { gitAuthor } from '~/lib/.server/git/workflow';
 import { readJson } from '~/lib/.server/history/http';
 import { audit } from '~/lib/.server/org/audit';
 import { requireWorkspaceLease, withProject, type ProjectEnv } from '~/lib/.server/projects/access';
@@ -23,6 +24,12 @@ async function run(args: { context: unknown }, env: ProjectEnv, req: Record<stri
     return { data };
   } catch (e) {
     const status = e instanceof RuntimeError ? e.status : 503;
+
+    const code = e instanceof RuntimeError ? e.body?.code : undefined;
+
+    if (e instanceof RuntimeError && status === 409 && typeof code === 'string') {
+      return { res: Response.json({ error: e.message, code }, { status: 409 }) };
+    }
 
     if (status === 409) {
       return { res: Response.json({ error: 'Workspace is not running' }, { status: 409 }) };
@@ -88,10 +95,7 @@ export async function action(args: ActionFunctionArgs) {
 
     const { user } = env;
 
-    const author = {
-      name: user.name.slice(0, 100),
-      email: (user.email ?? `${user.subject}@rakit.invalid`).slice(0, 100),
-    };
+    const author = gitAuthor(user);
 
     let req: Record<string, unknown>;
 

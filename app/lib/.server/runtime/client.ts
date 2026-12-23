@@ -4,6 +4,7 @@ export class RuntimeError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly body?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -42,12 +43,14 @@ export async function callRuntime<T>(
   }
 
   if (!res.ok) {
-    const text = await res
-      .json<{ error?: unknown }>()
-      .then((j) => (typeof j.error === 'string' ? j.error : ''))
-      .catch(() => '');
+    const parsed = await res
+      .json<Record<string, unknown>>()
+      .then((j) => (j && typeof j === 'object' ? j : undefined))
+      .catch(() => undefined);
 
-    throw new RuntimeError(text || `Runtime responded ${res.status}`, res.status);
+    const text = typeof parsed?.error === 'string' ? parsed.error : '';
+
+    throw new RuntimeError(text || `Runtime responded ${res.status}`, res.status, parsed);
   }
 
   return (await res.json()) as T;

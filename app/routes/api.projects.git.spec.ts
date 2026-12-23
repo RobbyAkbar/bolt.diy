@@ -97,6 +97,12 @@ describe('/api/projects/:id/git', () => {
     runtime.mockRejectedValueOnce(new RuntimeError('x', 409));
     expect((await call('budi', 'POST', git, { op: 'commit' })).status).toBe(409);
 
+    runtime.mockRejectedValueOnce(new RuntimeError('Merge in progress', 409, { code: 'merging' }));
+
+    const merging = await call('budi', 'POST', git, { op: 'commit' });
+    expect(merging.status).toBe(409);
+    expect(await merging.json()).toEqual({ error: 'Merge in progress', code: 'merging' });
+
     runtime.mockRejectedValueOnce(new RuntimeError('secret internal trace', 500));
 
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
