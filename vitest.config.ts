@@ -43,6 +43,7 @@ const DOM_TESTS = [
   'app/components/workbench/requirements/RequirementsPanel.spec.tsx',
   'app/components/workbench/history/HistoryPanel.spec.tsx',
   'app/components/admin/git/GitHostsPage.spec.tsx',
+  'app/components/repos/ReposPage.spec.tsx',
   'app/components/admin/llm/LlmPolicyPage.spec.tsx',
   'app/components/admin/network/EgressPage.spec.tsx',
   'app/components/admin/rules/RulesPage.spec.tsx',

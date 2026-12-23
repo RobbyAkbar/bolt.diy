@@ -61,6 +61,9 @@ export const jsonInit = (method: string, body: unknown): RequestInit => ({
 
 export const listProjects = () => call<ProjectView[]>('/api/projects');
 
+export const createProject = (name: string, registeredRepoId?: string) =>
+  call<ProjectView>('/api/projects', jsonInit('POST', { name, ...(registeredRepoId ? { registeredRepoId } : {}) }));
+
 export const getProject = (id: string) => call<ProjectView>(projectPath(id));
 
 export async function archiveProject(id: string): Promise<void> {

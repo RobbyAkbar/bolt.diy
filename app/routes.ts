@@ -15,6 +15,7 @@ export default [
     ],
   },
   { file: 'routes/git.tsx', path: '/git' },
+  { file: 'routes/repos.tsx', path: '/repos' },
   { file: 'routes/starter.tsx', path: '/starter' },
   {
     file: 'routes/admin.tsx',
