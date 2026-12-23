@@ -77,6 +77,8 @@ describe('git operations on a real repository', () => {
       message: 'a.txt',
     });
 
+    expect(await status()).toMatchObject({ merging: true, conflicts: ['a.txt'] });
+
     write('a.txt', 'both\n');
     const done = (await run({ op: 'merge-continue', author: AUTHOR })) as any;
     expect(sh('rev-list', '--parents', '-n', '1', done.head).split(' ')).toHaveLength(3);

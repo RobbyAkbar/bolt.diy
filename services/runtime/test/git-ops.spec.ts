@@ -577,6 +577,40 @@ describe('branch and merge commands', () => {
   });
 });
 
+describe('merge-continue staging', () => {
+  const GREP = 'grep -lE ^(<<<<<<<|>>>>>>>)( |$) -- a.txt';
+  const merging = {
+    'rev-parse --git-dir': { out: '.git' },
+    'rev-parse -q --verify MERGE_HEAD': { out: SHA },
+    'diff --name-only --diff-filter=U': { out: 'a.txt\n' },
+    'rev-parse --verify --quiet HEAD': { out: SHA },
+  };
+
+  it('marker files are refused before anything is staged', async () => {
+    const { provider, subs } = fakeProvider({ ...merging, [GREP]: { out: 'a.txt\n' } });
+    const err = await runGit(provider, 'id', { op: 'merge-continue', author: AUTHOR }).catch((e) => e);
+    expect(err).toBeInstanceOf(GitStateError);
+    expect(err.code).toBe('unresolved');
+    expect(err.message).toBe('a.txt');
+    expect(subs().some((x) => x.startsWith('add') || x === ENSURE)).toBe(false);
+  });
+
+  it('stages through the exclude list, never a bare add', async () => {
+    const { provider, subs } = fakeProvider({
+      ...merging,
+      [GREP]: { code: 1 },
+      'diff --cached --quiet': { code: 1 },
+    });
+    await runGit(provider, 'id', { op: 'merge-continue', author: AUTHOR });
+    const s = subs();
+    expect(s.indexOf(ENSURE)).toBeGreaterThan(-1);
+    expect(s.indexOf(ENSURE)).toBeLessThan(s.indexOf('add -A'));
+    expect(s.indexOf('add -A')).toBeLessThan(s.indexOf('diff --cached --check'));
+    const check = (provider.exec.mock.calls as any[]).find((c) => c[1].includes('--check'))!;
+    expect(check[2].env).toEqual({ LC_ALL: 'C' });
+  });
+});
+
 describe('gitLock', () => {
   const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

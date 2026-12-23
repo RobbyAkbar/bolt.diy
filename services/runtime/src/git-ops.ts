@@ -224,7 +224,7 @@ export async function runGit(
   const deadline = Date.now() + deadlineMs;
 
   /** Runs one command; a non-zero exit is a result, output beyond 1 MiB or the deadline is an error. */
-  async function exec(argv: string[], stdin?: string): Promise<Run> {
+  async function exec(argv: string[], stdin?: string, env?: Record<string, string>): Promise<Run> {
     if (Date.now() >= deadline) {
       throw new Error('git timed out');
     }
@@ -232,7 +232,7 @@ export async function runGit(
     let timer: NodeJS.Timeout | undefined;
     const timedOut = new Promise<'timeout'>((r) => (timer = setTimeout(() => r('timeout'), deadline - Date.now())));
     const opened = await Promise.race([
-      provider.exec(id, argv, { cwd: WORKDIR, stdin: stdin !== undefined }),
+      provider.exec(id, argv, { cwd: WORKDIR, stdin: stdin !== undefined, ...(env ? { env } : {}) }),
       timedOut,
     ]).catch((error) => {
       clearTimeout(timer);
@@ -293,8 +293,8 @@ export async function runGit(
     return { code, out: Buffer.concat(chunks).toString('utf8').trim() };
   }
 
-  const git = async (args: string[]) => {
-    const r = await exec([...GIT, ...args]);
+  const git = async (args: string[], env?: Record<string, string>) => {
+    const r = await exec([...GIT, ...args], undefined, env);
 
     // A process inside the sandbox is using git.
     if (r.code !== 0 && r.out.includes('index.lock')) {
@@ -542,13 +542,23 @@ export async function runGit(
         fail('Tidak ada penggabungan yang sedang berjalan');
       }
 
-      const add = await git(['add', '-A']);
+      // Before anything is staged, so a refused continue keeps the conflict list.
+      const left = await unmerged();
+      const marked = left.length
+        ? await exec(['grep', '-lE', '^(<<<<<<<|>>>>>>>)( |$)', '--', ...left])
+        : { code: 1, out: '' };
 
-      if (add.code !== 0) {
-        throw failed('add', add);
+      if (marked.code > 1) {
+        throw failed('grep', marked);
       }
 
-      const check = await git(['diff', '--cached', '--check']);
+      if (marked.code === 0) {
+        throw new GitStateError('unresolved', marked.out.split('\n').filter(Boolean).slice(0, 5).join(', '));
+      }
+
+      await staged();
+
+      const check = await git(['diff', '--cached', '--check'], { LC_ALL: 'C' });
 
       if (check.out.includes('leftover conflict marker')) {
         const paths = new Set(
