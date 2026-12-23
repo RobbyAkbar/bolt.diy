@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { gitLock, runGit } from '../src/git-ops.js';
-import { localProvider } from './helpers.js';
+import { hasGit, localProvider } from './helpers.js';
 
 const AUTHOR = { name: 'Ana', email: 'ana@x' };
 let dir: string;
@@ -37,7 +37,7 @@ async function diverge() {
   sh('checkout', '-q', 'rakit/demo/1');
 }
 
-describe('git operations on a real repository', () => {
+describe.skipIf(!hasGit)('git operations on a real repository', () => {
   it('branch creates from origin/main, then only switches', async () => {
     const created = (await run({ op: 'branch', name: 'rakit/demo/1', base: 'main' })) as any;
     expect(created.branch).toBe('rakit/demo/1');

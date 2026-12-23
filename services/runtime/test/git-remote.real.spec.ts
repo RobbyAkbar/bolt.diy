@@ -6,9 +6,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { runGit } from '../src/git-ops.js';
 import { runRemote } from '../src/git-remote.js';
 import { startGitServer } from './git-http-server.js';
-import { localProvider } from './helpers.js';
+import { hasHttpBackend, localProvider } from './helpers.js';
 
-const backend = existsSync(join(execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), 'git-http-backend'));
 const TOKEN = 'glpat-s3cr3t-t0ken-for-spec';
 const AUTHOR = { name: 'Ana', email: 'ana@x' };
 const BRANCH = 'rakit/demo/1';
@@ -27,10 +26,7 @@ const savedPath = process.env.PATH;
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@x', ...args], { cwd, encoding: 'utf8' }).trim();
 const remoteOp = (request: any) =>
-  runRemote(localProvider(project, helperDir), 'id', request, {
-    projectDir: project,
-    relayDir: join(helperDir, 'relay'),
-  });
+  runRemote(localProvider(project, helperDir), 'id', request, { projectDir: project, relayDir: join(helperDir, 'relay') });
 const local = (request: Parameters<typeof runGit>[2]) => runGit(localProvider(project, helperDir), 'id', request);
 const clone = () => remoteOp({ op: 'clone', remote, base: 'main' });
 const fetchBase = () => remoteOp({ op: 'fetch', remote, base: 'main' });
@@ -145,7 +141,7 @@ const tokenOnDisk = (dir: string) =>
     }
   });
 
-describe.skipIf(!backend)('remote git through the relay, against git http-backend', { timeout: 30_000 }, () => {
+describe.skipIf(!hasHttpBackend)('remote git through the relay, against git http-backend', { timeout: 30_000 }, () => {
   it('clone checks out the base with a credential-free origin and no token on disk', async () => {
     const result = await clone();
     expect(result).toEqual({ op: 'clone', head: git(bare, 'rev-parse', 'main') });
@@ -164,9 +160,7 @@ describe.skipIf(!backend)('remote git through the relay, against git http-backen
     expect(await fetchBase()).toEqual({ op: 'fetch', updated: true, baseHead: theirs });
     expect(git(project, 'rev-parse', 'origin/main')).toBe(theirs);
     expect(existsSync(join(project, '.git', 'rakit-fetch.bundle'))).toBe(false);
-    expect(await local({ op: 'merge', base: 'main', author: AUTHOR, onConflict: 'abort' })).toMatchObject({
-      merged: true,
-    });
+    expect(await local({ op: 'merge', base: 'main', author: AUTHOR, onConflict: 'abort' })).toMatchObject({ merged: true });
     expect(readFileSync(join(project, 'b.txt'), 'utf8')).toBe('b.txt\n');
     expect(await fetchBase()).toEqual({ op: 'fetch', updated: false, baseHead: theirs });
     expect(tokenOnDisk(project)).toBe(false);

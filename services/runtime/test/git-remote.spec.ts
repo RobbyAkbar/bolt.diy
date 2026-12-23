@@ -10,21 +10,9 @@ const remote = { url: URL_, authHeader: HEADER };
 const P = '/home/project';
 const S_PREFIX = ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'safe.directory=/home/project'];
 const H_PREFIX = [
-  'git',
-  '-c',
-  'core.hooksPath=/dev/null',
-  '-c',
-  'credential.helper=',
-  '-c',
-  'protocol.allow=never',
-  '-c',
-  'protocol.file.allow=always',
-  '-c',
-  'protocol.http.allow=always',
-  '-c',
-  'protocol.https.allow=always',
-  '-c',
-  'gc.auto=0',
+  'git', '-c', 'core.hooksPath=/dev/null', '-c', 'credential.helper=', '-c', 'protocol.allow=never',
+  '-c', 'protocol.file.allow=always', '-c', 'protocol.http.allow=always', '-c', 'protocol.https.allow=always',
+  '-c', 'gc.auto=0',
 ];
 const H_ENV = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', HOME: '/tmp', GIT_TERMINAL_PROMPT: '0' };
 const T_ENV = {
@@ -93,9 +81,7 @@ function checkInvariants(calls: Call[], tokenKeys: string[]) {
     expect(c.argv.join(' ')).not.toContain('b2F1dGgyOnRvaw==');
   }
 
-  expect(calls.filter((c) => JSON.stringify(c.opts?.env ?? {}).includes('b2F1dGgyOnRvaw==')).map((c) => c.key)).toEqual(
-    tokenKeys,
-  );
+  expect(calls.filter((c) => JSON.stringify(c.opts?.env ?? {}).includes('b2F1dGgyOnRvaw==')).map((c) => c.key)).toEqual(tokenKeys);
 
   for (const c of calls.filter((c) => c.side === 'H')) {
     if (c.argv[0] === 'git') {
@@ -107,9 +93,7 @@ function checkInvariants(calls: Call[], tokenKeys: string[]) {
     expect(c.argv.some((a, i) => a === '-C' && c.argv[i + 1].startsWith(P))).toBe(false);
 
     if (c.argv.some((a) => a.includes(`${P}/.git`))) {
-      expect(c.key).toMatch(
-        /fetch --no-tags --update-shallow file:\/\/\/home\/project\/\.git |bundle create \/home\/project\/\.git\/rakit-fetch\.bundle /,
-      );
+      expect(c.key).toMatch(/fetch --no-tags --update-shallow file:\/\/\/home\/project\/\.git |bundle create \/home\/project\/\.git\/rakit-fetch\.bundle /);
     }
   }
 
@@ -138,16 +122,8 @@ describe('parseGitRequest for remote operations', () => {
   });
 
   it('accepts the three operations', () => {
-    expect(parseGitRequest({ op: 'clone', remote, base: 'main', extra: 1 })).toEqual({
-      op: 'clone',
-      remote,
-      base: 'main',
-    });
-    expect(parseGitRequest({ op: 'fetch', remote: { ...remote, x: 1 }, base: 'main' })).toEqual({
-      op: 'fetch',
-      remote,
-      base: 'main',
-    });
+    expect(parseGitRequest({ op: 'clone', remote, base: 'main', extra: 1 })).toEqual({ op: 'clone', remote, base: 'main' });
+    expect(parseGitRequest({ op: 'fetch', remote: { ...remote, x: 1 }, base: 'main' })).toEqual({ op: 'fetch', remote, base: 'main' });
     expect(parseGitRequest(push)).toEqual(push);
   });
 });
@@ -166,10 +142,7 @@ describe('runRemote clone', () => {
   const clone = { op: 'clone' as const, remote, base: 'main' };
 
   it('follows the procedure, the token only in the clone exec', async () => {
-    const { provider, calls, keys, remove } = fake({
-      'S: rev-parse HEAD': { out: SHA },
-      [`S: ls -A ${P}`]: { out: '.rakit' },
-    });
+    const { provider, calls, keys, remove } = fake({ 'S: rev-parse HEAD': { out: SHA }, [`S: ls -A ${P}`]: { out: '.rakit' } });
     expect(await runRemote(provider, 'id', clone)).toEqual({ op: 'clone', head: SHA });
     expect(keys()).toEqual([
       `S: ls -A ${P}`,
@@ -264,9 +237,7 @@ describe('runRemote fetch', () => {
     const { provider, calls, keys } = fake({ [OLD_KEY]: { code: 1 }, [NEW_KEY]: { out: SHA } });
     expect(await runRemote(provider, 'id', fetch)).toEqual({ op: 'fetch', updated: true, baseHead: SHA });
     expect(keys()).not.toContain(FROM_PROJECT);
-    expect(keys()).toContain(
-      `H: -C /tmp/relay/repo bundle create ${P}/.git/rakit-fetch.bundle refs/remotes/origin/main`,
-    );
+    expect(keys()).toContain(`H: -C /tmp/relay/repo bundle create ${P}/.git/rakit-fetch.bundle refs/remotes/origin/main`);
     checkInvariants(calls, [FETCH_T]);
   });
 
@@ -278,11 +249,7 @@ describe('runRemote fetch', () => {
   });
 
   it('removes the bundle when the sandbox fetch fails', async () => {
-    const { provider, keys } = fake({
-      [OLD_KEY]: { out: OLD },
-      [NEW_KEY]: { out: SHA },
-      [SANDBOX_FETCH]: { code: 1, out: 'bad' },
-    });
+    const { provider, keys } = fake({ [OLD_KEY]: { out: OLD }, [NEW_KEY]: { out: SHA }, [SANDBOX_FETCH]: { code: 1, out: 'bad' } });
     await expect(runRemote(provider, 'id', fetch)).rejects.toThrow(/fetch/);
     expect(keys().at(-1)).toBe('S: rm -f .git/rakit-fetch.bundle');
   });
@@ -360,25 +327,19 @@ describe('runRemote push', () => {
   // Base rakit/demo/1: `main` is no work branch, `rakit/demo/1` is the base itself.
   it.each([['main'], ['rakit/demo/1']])('runRemote itself refuses to push to %s', async (branch) => {
     const { provider, calls } = fake(pushScript());
-    await expect(runRemote(provider, 'id', { ...push, base: 'rakit/demo/1', branch })).rejects.toThrow(
-      'branch is invalid',
-    );
+    await expect(runRemote(provider, 'id', { ...push, base: 'rakit/demo/1', branch })).rejects.toThrow('branch is invalid');
     expect(calls).toEqual([]);
   });
 
   it('a rejected push is rejected', async () => {
     const { provider } = fake(
-      pushScript({
-        [PUSH_T]: { code: 1, out: ` ! [rejected]        ${SHA} -> rakit/demo/1 (fetch first)\nerror: failed to push` },
-      }),
+      pushScript({ [PUSH_T]: { code: 1, out: ` ! [rejected]        ${SHA} -> rakit/demo/1 (fetch first)\nerror: failed to push` } }),
     );
     await expect(runRemote(provider, 'id', push)).rejects.toMatchObject({ code: 'rejected' });
   });
 
   it('a missing base on the remote is no-base', async () => {
-    const { provider, keys } = fake(
-      pushScript({ [TRUTH_T]: { code: 128, out: "fatal: couldn't find remote ref main" } }),
-    );
+    const { provider, keys } = fake(pushScript({ [TRUTH_T]: { code: 128, out: "fatal: couldn't find remote ref main" } }));
     await expect(runRemote(provider, 'id', push)).rejects.toMatchObject({ code: 'no-base' });
     expect(keys()).not.toContain(PUSH_T);
   });

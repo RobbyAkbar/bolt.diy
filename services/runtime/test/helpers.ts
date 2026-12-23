@@ -1,7 +1,8 @@
 import Docker from 'dockerode';
 import { DockerProvider } from '../src/docker-provider.js';
-import { spawn } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ExecOptions } from '../src/provider.js';
 import { it } from 'vitest';
 
@@ -59,6 +60,11 @@ export async function buildSandboxImage() {
     throw new Error(failure.error);
   }
 }
+
+/** Real-git specs skip on a host without git (the runtime image has none). */
+export const hasGit = spawnSync('git', ['--version']).status === 0;
+export const hasHttpBackend =
+  hasGit && existsSync(join(spawnSync('git', ['--exec-path'], { encoding: 'utf8' }).stdout.trim(), 'git-http-backend'));
 
 export const until = async (check: () => boolean, ms = 10_000) => {
   const start = Date.now();
