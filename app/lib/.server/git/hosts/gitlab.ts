@@ -1,0 +1,148 @@
+import { GitHostError, type GitHostClient, type HostNamespace, type HostPullRequest, type HostRepo } from './types';
+
+const MAX_FILE_BYTES = 1024 * 1024;
+const PR_STATE = { opened: 'open', locked: 'open', merged: 'merged', closed: 'closed' } as const;
+
+type GlProject = {
+  path_with_namespace: string;
+  name: string;
+  default_branch: string | null;
+  empty_repo: boolean;
+  web_url: string;
+};
+type GlMergeRequest = { iid: number; web_url: string; state: keyof typeof PR_STATE; title: string };
+
+const toRepo = (p: GlProject): HostRepo => ({
+  path: p.path_with_namespace,
+  name: p.name,
+  defaultBranch: p.default_branch,
+  empty: p.empty_repo,
+  webUrl: p.web_url,
+});
+
+const toPullRequest = (m: GlMergeRequest): HostPullRequest => ({
+  id: String(m.iid),
+  url: m.web_url,
+  state: PR_STATE[m.state] ?? 'open',
+  title: m.title,
+});
+
+export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fetch): GitHostClient {
+  const root = baseUrl.replace(/\/+$/, '');
+  const project = (path: string) => `/projects/${encodeURIComponent(path)}`;
+
+  // Messages carry the HTTP status only: never the token, never the response body.
+  async function send(path: string, init: RequestInit = {}): Promise<Response> {
+    let res: Response;
+
+    try {
+      res = await doFetch(`${root}/api/v4${path}`, {
+        ...init,
+        headers: { 'PRIVATE-TOKEN': token, ...init.headers },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch {
+      throw new GitHostError('Git host is unreachable', 'unreachable');
+    }
+
+    // a Worker's fetch answers a manual redirect with an opaque status 0
+    if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+      throw new GitHostError(`Git host redirected (HTTP ${res.status})`, 'unreachable');
+    }
+
+    return res;
+  }
+
+  /** Returns null on 404 when `nullOn404`, otherwise maps every non-2xx status to a GitHostError. */
+  async function request(path: string, init?: RequestInit, nullOn404 = true): Promise<Response | null> {
+    const res = await send(path, init);
+
+    if (res.ok) {
+      return res;
+    }
+
+    if (res.status === 404 && nullOn404) {
+      return null;
+    }
+
+    const message = `Git host answered HTTP ${res.status}`;
+
+    if (res.status === 401 || res.status === 403) {
+      throw new GitHostError(message, 'auth');
+    }
+
+    throw new GitHostError(message, res.status === 404 ? 'not-found' : res.status === 409 ? 'conflict' : 'failed');
+  }
+
+  return {
+    async listRepos(q) {
+      const res = await request(
+        `/projects?search=${encodeURIComponent(q)}&simple=true&per_page=50&order_by=last_activity_at&min_access_level=30`,
+      );
+
+      return ((await res!.json()) as GlProject[]).map(toRepo);
+    },
+
+    async getRepo(path) {
+      const res = await request(project(path));
+
+      return res && toRepo((await res.json()) as GlProject);
+    },
+
+    async listNamespaces() {
+      const res = await request('/namespaces?per_page=100');
+      const rows = (await res!.json()) as { full_path: string; name: string; kind: HostNamespace['kind'] }[];
+
+      return rows.map((n) => ({ path: n.full_path, name: n.name, kind: n.kind }));
+    },
+
+    async readFile(path, ref, file) {
+      const res = await request(
+        `${project(path)}/repository/files/${encodeURIComponent(file)}/raw?ref=${encodeURIComponent(ref)}`,
+      );
+
+      if (!res) {
+        return null;
+      }
+
+      const bytes = await res.arrayBuffer();
+
+      if (bytes.byteLength > MAX_FILE_BYTES) {
+        throw new GitHostError('File is larger than 1 MiB', 'failed');
+      }
+
+      return new TextDecoder().decode(bytes);
+    },
+
+    cloneUrl: (path) => `${root}/${path}.git`,
+
+    authHeader: () => `Authorization: Basic ${btoa(`oauth2:${token}`)}`,
+
+    async createPullRequest(path, input) {
+      const res = await request(
+        `${project(path)}/merge_requests`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            source_branch: input.source,
+            target_branch: input.target,
+            title: input.title,
+            description: input.body,
+            remove_source_branch: false,
+          }),
+        },
+        false,
+      );
+
+      return toPullRequest((await res!.json()) as GlMergeRequest);
+    },
+
+    async getPullRequest(path, id) {
+      const res = await request(`${project(path)}/merge_requests/${encodeURIComponent(id)}`);
+
+      return res && toPullRequest((await res.json()) as GlMergeRequest);
+    },
+  };
+}
