@@ -7,6 +7,8 @@ const AUTHOR = { name: 'Ana', email: 'ana@x' };
 const PREFIX = ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'safe.directory=/home/project'];
 const ENSURE =
   "sh -c mkdir -p .git/info && { grep -qxF '# rakit defaults' .git/info/exclude 2>/dev/null || cat >> .git/info/exclude; }";
+const ENSURE_SECRETS =
+  "sh -c mkdir -p .git/info && { grep -qxF '# rakit secrets' .git/info/exclude 2>/dev/null || cat >> .git/info/exclude; }";
 const NESTED = (path: string) =>
   `Folder "${path}" punya repositori git sendiri, jadi isinya tidak bisa disimpan sebagai versi. Hapus folder .git di dalamnya, lalu simpan lagi.`;
 
@@ -159,7 +161,7 @@ describe('runGit', () => {
     expect(result).toEqual({ op: 'commit', committed: true, head: SHA });
 
     const s = subs().filter((x) => !x.startsWith('rev-parse'));
-    expect(s.slice(0, 3)).toEqual(['init -b main', ENSURE, 'add -A']);
+    expect(s.slice(0, 4)).toEqual(['init -b main', ENSURE, ENSURE_SECRETS, 'add -A']);
 
     const ensure = (provider.exec.mock.calls as any[]).find((c) => c[1].join(' ') === ENSURE)!;
     expect(ensure[2]).toEqual({ cwd: '/home/project', stdin: true });
@@ -206,6 +208,7 @@ describe('runGit', () => {
     expect(lines[0]).toBe('# rakit defaults');
     expect(lines).toContain('node_modules/');
     expect(lines).not.toContain('bin/');
+    expect(lines.slice(lines.indexOf('# rakit secrets'))).toEqual(['# rakit secrets', '.env', '.env.*', '!.env.example']);
   });
 
   it('commits pass the gc settings right after the prefix', async () => {

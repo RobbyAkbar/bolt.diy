@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -137,6 +137,19 @@ describe('git operations on a real repository', () => {
     const aborted = (await run({ op: 'merge-abort' })) as any;
     expect(aborted.head).toBe(sh('rev-parse', 'HEAD'));
     expect(await status()).toMatchObject({ merging: false, dirty: false });
+  });
+
+  it('commits keep .env files out but .env.example in, and append the secrets block once, also to an older repository', async () => {
+    // An exclude file from before the secrets block existed.
+    writeFileSync(join(dir, '.git/info/exclude'), '# rakit defaults\nnode_modules/\n');
+    write('.env', 'K=1\n');
+    write('.env.local', 'K=2\n');
+    write('.env.example', 'K=\n');
+    await commit('env');
+    await commit('again');
+
+    expect(sh('ls-files').split('\n')).toEqual(['.env.example', 'a.txt']);
+    expect(readFileSync(join(dir, '.git/info/exclude'), 'utf8').split('\n').filter((l) => l === '# rakit secrets')).toHaveLength(1);
   });
 
   it('an up-to-date merge is merged:true', async () => {

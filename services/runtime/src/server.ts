@@ -9,6 +9,7 @@ import { DeployRequestError, createDeployService, type DeployService } from './d
 import { DeployTarget } from './deploy-target.js';
 import { DockerProvider } from './docker-provider.js';
 import { GitRequestError, GitStateError, gitLock, parseGitRequest, runGit } from './git-ops.js';
+import { GitRemoteError, runRemote } from './git-remote.js';
 import { mirrorEnv, proxyEnv, sandboxDns } from './egress-env.js';
 import { allows, createAuthorize, MAX_RECHECK_FAILURES, type Authorize, type Grant } from './authorize.js';
 import { CapacityError, NotFoundError, SandboxManager } from './manager.js';
@@ -243,7 +244,7 @@ function send(res: http.ServerResponse, status: number, payload?: unknown) {
 export function createServer(
   manager: Manager,
   opsFor: (id: string) => SandboxOps,
-  provider: Pick<SandboxProvider, 'exec' | 'connect'>,
+  provider: Pick<SandboxProvider, 'exec' | 'connect' | 'helper'>,
   limits: ServerLimits = DEFAULT_LIMITS,
   options: ServerOptions,
 ) {
@@ -647,6 +648,7 @@ export function createServer(
       throw new HttpError(409, 'Sandbox is not running');
     }
 
+    // The body of clone/fetch/push carries the auth header: it is never logged, and runRemote's errors are scrubbed.
     let request;
 
     try {
@@ -658,11 +660,18 @@ export function createServer(
     manager.touch(match[1]);
 
     try {
-      const run = () => runGit(provider, match[1], request);
+      const run = () =>
+        request.op === 'clone' || request.op === 'fetch' || request.op === 'push'
+          ? runRemote(provider, match[1], request)
+          : runGit(provider, match[1], request);
       const readOnly = request.op === 'status' || request.op === 'log' || request.op === 'show';
 
       return send(res, 200, await (readOnly ? run() : gitLock(match[1], run)));
     } catch (error) {
+      if (error instanceof GitRemoteError) {
+        return send(res, 409, { error: error.message, code: error.code, ...(error.findings ? { findings: error.findings } : {}) });
+      }
+
       if (error instanceof GitStateError) {
         throw new HttpError(409, error.message, error.code);
       }

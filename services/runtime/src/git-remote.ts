@@ -1,0 +1,258 @@
+import {
+  type GitRemote, type GitResult, GitStateError, type RemoteRequest, type Run, WORK_BRANCH, execUntil, failed, shaLine,
+} from './git-ops.js';
+import type { HelperSession, SandboxProvider } from './provider.js';
+
+/** HTTP 409 `{ error, code, findings? }`. */
+export class GitRemoteError extends Error {
+  constructor(
+    readonly code: 'auth' | 'unreachable' | 'rejected' | 'not-empty' | 'secrets' | 'no-base',
+    message: string,
+    readonly findings?: { rule: string; file: string; commit: string }[],
+  ) {
+    super(message);
+  }
+}
+
+/** Wall-clock budget of one runRemote call, all of its commands together. */
+export const REMOTE_DEADLINE_MS = 300_000;
+
+const WORKDIR = '/home/project';
+const SANDBOX_GIT = ['git', '-c', 'core.hooksPath=/dev/null', '-c', `safe.directory=${WORKDIR}`];
+const HELPER_GIT = [
+  'git', '-c', 'core.hooksPath=/dev/null', '-c', 'credential.helper=', '-c', 'protocol.allow=never',
+  '-c', 'protocol.file.allow=always', '-c', 'protocol.http.allow=always', '-c', 'protocol.https.allow=always',
+  '-c', 'gc.auto=0',
+];
+const HELPER_ENV = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', HOME: '/tmp', GIT_TERMINAL_PROMPT: '0' };
+const UNREACHABLE = 'Host Git tidak terjangkau dari jaringan sandbox. Periksa RAKIT_EGRESS_ALLOW.';
+
+/** The header, its value and its credential part (for Basic also the decoded pair and password) → '***'. */
+export function scrub(text: string, remote: GitRemote): string {
+  const value = remote.authHeader.slice('Authorization: '.length);
+  const credential = value.slice(value.indexOf(' ') + 1).trim();
+  const secrets = [remote.authHeader, value, credential];
+
+  if (/^basic /i.test(value)) {
+    const pair = Buffer.from(credential, 'base64').toString('utf8');
+    secrets.push(pair, pair.slice(pair.indexOf(':') + 1));
+  }
+
+  return secrets
+    .filter((s) => s.length >= 4)
+    .sort((a, b) => b.length - a.length)
+    .reduce((out, s) => out.replaceAll(s, '***'), text);
+}
+
+/** A failed token-carrying command, classified by its scrubbed output; `auth` first, git says `unable to access` for both. */
+function remoteFailure(what: string, r: Run, remote: GitRemote) {
+  const out = scrub(r.out, remote);
+
+  if (/Authentication failed|HTTP 401|HTTP 403|could not read Username/.test(out)) {
+    return new GitRemoteError('auth', 'Server Git menolak token. Periksa token Git.');
+  }
+
+  if (/Could not resolve host|Failed to connect|Connection timed out|SSL certificate problem|unable to access/.test(out)) {
+    return new GitRemoteError('unreachable', UNREACHABLE);
+  }
+
+  if (/! \[rejected\]|\[remote rejected\]|non-fast-forward|protected branch/.test(out)) {
+    return new GitRemoteError('rejected', 'Server Git menolak push: cabang di server sudah berubah atau dilindungi.');
+  }
+
+  if (out.includes("couldn't find remote ref")) {
+    return new GitRemoteError('no-base', 'Cabang dasar tidak ada di server Git');
+  }
+
+  return failed(what, { code: r.code, out });
+}
+
+/**
+ * Clone, fetch or push with the token, in a helper container that works in its own relay repository: the git
+ * process holding the token never opens the sandbox's `.git`, which the sandbox (untrusted) controls.
+ */
+export async function runRemote(
+  provider: Pick<SandboxProvider, 'exec' | 'helper'>,
+  id: string,
+  request: RemoteRequest,
+  { deadlineMs = REMOTE_DEADLINE_MS, projectDir = WORKDIR, relayDir = '/tmp/relay' } = {},
+): Promise<GitResult> {
+  const helper = await provider.helper(id);
+
+  try {
+    return await steps(provider, id, helper, request, Date.now() + deadlineMs, projectDir, relayDir);
+  } catch (error) {
+    if (error instanceof GitRemoteError || error instanceof GitStateError) {
+      throw error;
+    }
+
+    // A fresh error: nothing but the scrubbed message leaves, whatever else the original carried.
+    throw new Error(scrub(error instanceof Error ? error.message : String(error), request.remote));
+  } finally {
+    await helper.remove();
+  }
+}
+
+async function steps(
+  provider: Pick<SandboxProvider, 'exec'>,
+  id: string,
+  helper: HelperSession,
+  request: RemoteRequest,
+  deadline: number,
+  project: string,
+  scratch: string,
+): Promise<GitResult> {
+  const { remote, base } = request;
+  const relay = `${scratch}/repo`;
+  const origin = new URL(remote.url);
+  const tokenEnv = {
+    GIT_CONFIG_COUNT: '2',
+    GIT_CONFIG_KEY_0: `http.${origin.protocol}//${origin.host}/.extraHeader`,
+    GIT_CONFIG_VALUE_0: remote.authHeader,
+    GIT_CONFIG_KEY_1: 'http.followRedirects',
+    GIT_CONFIG_VALUE_1: 'false',
+  };
+
+  const sandbox = (argv: string[]) => execUntil((a, o) => provider.exec(id, a, o), deadline, argv, undefined, { cwd: project });
+  const sgit = (args: string[]) => sandbox([...SANDBOX_GIT, ...args]);
+  // cwd `/`: never the project directory, so no helper git discovers the sandbox's repository.
+  const h = (argv: string[], env = {}) =>
+    execUntil((a, o) => helper.exec(a, o), deadline, argv, undefined, { cwd: '/', env: { ...HELPER_ENV, ...env } });
+  const hgit = (args: string[]) => h([...HELPER_GIT, ...args]);
+  const ok = async (what: string, run: Promise<Run>) => {
+    const r = await run;
+
+    if (r.code !== 0) {
+      throw failed(what, { code: r.code, out: scrub(r.out, remote) });
+    }
+
+    return r;
+  };
+  const sha = async (what: string, run: Promise<Run>) => {
+    const line = shaLine(await ok(what, run));
+
+    if (!line) {
+      throw new Error(`git ${what} gave no sha`);
+    }
+
+    return line;
+  };
+  /** `[T]`: the only execs whose environment carries the header. */
+  const withToken = async (what: string, args: string[]) => {
+    const r = await h([...HELPER_GIT, ...args], tokenEnv);
+
+    if (r.code !== 0) {
+      throw remoteFailure(what, r, remote);
+    }
+  };
+
+  switch (request.op) {
+    case 'clone': {
+      const entries = await ok('ls', sandbox(['ls', '-A', project]));
+
+      if (entries.out.split('\n').some((name) => name && name !== '.rakit')) {
+        throw new GitRemoteError('not-empty', 'Folder proyek sudah berisi file, jadi repositori tidak bisa diambil ke dalamnya.');
+      }
+
+      const clone = `${scratch}/clone`;
+      await withToken('clone', [
+        'clone', '--no-checkout', '--no-tags', '--depth', '50', '--single-branch', '--branch', base, remote.url, clone,
+      ]);
+      await ok('checkout', hgit(['-C', clone, 'checkout', base]));
+      // A plain copy: .git/config holds `remote.origin.url = <url>` and no credentials.
+      await ok('copy', h(['cp', '-a', `${clone}/.`, `${project}/`]));
+
+      return { op: 'clone', head: await sha('rev-parse', sgit(['rev-parse', 'HEAD'])) };
+    }
+
+    case 'fetch': {
+      const ref = `refs/remotes/origin/${base}`;
+      const found = await sgit(['rev-parse', '-q', '--verify', ref]);
+      const old = found.code === 0 ? await sha('rev-parse', Promise.resolve(found)) : null;
+
+      await ok('init', hgit(['init', '--bare', relay]));
+
+      if (old) {
+        await ok('fetch', hgit([
+          '-C', relay, 'fetch', '--no-tags', '--update-shallow', `file://${project}/.git`,
+          '+refs/remotes/origin/*:refs/remotes/origin/*',
+        ]));
+      }
+
+      await withToken('fetch', ['-C', relay, 'fetch', '--no-tags', remote.url, `+refs/heads/${base}:${ref}`]);
+
+      const next = await sha('rev-parse', hgit(['-C', relay, 'rev-parse', '--verify', ref]));
+
+      if (next === old) {
+        return { op: 'fetch', updated: false, baseHead: next };
+      }
+
+      const bundle = '.git/rakit-fetch.bundle';
+      await ok('bundle', hgit(['-C', relay, 'bundle', 'create', `${project}/${bundle}`, ref, ...(old ? [`^${old}`] : [])]));
+
+      try {
+        await ok('fetch', sgit(['fetch', bundle, `+${ref}:${ref}`]));
+      } finally {
+        await sandbox(['rm', '-f', bundle]).catch(() => undefined);
+      }
+
+      return { op: 'fetch', updated: true, baseHead: next };
+    }
+
+    case 'push': {
+      // Also checked by parseGitRequest; repeated here so no caller can push to the base or a foreign branch.
+      if (!WORK_BRANCH.test(request.branch) || request.branch === base) {
+        throw new Error('branch is invalid');
+      }
+
+      if ((await sgit(['rev-parse', '-q', '--verify', 'MERGE_HEAD'])).code === 0) {
+        throw new GitStateError('merging', 'Penggabungan belum selesai');
+      }
+
+      // A planted fsmonitor would print into the output and read as a dirty tree.
+      if ((await ok('status', sgit(['-c', 'core.fsmonitor=false', 'status', '--porcelain']))).out !== '') {
+        throw new GitStateError('dirty', 'Ada perubahan yang belum disimpan');
+      }
+
+      const head = await sha('rev-parse', sgit(['rev-parse', 'HEAD']));
+
+      await ok('init', hgit(['init', '--bare', relay]));
+      await ok('fetch', hgit(['-C', relay, 'fetch', '--no-tags', '--update-shallow', `file://${project}/.git`, 'HEAD']));
+
+      if ((await sha('rev-parse', hgit(['-C', relay, 'rev-parse', 'FETCH_HEAD']))) !== head) {
+        throw new Error('The project changed while it was being pushed; try again');
+      }
+
+      // The remote's own base, not the sandbox's claim about it.
+      await withToken('fetch', ['-C', relay, 'fetch', '--no-tags', remote.url, `+refs/heads/${base}:refs/truth/base`]);
+
+      const report = `${scratch}/leaks.json`;
+      const scan = await h([
+        'gitleaks', 'git', '--no-banner', '--redact', '--exit-code', '3', '--report-format', 'json',
+        '--report-path', report, `--log-opts=refs/truth/base..${head}`, relay,
+      ]);
+
+      if (scan.code === 3) {
+        const leaks = JSON.parse((await ok('cat', h(['cat', report]))).out) as { RuleID: string; File: string; Commit: string }[];
+
+        throw new GitRemoteError(
+          'secrets',
+          'Ada rahasia (token, kunci, kata sandi) dalam perubahan, jadi tidak dikirim ke server Git.',
+          leaks.slice(0, 20).map((l) => ({
+            rule: String(l.RuleID),
+            file: scrub(String(l.File), remote),
+            commit: String(l.Commit).slice(0, 7),
+          })),
+        );
+      }
+
+      if (scan.code !== 0) {
+        throw failed('secret scan', { code: scan.code, out: scrub(scan.out, remote) });
+      }
+
+      await withToken('push', ['-C', relay, 'push', remote.url, `${head}:refs/heads/${request.branch}`]);
+
+      return { op: 'push', head };
+    }
+  }
+}

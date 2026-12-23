@@ -153,6 +153,18 @@ describe('DockerProvider.helper (fake docker)', () => {
     expect(created[0].Labels).not.toHaveProperty('bolt.id');
   });
 
+  it('destroy force-removes a left-behind helper before the volume, and ignores a missing one', async () => {
+    containers.add('bolt-sb-abc');
+    containers.add('bolt-sb-abc-git');
+    volumes.add('bolt-sb-abc-home');
+    await new DockerProvider('/x').destroy('abc', { removeVolume: true });
+
+    expect(removed).toEqual(['bolt-sb-abc', 'bolt-sb-abc-git']);
+    expect(containers.has('bolt-sb-abc-git')).toBe(false);
+    expect(volumes.has('bolt-sb-abc-home')).toBe(false);
+    await expect(new DockerProvider('/x').destroy('abc', { removeVolume: true })).resolves.toBeUndefined();
+  });
+
   it('remove() swallows a 404', async () => {
     containers.add('bolt-sb-abc');
     const helper = await new DockerProvider('/x').helper('abc');

@@ -1,6 +1,7 @@
-import type { SandboxProvider } from './provider.js';
+import type { ExecOptions, ExecSession, SandboxProvider } from './provider.js';
 
 export type GitAuthor = { name: string; email: string };
+export type GitRemote = { url: string; authHeader: string };
 export type GitRequest =
   | { op: 'status' }
   | { op: 'log'; limit?: number }
@@ -10,7 +11,11 @@ export type GitRequest =
   | { op: 'branch'; name: string; base: string }
   | { op: 'merge'; base: string; author: GitAuthor; onConflict: 'abort' | 'keep' }
   | { op: 'merge-continue'; author: GitAuthor }
-  | { op: 'merge-abort' };
+  | { op: 'merge-abort' }
+  | { op: 'clone'; remote: GitRemote; base: string }
+  | { op: 'fetch'; remote: GitRemote; base: string }
+  | { op: 'push'; remote: GitRemote; base: string; branch: string };
+export type RemoteRequest = Extract<GitRequest, { op: 'clone' | 'fetch' | 'push' }>;
 export type GitCommit = { sha: string; subject: string; authorName: string; at: string };
 export type GitResult =
   | {
@@ -29,7 +34,10 @@ export type GitResult =
   | { op: 'branch'; branch: string; head: string }
   | { op: 'merge'; merged: boolean; conflicts: string[]; head: string }
   | { op: 'merge-continue'; head: string }
-  | { op: 'merge-abort'; head: string };
+  | { op: 'merge-abort'; head: string }
+  | { op: 'clone'; head: string }
+  | { op: 'fetch'; updated: boolean; baseHead: string }
+  | { op: 'push'; head: string };
 
 /** An invalid request or an unknown sha: the caller's fault (HTTP 400). */
 export class GitRequestError extends Error {}
@@ -105,8 +113,10 @@ const DEFAULT_EXCLUDES = [
   'obj/',
   '.rakit/cache/',
 ];
-// Appends the default list once; a repository made before the marker existed gets it on its next commit.
-const ENSURE_EXCLUDES = `mkdir -p .git/info && { grep -qxF '${EXCLUDE_MARKER}' .git/info/exclude 2>/dev/null || cat >> .git/info/exclude; }`;
+const SECRET_EXCLUDES = ['# rakit secrets', '.env', '.env.*', '!.env.example'];
+// Appends a list once, keyed by its first line; a repository made before the marker existed gets it on its next commit.
+const ensureExcludes = (marker: string) =>
+  `mkdir -p .git/info && { grep -qxF '${marker}' .git/info/exclude 2>/dev/null || cat >> .git/info/exclude; }`;
 const SHA = /^[0-9a-f]{7,40}$/;
 const FULL_SHA = /^[0-9a-f]{40}$/;
 // eslint-disable-next-line no-control-regex
@@ -116,14 +126,14 @@ const fail = (message: string): never => {
   throw new GitRequestError(message);
 };
 
-type Run = { code: number; out: string };
+export type Run = { code: number; out: string };
 
 /** A short, single-line error: git output can be long and is logged, so only its first line goes in. */
-const failed = (what: string, r: Run) =>
+export const failed = (what: string, r: Run) =>
   new Error(`git ${what} failed (exit ${r.code}): ${r.out.split('\n')[0].replace(CONTROL, '').slice(0, 200)}`);
 
 /** rev-parse output with stderr merged in: the sha is the last line, and only a full sha counts. */
-const shaLine = (r: Run) => {
+export const shaLine = (r: Run) => {
   const last = r.code === 0 ? r.out.split('\n').at(-1)!.trim() : '';
 
   return FULL_SHA.test(last) ? last : null;
@@ -147,6 +157,35 @@ const clean = (value: unknown, max: number, what: string, { strip = '' } = {}) =
   return text && text.length <= max && !(strip && text.startsWith('-')) ? text : fail(`${what} is invalid`);
 };
 
+const remoteOf = (value: any): GitRemote => {
+  const url = value?.url;
+  const header = value?.authHeader;
+
+  // Whitespace and control characters are checked on the raw string: URL parsing would percent-encode them.
+  // eslint-disable-next-line no-control-regex
+  if (typeof url !== 'string' || url.length > 2048 || /[\s\u0000-\u001f\u007f]/.test(url) || !/^https?:\/\//.test(url)) {
+    fail('remote url is invalid');
+  }
+
+  let parsed: URL | undefined;
+
+  try {
+    parsed = new URL(url);
+  } catch {
+    fail('remote url is invalid');
+  }
+
+  if (parsed!.username || parsed!.password) {
+    fail('remote url must not carry credentials');
+  }
+
+  if (typeof header !== 'string' || !/^Authorization: [\x21-\x7e][\x20-\x7e]{0,4000}$/.test(header)) {
+    fail('remote authHeader is invalid');
+  }
+
+  return { url, authHeader: header };
+};
+
 const author = (value: any): GitAuthor =>
   value && typeof value === 'object'
     ? { name: clean(value.name, 100, 'author name', { strip: '<>' }),
@@ -158,6 +197,82 @@ const shaOf = (value: unknown) => {
 
   return SHA.test(sha) ? sha : fail('sha is invalid');
 };
+
+/** Runs one command; a non-zero exit is a result, output beyond 1 MiB or the deadline is an error. */
+export async function execUntil(
+  open: (argv: string[], opts: ExecOptions) => Promise<ExecSession>,
+  deadline: number,
+  argv: string[],
+  stdin?: string,
+  opts: ExecOptions = {},
+): Promise<Run> {
+  if (Date.now() >= deadline) {
+    throw new Error('git timed out');
+  }
+
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<'timeout'>((r) => (timer = setTimeout(() => r('timeout'), deadline - Date.now())));
+  const opened = await Promise.race([
+    open(argv, { ...opts, stdin: stdin !== undefined }),
+    timedOut,
+  ]).catch((error) => {
+    clearTimeout(timer);
+    throw error;
+  });
+
+  if (opened === 'timeout') {
+    throw new Error('git timed out');
+  }
+
+  const session = opened;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  let killed = false;
+  const stop = () => {
+    if (!killed) {
+      killed = true;
+      session.kill().catch(() => undefined);
+    }
+  };
+  let overflow!: (error: Error) => void;
+  const tooBig = new Promise<never>((_, reject) => (overflow = reject));
+  session.onData((chunk) => {
+    size += chunk.length;
+
+    if (size > MAX_OUTPUT) {
+      overflow(new Error(`git output is larger than ${MAX_OUTPUT} bytes`));
+      stop();
+    } else {
+      chunks.push(chunk);
+    }
+  });
+
+  if (stdin !== undefined) {
+    session.write(stdin);
+    session.end();
+  }
+
+  tooBig.catch(() => undefined);
+
+  let code: number | 'timeout';
+
+  try {
+    code = await Promise.race([session.exit, tooBig, timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (code === 'timeout') {
+    stop();
+    throw new Error('git timed out');
+  }
+
+  if (size > MAX_OUTPUT) {
+    throw new Error(`git output is larger than ${MAX_OUTPUT} bytes`);
+  }
+
+  return { code, out: Buffer.concat(chunks).toString('utf8').trim() };
+}
 
 export function parseGitRequest(body: unknown): GitRequest {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
@@ -210,6 +325,25 @@ export function parseGitRequest(body: unknown): GitRequest {
       return { op: 'merge-continue', author: author(b.author) };
     case 'merge-abort':
       return { op: 'merge-abort' };
+    case 'clone':
+    case 'fetch':
+    case 'push': {
+      const remote = remoteOf(b.remote);
+
+      if (!isBaseBranch(b.base)) {
+        fail('base is invalid');
+      }
+
+      if (b.op !== 'push') {
+        return { op: b.op as 'clone' | 'fetch', remote, base: b.base as string };
+      }
+
+      if (typeof b.branch !== 'string' || !WORK_BRANCH.test(b.branch) || b.branch === b.base) {
+        fail('branch is invalid');
+      }
+
+      return { op: 'push', remote, base: b.base as string, branch: b.branch as string };
+    }
     default:
       return fail('unknown op');
   }
@@ -218,80 +352,13 @@ export function parseGitRequest(body: unknown): GitRequest {
 export async function runGit(
   provider: Pick<SandboxProvider, 'exec'>,
   id: string,
-  request: GitRequest,
+  request: Exclude<GitRequest, RemoteRequest>,
   { deadlineMs = GIT_DEADLINE_MS } = {},
 ): Promise<GitResult> {
   const deadline = Date.now() + deadlineMs;
 
-  /** Runs one command; a non-zero exit is a result, output beyond 1 MiB or the deadline is an error. */
-  async function exec(argv: string[], stdin?: string, env?: Record<string, string>): Promise<Run> {
-    if (Date.now() >= deadline) {
-      throw new Error('git timed out');
-    }
-
-    let timer: NodeJS.Timeout | undefined;
-    const timedOut = new Promise<'timeout'>((r) => (timer = setTimeout(() => r('timeout'), deadline - Date.now())));
-    const opened = await Promise.race([
-      provider.exec(id, argv, { cwd: WORKDIR, stdin: stdin !== undefined, ...(env ? { env } : {}) }),
-      timedOut,
-    ]).catch((error) => {
-      clearTimeout(timer);
-      throw error;
-    });
-
-    if (opened === 'timeout') {
-      throw new Error('git timed out');
-    }
-
-    const session = opened;
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    let killed = false;
-    const stop = () => {
-      if (!killed) {
-        killed = true;
-        session.kill().catch(() => undefined);
-      }
-    };
-    let overflow!: (error: Error) => void;
-    const tooBig = new Promise<never>((_, reject) => (overflow = reject));
-    session.onData((chunk) => {
-      size += chunk.length;
-
-      if (size > MAX_OUTPUT) {
-        overflow(new Error(`git output is larger than ${MAX_OUTPUT} bytes`));
-        stop();
-      } else {
-        chunks.push(chunk);
-      }
-    });
-
-    if (stdin !== undefined) {
-      session.write(stdin);
-      session.end();
-    }
-
-    tooBig.catch(() => undefined);
-
-    let code: number | 'timeout';
-
-    try {
-      code = await Promise.race([session.exit, tooBig, timedOut]);
-    } finally {
-      clearTimeout(timer);
-    }
-
-    if (code === 'timeout') {
-      stop();
-      throw new Error('git timed out');
-    }
-
-    if (size > MAX_OUTPUT) {
-      throw new Error(`git output is larger than ${MAX_OUTPUT} bytes`);
-    }
-
-    return { code, out: Buffer.concat(chunks).toString('utf8').trim() };
-  }
+  const exec = (argv: string[], stdin?: string, env?: Record<string, string>) =>
+    execUntil((a, o) => provider.exec(id, a, o), deadline, argv, stdin, { cwd: WORKDIR, ...(env ? { env } : {}) });
 
   const git = async (args: string[], env?: Record<string, string>) => {
     const r = await exec([...GIT, ...args], undefined, env);
@@ -332,11 +399,13 @@ export async function runGit(
   const initialized = async () => (await git(['rev-parse', '--git-dir'])).code === 0;
   const headOf = async () => shaLine(await git(['rev-parse', '--verify', '--quiet', 'HEAD']));
   const staged = async () => {
-    const exclude = await exec(['sh', '-c', ENSURE_EXCLUDES], `\n${DEFAULT_EXCLUDES.join('\n')}\n`);
+    // Without the exclude lists the commit would take in node_modules (or .env) for good.
+    for (const list of [DEFAULT_EXCLUDES, SECRET_EXCLUDES]) {
+      const exclude = await exec(['sh', '-c', ensureExcludes(list[0])], `\n${list.join('\n')}\n`);
 
-    // Without the exclude list the commit would take in node_modules for good.
-    if (exclude.code !== 0) {
-      throw failed('exclude', exclude);
+      if (exclude.code !== 0) {
+        throw failed('exclude', exclude);
+      }
     }
 
     // The advice is forced on so a sandbox config cannot silence the embedded-repository warning.

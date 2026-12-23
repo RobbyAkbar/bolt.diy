@@ -148,11 +148,14 @@ export class DockerProvider implements SandboxProvider {
   }
 
   async destroy(id: string, opts: { removeVolume?: boolean } = {}) {
-    try {
-      await this.#docker.getContainer(containerName(id)).remove({ force: true });
-    } catch (error) {
-      if (!isNotFound(error)) {
-        throw error;
+    // A helper left behind by a crashed runtime still holds the network and the volume.
+    for (const name of [containerName(id), helperName(id)]) {
+      try {
+        await this.#docker.getContainer(name).remove({ force: true });
+      } catch (error) {
+        if (!isNotFound(error)) {
+          throw error;
+        }
       }
     }
 

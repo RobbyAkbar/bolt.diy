@@ -1,6 +1,8 @@
 import Docker from 'dockerode';
 import { DockerProvider } from '../src/docker-provider.js';
 import { spawn } from 'node:child_process';
+import { mkdirSync, rmSync } from 'node:fs';
+import type { ExecOptions } from '../src/provider.js';
 import { it } from 'vitest';
 
 export const socketPath = process.env.RUNTIME_DOCKER_SOCKET;
@@ -70,25 +72,45 @@ export const until = async (check: () => boolean, ms = 10_000) => {
   }
 };
 
-/** A provider whose `exec` runs the argv on this machine with cwd `dir` (no container), for specs that need real git. */
-export const localProvider = (dir: string) =>
+/** Spawns argv on this machine in `dir` with `env` over this process's environment; a missing binary exits 127. */
+function spawnLocal(dir: string, argv: string[], env: Record<string, string>) {
+  const child = spawn(argv[0], argv.slice(1), { cwd: dir, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const listeners: ((chunk: Uint8Array) => void)[] = [];
+  const seen: Uint8Array[] = [];
+  const emit = (chunk: Uint8Array) => (seen.push(chunk), listeners.forEach((cb) => cb(chunk)));
+
+  child.stdout.on('data', emit);
+  child.stderr.on('data', emit);
+
+  return {
+    write: (data: string | Uint8Array) => child.stdin.write(data),
+    end: () => child.stdin.end(),
+    onData: (cb: (chunk: Uint8Array) => void) => (seen.forEach(cb), listeners.push(cb)),
+    exit: new Promise<number>((resolve) => {
+      child.on('error', () => resolve(127));
+      child.on('close', (code) => resolve(code ?? 1));
+    }),
+    resize: async () => undefined,
+    kill: async () => void child.kill(),
+  };
+}
+
+/**
+ * A provider whose `exec` runs the argv on this machine with cwd `dir` (no container), for specs that need real git.
+ * `helper()` runs in `helperDir` (emptied again by `remove()`, like a fresh container); env `SIDE` tells the two apart.
+ */
+export const localProvider = (dir: string, helperDir?: string) =>
   ({
-    async exec(_id: string, argv: string[]) {
-      const child = spawn(argv[0], argv.slice(1), { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
-      const listeners: ((chunk: Uint8Array) => void)[] = [];
-      const seen: Uint8Array[] = [];
-      const emit = (chunk: Uint8Array) => (seen.push(chunk), listeners.forEach((cb) => cb(chunk)));
-
-      child.stdout.on('data', emit);
-      child.stderr.on('data', emit);
-
+    async exec(_id: string, argv: string[], opts?: ExecOptions) {
+      return spawnLocal(dir, argv, { ...opts?.env, SIDE: 'sandbox' });
+    },
+    async helper() {
       return {
-        write: (data: string | Uint8Array) => child.stdin.write(data),
-        end: () => child.stdin.end(),
-        onData: (cb: (chunk: Uint8Array) => void) => (seen.forEach(cb), listeners.push(cb)),
-        exit: new Promise<number>((resolve) => child.on('close', (code) => resolve(code ?? 1))),
-        resize: async () => undefined,
-        kill: async () => void child.kill(),
+        exec: async (argv: string[], opts?: ExecOptions) => spawnLocal(helperDir!, argv, { ...opts?.env, SIDE: 'helper' }),
+        remove: async () => {
+          rmSync(helperDir!, { recursive: true, force: true });
+          mkdirSync(helperDir!);
+        },
       };
     },
   }) as any;
