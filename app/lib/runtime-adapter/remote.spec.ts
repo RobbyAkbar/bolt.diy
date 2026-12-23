@@ -283,6 +283,17 @@ describe('createRemoteRuntime', () => {
     await vi.waitFor(() => expect(port).toHaveBeenCalledWith(5173, 'close', expect.any(String)));
   });
 
+  it('mints a fresh preview link on demand (the one from the port event expires)', async () => {
+    const { runtime, fetchMock } = setup();
+    runtime.on('port', vi.fn());
+    await runtime.fs.readdir('.');
+    FakeSocket.all[0].message(JSON.stringify({ type: 'port', port: 5173, state: 'open' }));
+    await flush();
+
+    expect(await runtime.previewUrl?.(5173)).toBe('https://p-sb1-5173.bolt.microo.dev/?__bolt_token=t');
+    expect(calls(fetchMock, 'GET', '/runtime/sandboxes/sb1/preview-token')).toHaveLength(2);
+  });
+
   it('ignores ephemeral and database ports (each preview costs a TLS certificate)', async () => {
     const { runtime, fetchMock } = setup();
     const port = vi.fn();

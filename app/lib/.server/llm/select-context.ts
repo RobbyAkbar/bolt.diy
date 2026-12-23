@@ -230,10 +230,7 @@ export async function selectContext(props: {
   const totalFiles = Object.keys(filteredFiles).length;
   logger.info(`Total files: ${totalFiles}`);
 
-  if (totalFiles == 0) {
-    throw new Error(`RakIT failed to select files`);
-  }
-
+  // No files is a valid answer (the prompt allows an empty buffer update): the request goes on without file context.
   return filteredFiles;
 
   // generateText({

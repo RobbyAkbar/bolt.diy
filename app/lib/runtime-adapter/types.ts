@@ -78,4 +78,7 @@ export interface Runtime {
 
   /** Remote only: the project's run status as the runtime reports it (unvalidated); the last one is replayed to new listeners. */
   on(event: 'run-status', listener: (status: unknown) => void): Unsubscribe;
+
+  /** Remote only: a fresh link to a preview. The one a port event carries stops working after a minute. */
+  previewUrl?(port: number): Promise<string>;
 }
