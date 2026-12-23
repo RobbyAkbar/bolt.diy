@@ -8,7 +8,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { DeployRequestError, createDeployService, type DeployService } from './deploy-service.js';
 import { DeployTarget } from './deploy-target.js';
 import { DockerProvider } from './docker-provider.js';
-import { GitRequestError, parseGitRequest, runGit } from './git-ops.js';
+import { GitRequestError, GitStateError, gitLock, parseGitRequest, runGit } from './git-ops.js';
 import { mirrorEnv, proxyEnv, sandboxDns } from './egress-env.js';
 import { allows, createAuthorize, MAX_RECHECK_FAILURES, type Authorize, type Grant } from './authorize.js';
 import { CapacityError, NotFoundError, SandboxManager } from './manager.js';
@@ -658,8 +658,15 @@ export function createServer(
     manager.touch(match[1]);
 
     try {
-      return send(res, 200, await runGit(provider, match[1], request));
+      const run = () => runGit(provider, match[1], request);
+      const readOnly = request.op === 'status' || request.op === 'log' || request.op === 'show';
+
+      return send(res, 200, await (readOnly ? run() : gitLock(match[1], run)));
     } catch (error) {
+      if (error instanceof GitStateError) {
+        throw new HttpError(409, error.message, error.code);
+      }
+
       throw error instanceof GitRequestError ? new HttpError(400, error.message) : error;
     }
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { GIT_DEADLINE_MS, GitRequestError, parseGitRequest, runGit } from '../src/git-ops.js';
+import { GIT_DEADLINE_MS, GitRequestError, GitStateError, gitLock, isBaseBranch, parseGitRequest, runGit } from '../src/git-ops.js';
 
 const SHA = 'a'.repeat(40);
 const SHA2 = 'b'.repeat(40);
@@ -18,7 +18,7 @@ function fakeProvider(script: Record<string, Reply | Reply[]>) {
   const exec = vi.fn(async (_id: string, argv: string[]) => {
     calls.push(argv);
     const key = argv[0] === 'git' ? sub(argv) : argv.join(' ');
-    const entry = script[key];
+    const entry = { 'rev-parse -q --verify MERGE_HEAD': { code: 1 }, ...script }[key];
     const reply = (Array.isArray(entry) ? entry.shift() : entry) ?? {};
     return {
       write: vi.fn(),
@@ -97,6 +97,9 @@ describe('runGit', () => {
       initialized: false,
       head: null,
       dirty: false,
+      branch: null,
+      merging: false,
+      conflicts: [],
     });
     expect(await runGit(provider, 'id', { op: 'log' })).toEqual({ op: 'log', commits: [] });
   });
@@ -105,14 +108,28 @@ describe('runGit', () => {
     const { provider } = fakeProvider({
       'rev-parse --git-dir': { out: '.git\n' },
       'rev-parse --verify --quiet HEAD': { out: SHA + '\n' },
-      'status --porcelain': { out: ' M a.ts\n' },
+      '--no-optional-locks status --porcelain': { out: ' M a.ts\n' },
+      'symbolic-ref --short -q HEAD': { out: 'rakit/demo/1\n' },
+      'rev-parse -q --verify MERGE_HEAD': { out: SHA },
+      'diff --name-only --diff-filter=U': { out: 'a.ts\nb.ts\n' },
     });
     expect(await runGit(provider, 'id', { op: 'status' })).toEqual({
       op: 'status',
       initialized: true,
       head: SHA,
       dirty: true,
+      branch: 'rakit/demo/1',
+      merging: true,
+      conflicts: ['a.ts', 'b.ts'],
     });
+  });
+
+  it('status has no branch when detached', async () => {
+    const { provider } = fakeProvider({
+      'rev-parse --git-dir': { out: '.git' },
+      'symbolic-ref --short -q HEAD': { code: 1 },
+    });
+    expect(((await runGit(provider, 'id', { op: 'status' })) as any).branch).toBeNull();
   });
 
   it('every command carries the safe prefix and the message stays its own element', async () => {
@@ -433,5 +450,172 @@ describe('runGit', () => {
       'log -n 50 --format=%H%x1f%s%x1f%an%x1f%aI': { out: 'x'.repeat(1024 * 1024 + 1) },
     });
     await expect(runGit(provider, 'id', { op: 'log' })).rejects.toThrow(/larger than/);
+  });
+});
+
+describe('parseGitRequest branch and merge', () => {
+  const NAME = 'rakit/demo/1';
+
+  it.each([
+    [{ op: 'branch', name: 'main', base: 'main' }],
+    [{ op: 'branch', name: 'rakit/x', base: 'main' }],
+    [{ op: 'branch', name: 'rakit/X/1', base: 'main' }],
+    [{ op: 'branch', name: 'rakit/a/0', base: 'main' }],
+    [{ op: 'branch', name: 'rakit/a/1/..', base: 'main' }],
+    [{ op: 'branch', name: NAME, base: '-x' }],
+    [{ op: 'branch', name: NAME, base: 'a..b' }],
+    [{ op: 'branch', name: NAME, base: 'a//b' }],
+    [{ op: 'branch', name: NAME, base: 'x.lock' }],
+    [{ op: 'branch', name: NAME, base: NAME }],
+    [{ op: 'merge', base: 'main', author: AUTHOR, onConflict: 'x' }],
+    [{ op: 'merge', base: 'main', author: AUTHOR }],
+    [{ op: 'merge', base: '-x', author: AUTHOR, onConflict: 'keep' }],
+    [{ op: 'merge', base: 'main', onConflict: 'keep' }],
+    [{ op: 'merge-continue' }],
+  ])('rejects %j', (body) => {
+    expect(() => parseGitRequest(body)).toThrow(GitRequestError);
+  });
+
+  it('accepts valid requests', () => {
+    expect(parseGitRequest({ op: 'branch', name: NAME, base: 'release/1.0' })).toEqual({ op: 'branch', name: NAME, base: 'release/1.0' });
+    expect(parseGitRequest({ op: 'merge', base: 'main', author: AUTHOR, onConflict: 'abort' })).toEqual({
+      op: 'merge',
+      base: 'main',
+      author: AUTHOR,
+      onConflict: 'abort',
+    });
+    expect(parseGitRequest({ op: 'merge-abort' })).toEqual({ op: 'merge-abort' });
+    expect(isBaseBranch('a'.repeat(101))).toBe(false);
+  });
+});
+
+describe('merge guard and busy', () => {
+  it.each([
+    ['commit', { op: 'commit', message: 'm', author: AUTHOR }],
+    ['restore', { op: 'restore', sha: SHA, author: AUTHOR }],
+  ] as const)('%s during a merge is refused before anything is staged', async (_n, request) => {
+    const { provider, subs } = fakeProvider({
+      'rev-parse --git-dir': { out: '.git' },
+      'rev-parse -q --verify MERGE_HEAD': { out: SHA },
+    });
+    const err = await runGit(provider, 'id', request).catch((e) => e);
+    expect(err).toBeInstanceOf(GitStateError);
+    expect(err.code).toBe('merging');
+    expect(err.message).toBe('Penggabungan belum selesai');
+    expect(subs().some((x) => x.startsWith('add') || x.startsWith('commit') || x.startsWith('read-tree'))).toBe(false);
+  });
+
+  it('an index.lock failure is busy', async () => {
+    const { provider } = fakeProvider({
+      'rev-parse --git-dir': { out: '.git' },
+      'add -A': { code: 128, out: "fatal: Unable to create '/home/project/.git/index.lock': File exists." },
+    });
+    const err = await runGit(provider, 'id', { op: 'commit', message: 'm', author: AUTHOR }).catch((e) => e);
+    expect(err).toBeInstanceOf(GitStateError);
+    expect(err.code).toBe('busy');
+  });
+
+  it('status does not take optional locks', async () => {
+    const { provider, calls } = fakeProvider({ 'rev-parse --git-dir': { out: '.git' } });
+    await runGit(provider, 'id', { op: 'status' });
+    expect(calls.some((a) => a.includes('--no-optional-locks') && a.includes('status'))).toBe(true);
+  });
+});
+
+describe('branch and merge commands', () => {
+  const BASE = 'refs/remotes/origin/main';
+  const ready = {
+    'rev-parse --git-dir': { out: '.git' },
+    'rev-parse --verify --quiet HEAD': { out: SHA },
+  };
+
+  it('creates the branch from origin/<base> without tracking', async () => {
+    const { provider, subs } = fakeProvider({
+      ...ready,
+      'rev-parse -q --verify refs/heads/rakit/demo/1': { code: 1 },
+    });
+    expect(await runGit(provider, 'id', { op: 'branch', name: 'rakit/demo/1', base: 'main' })).toEqual({
+      op: 'branch',
+      branch: 'rakit/demo/1',
+      head: SHA,
+    });
+    expect(subs()).toContain(`checkout -b rakit/demo/1 --no-track ${BASE}`);
+  });
+
+  it('a dirty tree and a missing base are state errors', async () => {
+    const dirty = fakeProvider({ ...ready, 'status --porcelain': { out: ' M a\n' } });
+    const e1 = await runGit(dirty.provider, 'id', { op: 'branch', name: 'rakit/demo/1', base: 'main' }).catch((e) => e);
+    expect(e1.code).toBe('dirty');
+
+    const none = fakeProvider({
+      ...ready,
+      'rev-parse -q --verify refs/heads/rakit/demo/1': { code: 1 },
+      [`rev-parse -q --verify ${BASE}`]: { code: 1 },
+    });
+    const e2 = await runGit(none.provider, 'id', { op: 'branch', name: 'rakit/demo/1', base: 'main' }).catch((e) => e);
+    expect(e2).toBeInstanceOf(GitStateError);
+    expect(e2.code).toBe('no-base');
+  });
+
+  it('merge-continue and merge-abort need a merge', async () => {
+    const { provider } = fakeProvider(ready);
+    await expect(runGit(provider, 'id', { op: 'merge-continue', author: AUTHOR })).rejects.toThrow(GitRequestError);
+    await expect(runGit(provider, 'id', { op: 'merge-abort' })).rejects.toThrow(GitRequestError);
+  });
+
+  it('merge-continue names at most five files with leftover markers', async () => {
+    const out = Array.from({ length: 8 }, (_, i) => `f${i}.txt:1: leftover conflict marker`).join('\n');
+    const { provider, subs } = fakeProvider({
+      ...ready,
+      'rev-parse -q --verify MERGE_HEAD': { out: SHA },
+      'diff --cached --check': { code: 2, out },
+    });
+    const err = await runGit(provider, 'id', { op: 'merge-continue', author: AUTHOR }).catch((e) => e);
+    expect(err.code).toBe('unresolved');
+    expect(err.message).toBe('f0.txt, f1.txt, f2.txt, f3.txt, f4.txt');
+    expect(subs().some((x) => x.startsWith('commit'))).toBe(false);
+  });
+});
+
+describe('gitLock', () => {
+  const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it('runs calls for one id one after the other, also after a rejection', async () => {
+    const log: string[] = [];
+    const first = gitLock('a', async () => {
+      log.push('1 start');
+      await tick(20);
+      log.push('1 end');
+      throw new Error('boom');
+    });
+    const second = gitLock('a', async () => {
+      log.push('2 start');
+      await tick(5);
+      log.push('2 end');
+    });
+    await expect(first).rejects.toThrow('boom');
+    await second;
+    expect(log).toEqual(['1 start', '1 end', '2 start', '2 end']);
+  });
+
+  it('lets different ids overlap', async () => {
+    const log: string[] = [];
+    const run = (id: string) =>
+      gitLock(id, async () => {
+        log.push(`${id} start`);
+        await tick(20);
+        log.push(`${id} end`);
+      });
+    await Promise.all([run('x'), run('y')]);
+    expect(log.slice(0, 2)).toEqual(['x start', 'y start']);
+  });
+
+  it('waiting longer than waitMs is busy, and the lock still frees up', async () => {
+    const holder = gitLock('b', () => tick(50));
+    const err = await gitLock('b', async () => 'late', 10).catch((e) => e);
+    expect(err).toBeInstanceOf(GitStateError);
+    expect(err.code).toBe('busy');
+    await holder;
+    expect(await gitLock('b', async () => 'ok')).toBe('ok');
   });
 });

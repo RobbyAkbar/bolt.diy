@@ -6,17 +6,84 @@ export type GitRequest =
   | { op: 'log'; limit?: number }
   | { op: 'show'; sha: string }
   | { op: 'commit'; message: string; author: GitAuthor }
-  | { op: 'restore'; sha: string; author: GitAuthor };
+  | { op: 'restore'; sha: string; author: GitAuthor }
+  | { op: 'branch'; name: string; base: string }
+  | { op: 'merge'; base: string; author: GitAuthor; onConflict: 'abort' | 'keep' }
+  | { op: 'merge-continue'; author: GitAuthor }
+  | { op: 'merge-abort' };
 export type GitCommit = { sha: string; subject: string; authorName: string; at: string };
 export type GitResult =
-  | { op: 'status'; initialized: boolean; head: string | null; dirty: boolean }
+  | {
+      op: 'status';
+      initialized: boolean;
+      head: string | null;
+      dirty: boolean;
+      branch: string | null;
+      merging: boolean;
+      conflicts: string[];
+    }
   | { op: 'log'; commits: GitCommit[] }
   | { op: 'show'; files: { path: string; status: string }[]; truncated: boolean }
   | { op: 'commit'; committed: boolean; head: string | null }
-  | { op: 'restore'; restored: boolean; head: string };
+  | { op: 'restore'; restored: boolean; head: string }
+  | { op: 'branch'; branch: string; head: string }
+  | { op: 'merge'; merged: boolean; conflicts: string[]; head: string }
+  | { op: 'merge-continue'; head: string }
+  | { op: 'merge-abort'; head: string };
 
 /** An invalid request or an unknown sha: the caller's fault (HTTP 400). */
 export class GitRequestError extends Error {}
+
+/** The repository is not in a state for this operation (HTTP 409 `{ error, code }`). */
+export class GitStateError extends Error {
+  constructor(
+    readonly code: 'merging' | 'busy' | 'dirty' | 'no-base' | 'unresolved',
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export const WORK_BRANCH = /^rakit\/[a-z0-9][a-z0-9-]{0,62}\/[1-9][0-9]{0,5}$/;
+
+/** 1–100 chars of [A-Za-z0-9._/-]; no leading '-' or '/', no '..', no '//', no trailing '/' or '.lock'. */
+export function isBaseBranch(name: unknown): name is string {
+  return (
+    typeof name === 'string' &&
+    /^[A-Za-z0-9._/-]{1,100}$/.test(name) &&
+    !/^[-/]|\.\.|\/\/|\/$|\.lock$/.test(name)
+  );
+}
+
+const locks = new Map<string, Promise<void>>();
+
+/** Runs `fn` after every earlier call for the same sandbox id has settled; waiting longer than `waitMs` (default 60 000) → GitStateError 'busy'. */
+export async function gitLock<T>(id: string, fn: () => Promise<T>, waitMs = 60_000): Promise<T> {
+  const prev = locks.get(id) ?? Promise.resolve();
+  let release!: () => void;
+  const tail = prev.then(() => new Promise<void>((r) => (release = r)));
+
+  locks.set(id, tail);
+  void tail.then(() => locks.get(id) === tail && locks.delete(id));
+
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<false>((r) => (timer = setTimeout(() => r(false), waitMs)));
+  const turn = await Promise.race([prev.then(() => true), timedOut]);
+
+  clearTimeout(timer);
+
+  if (!turn) {
+    // The slot still waits for `prev`, then frees itself at once.
+    void prev.then(() => release?.());
+    throw new GitStateError('busy', 'Git sedang dipakai proses lain');
+  }
+
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
 
 const WORKDIR = '/home/project';
 const MAX_OUTPUT = 1024 * 1024;
@@ -117,6 +184,32 @@ export function parseGitRequest(body: unknown): GitRequest {
     }
     case 'restore':
       return { op: 'restore', sha: shaOf(b.sha), author: author(b.author) };
+    case 'branch': {
+      if (typeof b.name !== 'string' || !WORK_BRANCH.test(b.name)) {
+        fail('name is invalid');
+      }
+
+      if (!isBaseBranch(b.base) || b.base === b.name) {
+        fail('base is invalid');
+      }
+
+      return { op: 'branch', name: b.name as string, base: b.base as string };
+    }
+    case 'merge': {
+      if (!isBaseBranch(b.base)) {
+        fail('base is invalid');
+      }
+
+      if (b.onConflict !== 'abort' && b.onConflict !== 'keep') {
+        fail('onConflict is invalid');
+      }
+
+      return { op: 'merge', base: b.base as string, author: author(b.author), onConflict: b.onConflict as 'abort' | 'keep' };
+    }
+    case 'merge-continue':
+      return { op: 'merge-continue', author: author(b.author) };
+    case 'merge-abort':
+      return { op: 'merge-abort' };
     default:
       return fail('unknown op');
   }
@@ -200,7 +293,42 @@ export async function runGit(
     return { code, out: Buffer.concat(chunks).toString('utf8').trim() };
   }
 
-  const git = (args: string[]) => exec([...GIT, ...args]);
+  const git = async (args: string[]) => {
+    const r = await exec([...GIT, ...args]);
+
+    // A process inside the sandbox is using git.
+    if (r.code !== 0 && r.out.includes('index.lock')) {
+      throw new GitStateError('busy', 'Git sedang dipakai proses lain');
+    }
+
+    return r;
+  };
+  const merging = async () => (await git(['rev-parse', '-q', '--verify', 'MERGE_HEAD'])).code === 0;
+  const refuseMerging = async () => {
+    if (await merging()) {
+      throw new GitStateError('merging', 'Penggabungan belum selesai');
+    }
+  };
+  const unmerged = async () =>
+    (await git(['-c', 'core.quotePath=false', 'diff', '--name-only', '--diff-filter=U'])).out
+      .split('\n')
+      .filter(Boolean)
+      .slice(0, 200);
+  const needHead = async () => (await headOf()) ?? fail('git left no valid head');
+  const baseRef = async (base: string) => {
+    const ref = `refs/remotes/origin/${base}`;
+
+    if ((await git(['rev-parse', '-q', '--verify', ref])).code !== 0) {
+      throw new GitStateError('no-base', 'Cabang dasar belum diambil dari server');
+    }
+
+    return ref;
+  };
+  const refuseDirty = async () => {
+    if ((await git(['status', '--porcelain'])).out !== '') {
+      throw new GitStateError('dirty', 'Ada perubahan yang belum disimpan');
+    }
+  };
   const initialized = async () => (await git(['rev-parse', '--git-dir'])).code === 0;
   const headOf = async () => shaLine(await git(['rev-parse', '--verify', '--quiet', 'HEAD']));
   const staged = async () => {
@@ -252,14 +380,19 @@ export async function runGit(
   switch (request.op) {
     case 'status': {
       if (!(await initialized())) {
-        return { op: 'status', initialized: false, head: null, dirty: false };
+        return { op: 'status', initialized: false, head: null, dirty: false, branch: null, merging: false, conflicts: [] };
       }
+
+      const branch = await git(['symbolic-ref', '--short', '-q', 'HEAD']);
 
       return {
         op: 'status',
         initialized: true,
         head: await headOf(),
-        dirty: (await git(['status', '--porcelain'])).out !== '',
+        dirty: (await git(['--no-optional-locks', 'status', '--porcelain'])).out !== '',
+        branch: branch.code === 0 && branch.out ? branch.out : null,
+        merging: await merging(),
+        conflicts: await unmerged(),
       };
     }
 
@@ -300,6 +433,8 @@ export async function runGit(
     }
 
     case 'commit': {
+      await refuseMerging();
+
       if (!(await initialized())) {
         const init = await git(['init', '-b', 'main']);
 
@@ -318,6 +453,8 @@ export async function runGit(
     }
 
     case 'restore': {
+      await refuseMerging();
+
       const sha = await resolve(request.sha);
 
       if ((await git(['status', '--porcelain'])).out !== '' && (await staged())) {
@@ -343,6 +480,108 @@ export async function runGit(
       }
 
       return { op: 'restore', restored: !same, head };
+    }
+
+    case 'branch': {
+      if (!(await initialized())) {
+        throw new GitStateError('no-base', 'Cabang dasar belum diambil dari server');
+      }
+
+      await refuseDirty();
+
+      if ((await git(['rev-parse', '-q', '--verify', `refs/heads/${request.name}`])).code === 0) {
+        const r = await git(['checkout', request.name]);
+
+        if (r.code !== 0) {
+          throw failed('checkout', r);
+        }
+      } else {
+        const r = await git(['checkout', '-b', request.name, '--no-track', await baseRef(request.base)]);
+
+        if (r.code !== 0) {
+          throw failed('checkout', r);
+        }
+      }
+
+      return { op: 'branch', branch: request.name, head: await needHead() };
+    }
+
+    case 'merge': {
+      await refuseMerging();
+      await refuseDirty();
+
+      const ref = await baseRef(request.base);
+      const r = await git([
+        '-c', `user.name=${request.author.name}`, '-c', `user.email=${request.author.email}`,
+        'merge', '--no-edit', '-m', `Gabung ${request.base} terbaru`, ref,
+      ]);
+
+      if (r.code === 0) {
+        return { op: 'merge', merged: true, conflicts: [], head: await needHead() };
+      }
+
+      const conflicts = await unmerged();
+
+      if (conflicts.length === 0) {
+        throw failed('merge', r);
+      }
+
+      if (request.onConflict === 'abort') {
+        const abort = await git(['merge', '--abort']);
+
+        if (abort.code !== 0) {
+          throw failed('merge --abort', abort);
+        }
+      }
+
+      return { op: 'merge', merged: false, conflicts, head: await needHead() };
+    }
+
+    case 'merge-continue': {
+      if (!(await merging())) {
+        fail('Tidak ada penggabungan yang sedang berjalan');
+      }
+
+      const add = await git(['add', '-A']);
+
+      if (add.code !== 0) {
+        throw failed('add', add);
+      }
+
+      const check = await git(['diff', '--cached', '--check']);
+
+      if (check.out.includes('leftover conflict marker')) {
+        const paths = new Set(
+          check.out.split('\n').filter((l) => l.includes('leftover conflict marker')).map((l) => l.split(':')[0]),
+        );
+
+        throw new GitStateError('unresolved', [...paths].slice(0, 5).join(', '));
+      }
+
+      const r = await git([
+        '-c', `user.name=${request.author.name}`, '-c', `user.email=${request.author.email}`,
+        'commit', '--no-edit',
+      ]);
+
+      if (r.code !== 0) {
+        throw failed('commit', r);
+      }
+
+      return { op: 'merge-continue', head: await needHead() };
+    }
+
+    case 'merge-abort': {
+      if (!(await merging())) {
+        fail('Tidak ada penggabungan yang sedang berjalan');
+      }
+
+      const r = await git(['merge', '--abort']);
+
+      if (r.code !== 0) {
+        throw failed('merge --abort', r);
+      }
+
+      return { op: 'merge-abort', head: await needHead() };
     }
   }
 }

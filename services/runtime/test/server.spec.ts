@@ -156,7 +156,7 @@ describe('runtime server', () => {
       answerGit();
       const res = await post({ 'x-rakit-internal': INTERNAL });
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ op: 'status', initialized: false, head: null, dirty: false });
+      expect(await res.json()).toEqual({ op: 'status', initialized: false, head: null, dirty: false, branch: null, merging: false, conflicts: [] });
       expect(authorize).not.toHaveBeenCalled();
     });
 
@@ -173,6 +173,17 @@ describe('runtime server', () => {
 
     it('answers 409 for a sandbox that is not running', async () => {
       expect((await post({ 'x-rakit-internal': INTERNAL }, { op: 'status' }, 'f'.repeat(16))).status).toBe(409);
+    });
+
+    it('answers 409 with the code for a git state error', async () => {
+      // The first command (MERGE_HEAD lookup) succeeds: a merge is running.
+      provider.exec.mockImplementationOnce(async () => ({ ...fakeSession(), onData: vi.fn(), exit: Promise.resolve(0) }));
+      const res = await post(
+        { 'x-rakit-internal': INTERNAL },
+        { op: 'commit', message: 'm', author: { name: 'A', email: 'a@b' } },
+      );
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: 'Penggabungan belum selesai', code: 'merging' });
     });
 
     it('answers 400 for a bad request', async () => {
