@@ -1,7 +1,9 @@
 import { resolveGitAuth } from './auth';
 import { hostClient } from './hosts';
+import { GitHostError } from './hosts/types';
 import { getGitHost } from './store';
 import { isBaseBranch, WORK_BRANCH } from './validate';
+import { audit } from '~/lib/.server/org/audit';
 import type { SessionUser } from '~/lib/.server/org/auth';
 import type { ProjectEnv } from '~/lib/.server/projects/access';
 import { getProject, updateProjectGit, type Project } from '~/lib/.server/projects/store';
@@ -100,7 +102,7 @@ function connected(project: Project): Project & { gitHostId: string; repoPath: s
   return project as never;
 }
 
-async function remoteOf(env: ProjectEnv, context: UsageContext): Promise<Remote> {
+async function authedRemote(env: ProjectEnv, context: UsageContext, purpose: 'read' | 'write') {
   const project = connected(env.project);
   const host = await getGitHost(env.db, project.gitHostId, await loadMasterKey(context));
 
@@ -108,7 +110,7 @@ async function remoteOf(env: ProjectEnv, context: UsageContext): Promise<Remote>
     throw new RepoFlowError(409, 'no-host', 'Git host not found');
   }
 
-  const auth = await resolveGitAuth(env, context, host, 'read');
+  const auth = await resolveGitAuth(env, context, host, purpose);
 
   if (!auth) {
     throw new RepoFlowError(503, 'no-token', 'No usable token for the git host');
@@ -116,7 +118,13 @@ async function remoteOf(env: ProjectEnv, context: UsageContext): Promise<Remote>
 
   const client = hostClient(host, auth.token);
 
-  return { url: client.cloneUrl(project.repoPath), authHeader: client.authHeader() };
+  const remote: Remote = { url: client.cloneUrl(project.repoPath), authHeader: client.authHeader() };
+
+  return { remote, client, source: auth.source, project };
+}
+
+async function remoteOf(env: ProjectEnv, context: UsageContext): Promise<Remote> {
+  return (await authedRemote(env, context, 'read')).remote;
 }
 
 export async function repoView(env: ProjectEnv, context: UsageContext): Promise<RepoView> {
@@ -210,4 +218,114 @@ export async function syncBase(
 export async function mergeStep(env: ProjectEnv, context: UsageContext, op: 'merge-continue' | 'merge-abort') {
   connected(env.project);
   await git(env, context, op === 'merge-continue' ? { op, author: gitAuthor(env.user) } : { op });
+}
+
+export async function publish(
+  env: ProjectEnv,
+  context: UsageContext,
+  request: Request,
+  input: { title: string; description: string },
+): Promise<{ prUrl: string; created: boolean }> {
+  if (env.user.role !== 'admin' && env.user.role !== 'developer') {
+    throw new RepoFlowError(403, 'forbidden', 'Forbidden');
+  }
+
+  const project = connected(env.project);
+  const branch = project.workBranch;
+
+  if (!branch) {
+    throw new RepoFlowError(409, 'no-branch', 'No work branch yet');
+  }
+
+  if (!WORK_BRANCH.test(branch) || branch === project.baseBranch) {
+    throw new RepoFlowError(400, 'bad-branch', 'Invalid work branch name');
+  }
+
+  const { remote: readRemote } = await authedRemote(env, context, 'read');
+  const { remote, client, source } = await authedRemote(env, context, 'write');
+
+  await savePoint(env, context, 'Titik simpan sebelum dikirim');
+  await git(env, context, { op: 'fetch', remote: readRemote, base: project.baseBranch });
+
+  const merged = await git<{ merged: boolean; conflicts: string[] }>(env, context, {
+    op: 'merge',
+    base: project.baseBranch,
+    author: gitAuthor(env.user),
+    onConflict: 'abort',
+  });
+
+  if (!merged.merged) {
+    throw new RepoFlowError(409, 'conflict', 'Base branch conflicts with the work branch', {
+      conflicts: merged.conflicts,
+    });
+  }
+
+  let pushed: { head: string };
+
+  try {
+    pushed = await git<{ head: string }>(env, context, { op: 'push', remote, base: project.baseBranch, branch });
+  } catch (e) {
+    throw e instanceof RepoFlowError && e.code === 'auth'
+      ? new RepoFlowError(409, 'auth', e.message, { tokenSource: source })
+      : e;
+  }
+
+  const entry = { targetType: 'project', targetId: project.id, projectId: project.id };
+
+  if (project.prState === 'open' && project.prUrl) {
+    await audit(env, request, {
+      ...entry,
+      action: 'project.pushed',
+      detail: { branch, head: pushed.head, tokenSource: source },
+    });
+
+    return { prUrl: project.prUrl, created: false };
+  }
+
+  const body =
+    `${input.description}\n\n---\nDiajukan lewat RakIT oleh ${env.user.name}.\n` +
+    `Proyek: ${project.name}\nBranch: ${branch} → ${project.baseBranch}`;
+
+  try {
+    const pr = await client.createPullRequest(project.repoPath, {
+      source: branch,
+      target: project.baseBranch,
+      title: input.title,
+      body,
+    });
+
+    await updateProjectGit(env.db, project.id, { prId: pr.id, prUrl: pr.url, prState: 'open' });
+    await audit(env, request, {
+      ...entry,
+      action: 'project.pr_opened',
+      detail: { prId: pr.id, branch, tokenSource: source },
+    });
+
+    return { prUrl: pr.url, created: true };
+  } catch (e) {
+    if (e instanceof GitHostError && e.code === 'conflict') {
+      throw new RepoFlowError(409, 'pr-exists', 'A merge request for this branch already exists');
+    }
+
+    if (e instanceof GitHostError && e.code === 'auth') {
+      throw new RepoFlowError(409, 'auth', 'Git host refused the token', { tokenSource: source });
+    }
+
+    throw e;
+  }
+}
+
+export async function refreshPr(env: ProjectEnv, context: UsageContext): Promise<void> {
+  const project = connected(env.project);
+
+  if (!project.prId) {
+    return;
+  }
+
+  const { client } = await authedRemote(env, context, 'read');
+  const pr = await client.getPullRequest(project.repoPath, project.prId);
+
+  if (pr) {
+    await updateProjectGit(env.db, project.id, { prState: pr.state });
+  }
 }

@@ -17,9 +17,11 @@ vi.mock('~/lib/.server/git/hosts', async (orig) => ({
   hostClient: (_h: unknown, token: string) => ({
     cloneUrl: (p: string) => `https://git.corp/${p}.git`,
     authHeader: () => `Authorization: Bearer ${token}`,
+    ...hostApi,
   }),
 }));
 
+const hostApi = vi.hoisted(() => ({ createPullRequest: vi.fn(), getPullRequest: vi.fn() }));
 const runtime = vi.mocked(callRuntime);
 const TOKEN = 'svc-token-000000';
 
@@ -29,6 +31,10 @@ let plain: Project;
 let repo: string;
 
 beforeEach(async () => {
+  hostApi.createPullRequest.mockReset();
+  hostApi.createPullRequest.mockResolvedValue({ id: '7', url: 'https://git.corp/mr/7', state: 'open', title: 't' });
+  hostApi.getPullRequest.mockReset();
+  hostApi.getPullRequest.mockResolvedValue({ id: '7', url: 'https://git.corp/mr/7', state: 'merged', title: 't' });
   runtime.mockReset();
   runtime.mockImplementation(async (_c, _p, body: any) => {
     return {
@@ -117,6 +123,66 @@ describe('/api/projects/:id/repo', () => {
     const refused = await call('dev-eko', 'POST', repo, { op: 'sync' });
     expect(refused.status).toBe(409);
     expect(await refused.json()).toEqual({ error: 'Merge in progress', code: 'merging' });
+  });
+});
+
+const auditRows = async (action: string) =>
+  (await kit.db.prepare('SELECT detail FROM audit_log WHERE action = ?').bind(action).all()).results.map((r: any) =>
+    JSON.parse(r.detail),
+  );
+
+describe('/api/projects/:id/repo — merge steps and sending out', () => {
+  const ops = () => runtime.mock.calls.map((c) => c[2] as any);
+
+  it('merge-continue passes the session user as author, merge-abort passes nothing; both answer the RepoView', async () => {
+    const cont = await call('dev-eko', 'POST', repo, { op: 'merge-continue' });
+    expect(cont.status).toBe(200);
+    expect(await cont.json()).toMatchObject({ connected: true, repoPath: 'corp/shop' });
+    expect(ops()[0]).toEqual({
+      op: 'merge-continue',
+      author: { name: expect.any(String), email: expect.any(String) },
+    });
+
+    runtime.mockClear();
+    expect((await call('dev-eko', 'POST', repo, { op: 'merge-abort' })).status).toBe(200);
+    expect(ops()[0]).toEqual({ op: 'merge-abort' });
+  });
+
+  it('publish: business 403; empty or two-line title 400; runtime untouched', async () => {
+    expect((await call('budi', 'POST', repo, { op: 'publish', title: 'x' })).status).toBe(403);
+    expect((await call('dev-eko', 'POST', repo, { op: 'publish', title: '' })).status).toBe(400);
+    expect((await call('dev-eko', 'POST', repo, { op: 'publish', title: 'a\nb' })).status).toBe(400);
+    expect((await call('dev-eko', 'POST', repo, { op: 'publish', title: 'x'.repeat(201) })).status).toBe(400);
+    expect(runtime).not.toHaveBeenCalled();
+  });
+
+  it('publish audits pr_opened then pushed, without tokens', async () => {
+    await call('dev-eko', 'POST', repo, { op: 'clone' });
+
+    const res = await call('dev-eko', 'POST', repo, { op: 'publish', title: 'Fitur', description: 'Isi' });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).pr).toEqual({ id: '7', url: 'https://git.corp/mr/7', state: 'open' });
+    expect(await auditRows('project.pr_opened')).toEqual([
+      { prId: '7', branch: `rakit/${project.slug}/1`, tokenSource: 'service' },
+    ]);
+
+    await call('dev-eko', 'POST', repo, { op: 'publish', title: 'Fitur' });
+    expect(await auditRows('project.pushed')).toEqual([
+      { branch: `rakit/${project.slug}/1`, head: 'h', tokenSource: 'service' },
+    ]);
+
+    const all = JSON.stringify((await kit.db.prepare('SELECT detail FROM audit_log').all()).results);
+    expect(all).not.toContain(TOKEN);
+    expect(all).not.toContain('Authorization');
+  });
+
+  it('refresh-pr by a viewer → 200 and stores the host state; no lease needed', async () => {
+    await call('dev-eko', 'POST', repo, { op: 'clone' });
+    await call('dev-eko', 'POST', repo, { op: 'publish', title: 'Fitur' });
+
+    const res = await call('vera', 'POST', repo, { op: 'refresh-pr' });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).pr.state).toBe('merged');
   });
 });
 

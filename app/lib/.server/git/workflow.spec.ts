@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GitHostError } from './hosts/types';
 import { gitSecretName, createGitHost } from './store';
-import { cloneRepo, repoView, RepoFlowError, startCycle, syncBase } from './workflow';
+import { cloneRepo, publish, refreshPr, repoView, RepoFlowError, startCycle, syncBase } from './workflow';
 import type { ProjectEnv } from '~/lib/.server/projects/access';
 import { createProject, getProject, updateProjectGit, type Project } from '~/lib/.server/projects/store';
 import { projectsKit } from '~/lib/.server/projects/test-kit';
@@ -13,11 +14,14 @@ vi.mock('~/lib/.server/runtime/client', async (orig) => ({
   callRuntime: vi.fn(),
 }));
 
+const hostApi = vi.hoisted(() => ({ createPullRequest: vi.fn(), getPullRequest: vi.fn() }));
+
 vi.mock('~/lib/.server/git/hosts', async (orig) => ({
   ...(await orig<typeof import('~/lib/.server/git/hosts')>()),
   hostClient: (_h: unknown, token: string) => ({
     cloneUrl: (p: string) => `https://git.corp/${p}.git`,
     authHeader: () => `Authorization: Bearer ${token}`,
+    ...hostApi,
   }),
 }));
 
@@ -36,6 +40,14 @@ const withProject = async (patch: Parameters<typeof updateProjectGit>[2] = {}) =
 };
 
 beforeEach(async () => {
+  hostApi.createPullRequest.mockReset();
+  hostApi.getPullRequest.mockReset();
+  hostApi.createPullRequest.mockResolvedValue({
+    id: '7',
+    url: 'https://git.corp/corp/shop/-/merge_requests/7',
+    state: 'open',
+    title: 't',
+  });
   runtime.mockReset();
   runtime.mockImplementation(async (_c, _p, body: any) => {
     if (body.op === 'merge') {
@@ -159,6 +171,127 @@ describe('workflow', () => {
       canPublish: false,
       host: { name: 'GL' },
       repoPath: 'corp/shop',
+    });
+  });
+
+  describe('publish', () => {
+    const input = { title: 'Fitur stok', description: 'Isi' };
+    const req = () => new Request('https://app.test/x', { method: 'POST' });
+    const branch = () => `rakit/${project.slug}/1`;
+
+    beforeEach(async () => {
+      env = { ...env, user: { ...env.user, role: 'developer' } };
+      await withProject({ cycle: 1, workBranch: branch() });
+      runtime.mockImplementation(async (_c, _p, body: any) => {
+        if (body.op === 'merge') {
+          return { op: 'merge', merged: true, conflicts: [], head: 'h' } as never;
+        }
+
+        return { op: body.op, committed: false, head: 'h9' } as never;
+      });
+    });
+
+    it('commits, fetches, merges, pushes with the user token, then creates the merge request once', async () => {
+      expect(await publish(env, ctx(), req(), input)).toEqual({
+        prUrl: 'https://git.corp/corp/shop/-/merge_requests/7',
+        created: true,
+      });
+      expect(reqs()).toEqual(['commit', 'fetch', 'merge', 'push']);
+      expect(reqOf('commit').message).toBe('Titik simpan sebelum dikirim');
+      expect(reqOf('merge')).toMatchObject({ base: 'main', onConflict: 'abort' });
+      expect(reqOf('push')).toEqual({
+        op: 'push',
+        remote: { url: 'https://git.corp/corp/shop.git', authHeader: 'Authorization: Bearer user-token-00000' },
+        base: 'main',
+        branch: branch(),
+      });
+      expect(hostApi.createPullRequest).toHaveBeenCalledWith('corp/shop', {
+        source: branch(),
+        target: 'main',
+        title: 'Fitur stok',
+        body: `Isi\n\n---\nDiajukan lewat RakIT oleh ${env.user.name}.\nProyek: Gudang\nBranch: ${branch()} → main`,
+      });
+
+      const stored = (await getProject(kit.db, project.id))!;
+      expect([stored.prId, stored.prUrl, stored.prState]).toEqual([
+        '7',
+        'https://git.corp/corp/shop/-/merge_requests/7',
+        'open',
+      ]);
+
+      runtime.mockClear();
+      expect((await publish({ ...env, project: stored }, ctx(), req(), input)).created).toBe(false);
+      expect(reqs()).toEqual(['commit', 'fetch', 'merge', 'push']);
+      expect(hostApi.createPullRequest).toHaveBeenCalledTimes(1);
+    });
+
+    it('a user without a stored token pushes with the service token', async () => {
+      const other = await kit.user('dev-eko');
+      await publish({ ...env, ...other, project: env.project, role: 'owner' }, ctx(), req(), input).catch(() => 0);
+      expect(reqOf('push').remote.authHeader).toBe('Authorization: Bearer svc-token-000000');
+    });
+
+    it('merge conflicts → 409 conflict with the files; nothing pushed, no merge request', async () => {
+      runtime.mockImplementation(async (_c, _p, body: any) =>
+        body.op === 'merge' ? ({ op: 'merge', merged: false, conflicts: ['a.ts'], head: 'h' } as never) : ({} as never),
+      );
+      await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({
+        status: 409,
+        code: 'conflict',
+        extra: { conflicts: ['a.ts'] },
+      });
+      expect(reqs()).not.toContain('push');
+      expect(hostApi.createPullRequest).not.toHaveBeenCalled();
+    });
+
+    it('push refused → 409 rejected, no merge request; no work branch → 409 no-branch; business → 403', async () => {
+      runtime.mockImplementation(async (_c, _p, body: any) => {
+        if (body.op === 'push') {
+          throw new RuntimeError('Push rejected', 409, { code: 'rejected' });
+        }
+
+        return { op: body.op, merged: true, conflicts: [] } as never;
+      });
+      await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({ status: 409, code: 'rejected' });
+      expect(hostApi.createPullRequest).not.toHaveBeenCalled();
+
+      await expect(
+        publish({ ...env, user: { ...env.user, role: 'business' } }, ctx(), req(), input),
+      ).rejects.toMatchObject({ status: 403, code: 'forbidden' });
+
+      runtime.mockClear();
+      await withProject({ workBranch: null });
+      await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({ status: 409, code: 'no-branch' });
+      expect(runtime).not.toHaveBeenCalled();
+    });
+
+    it('a stored work branch that is not a RakIT branch is refused before the runtime is called', async () => {
+      await withProject({ workBranch: 'main' });
+      await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({ status: 400, code: 'bad-branch' });
+      expect(runtime).not.toHaveBeenCalled();
+    });
+
+    it('host auth failure → 409 auth with tokenSource; existing merge request → 409 pr-exists', async () => {
+      hostApi.createPullRequest.mockRejectedValueOnce(new GitHostError('nope', 'auth'));
+      await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({
+        status: 409,
+        code: 'auth',
+        extra: { tokenSource: 'user' },
+      });
+
+      hostApi.createPullRequest.mockRejectedValueOnce(new GitHostError('dup', 'conflict'));
+      await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({ status: 409, code: 'pr-exists' });
+    });
+
+    it('refreshPr stores the host state; nothing to do without a merge request', async () => {
+      await refreshPr(env, ctx());
+      expect(hostApi.getPullRequest).not.toHaveBeenCalled();
+
+      await withProject({ prId: '7', prUrl: 'https://x/7', prState: 'open' });
+      hostApi.getPullRequest.mockResolvedValueOnce({ id: '7', url: 'https://x/7', state: 'merged', title: 't' });
+      await refreshPr(env, ctx());
+      expect(hostApi.getPullRequest).toHaveBeenCalledWith('corp/shop', '7');
+      expect((await getProject(kit.db, project.id))!.prState).toBe('merged');
     });
   });
 });
