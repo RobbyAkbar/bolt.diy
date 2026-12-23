@@ -2,15 +2,46 @@ import { spawn } from 'node:child_process';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-export type GitServerRequest = { method: string; path: string; authorization?: string; headers: http.IncomingHttpHeaders };
+export type GitServerRequest = {
+  method: string;
+  path: string;
+  authorization?: string;
+  headers: http.IncomingHttpHeaders;
+};
 
-/** `git http-backend` behind Basic auth, for specs; plain Node + git so it also runs inside a sandbox-image container. */
-export async function startGitServer({ root, user, token, host = '127.0.0.1' }: { root: string; user: string; token: string; host?: string }) {
-  const expected = `Basic ${Buffer.from(`${user}:${token}`).toString('base64')}`;
+/**
+ * `git http-backend` behind Basic auth, for specs; plain Node + git so it also runs inside a sandbox-image container.
+ * `forbiddenToken`: known but not allowed, answered 403 (GitLab's answer for a token without enough rights).
+ */
+export async function startGitServer({
+  root,
+  user,
+  token,
+  forbiddenToken,
+  host = '127.0.0.1',
+}: {
+  root: string;
+  user: string;
+  token: string;
+  forbiddenToken?: string;
+  host?: string;
+}) {
+  const basic = (t: string) => `Basic ${Buffer.from(`${user}:${t}`).toString('base64')}`;
+  const expected = basic(token);
   const requests: GitServerRequest[] = [];
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
-    requests.push({ method: req.method ?? '', path: url.pathname, authorization: req.headers.authorization, headers: req.headers });
+    requests.push({
+      method: req.method ?? '',
+      path: url.pathname,
+      authorization: req.headers.authorization,
+      headers: req.headers,
+    });
+
+    if (forbiddenToken && req.headers.authorization === basic(forbiddenToken)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain' }).end('You are not allowed');
+      return;
+    }
 
     if (req.headers.authorization !== expected) {
       res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="git"' }).end();

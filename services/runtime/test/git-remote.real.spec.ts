@@ -27,7 +27,10 @@ const savedPath = process.env.PATH;
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@x', ...args], { cwd, encoding: 'utf8' }).trim();
 const remoteOp = (request: any) =>
-  runRemote(localProvider(project, helperDir), 'id', request, { projectDir: project, relayDir: join(helperDir, 'relay') });
+  runRemote(localProvider(project, helperDir), 'id', request, {
+    projectDir: project,
+    relayDir: join(helperDir, 'relay'),
+  });
 const local = (request: Parameters<typeof runGit>[2]) => runGit(localProvider(project, helperDir), 'id', request);
 const clone = () => remoteOp({ op: 'clone', remote, base: 'main' });
 const fetchBase = () => remoteOp({ op: 'fetch', remote, base: 'main' });
@@ -118,7 +121,7 @@ beforeEach(async () => {
   git(seed, 'commit', '-qm', 'seed');
   git(seed, 'push', '-q', bare, 'main');
 
-  server = await startGitServer({ root: join(base, 'srv'), user: 'oauth2', token: TOKEN });
+  server = await startGitServer({ root: join(base, 'srv'), user: 'oauth2', token: TOKEN, forbiddenToken: 'known-but-not-allowed' });
   remote = { url: `${server.url}/repo.git`, authHeader: `Authorization: ${basic(TOKEN)}` };
   rmSync(join(stubDir, 'leak'), { force: true });
 });
@@ -161,7 +164,9 @@ describe.skipIf(!backend)('remote git through the relay, against git http-backen
     expect(await fetchBase()).toEqual({ op: 'fetch', updated: true, baseHead: theirs });
     expect(git(project, 'rev-parse', 'origin/main')).toBe(theirs);
     expect(existsSync(join(project, '.git', 'rakit-fetch.bundle'))).toBe(false);
-    expect(await local({ op: 'merge', base: 'main', author: AUTHOR, onConflict: 'abort' })).toMatchObject({ merged: true });
+    expect(await local({ op: 'merge', base: 'main', author: AUTHOR, onConflict: 'abort' })).toMatchObject({
+      merged: true,
+    });
     expect(readFileSync(join(project, 'b.txt'), 'utf8')).toBe('b.txt\n');
     expect(await fetchBase()).toEqual({ op: 'fetch', updated: false, baseHead: theirs });
     expect(tokenOnDisk(project)).toBe(false);
@@ -208,6 +213,21 @@ describe.skipIf(!backend)('remote git through the relay, against git http-backen
   it('a wrong token is auth', async () => {
     remote = { ...remote, authHeader: `Authorization: ${basic('wrong')}` };
     await expect(clone()).rejects.toMatchObject({ code: 'auth' });
+    expect(existsSync(join(project, '.git'))).toBe(false);
+  });
+
+  it('a token the server knows but forbids (403) is auth, and the push does not happen', async () => {
+    await clone();
+    await local({ op: 'branch', name: BRANCH, base: 'main' });
+    await commit('c.txt');
+    remote = { ...remote, authHeader: `Authorization: ${basic('known-but-not-allowed')}` };
+
+    await expect(push()).rejects.toMatchObject({ code: 'auth' });
+    expect(() => git(bare, 'rev-parse', '--verify', '-q', BRANCH)).toThrow();
+  });
+
+  it('clone of a base branch the server does not have is no-base', async () => {
+    await expect(remoteOp({ op: 'clone', remote, base: 'nope' })).rejects.toMatchObject({ code: 'no-base' });
     expect(existsSync(join(project, '.git'))).toBe(false);
   });
 
