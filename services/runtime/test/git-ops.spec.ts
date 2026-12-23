@@ -546,7 +546,7 @@ describe('branch and merge commands', () => {
   });
 
   it('a dirty tree and a missing base are state errors', async () => {
-    const dirty = fakeProvider({ ...ready, 'status --porcelain': { out: ' M a\n' } });
+    const dirty = fakeProvider({ ...ready, 'status --porcelain --untracked-files=no': { out: ' M a\n' } });
     const e1 = await runGit(dirty.provider, 'id', { op: 'branch', name: 'rakit/demo/1', base: 'main' }).catch((e) => e);
     expect(e1.code).toBe('dirty');
 
@@ -558,6 +558,25 @@ describe('branch and merge commands', () => {
     const e2 = await runGit(none.provider, 'id', { op: 'branch', name: 'rakit/demo/1', base: 'main' }).catch((e) => e);
     expect(e2).toBeInstanceOf(GitStateError);
     expect(e2.code).toBe('no-base');
+  });
+
+  it('untracked files neither block the branch nor get committed', async () => {
+    const { provider, subs } = fakeProvider({
+      ...ready,
+      'status --porcelain': { out: '?? .rakit/requirements.json\n' },
+      'rev-parse -q --verify refs/heads/rakit/demo/1': { code: 1 },
+    });
+    expect(await runGit(provider, 'id', { op: 'branch', name: 'rakit/demo/1', base: 'main' })).toMatchObject({ op: 'branch' });
+    expect(subs()).toContain('status --porcelain --untracked-files=no');
+    expect(subs().some((x) => x.startsWith('add') || x.startsWith('commit'))).toBe(false);
+  });
+
+  it('branch refuses while a merge is running', async () => {
+    const { provider, subs } = fakeProvider({ ...ready, 'rev-parse -q --verify MERGE_HEAD': { out: SHA } });
+    const err = await runGit(provider, 'id', { op: 'branch', name: 'rakit/demo/1', base: 'main' }).catch((e) => e);
+    expect(err).toBeInstanceOf(GitStateError);
+    expect(err.code).toBe('merging');
+    expect(subs().some((x) => x.startsWith('checkout'))).toBe(false);
   });
 
   it('merge-continue and merge-abort need a merge', async () => {

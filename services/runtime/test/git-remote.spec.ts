@@ -12,7 +12,7 @@ const S_PREFIX = ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'safe.directory
 const H_PREFIX = [
   'git', '-c', 'core.hooksPath=/dev/null', '-c', 'credential.helper=', '-c', 'protocol.allow=never',
   '-c', 'protocol.file.allow=always', '-c', 'protocol.http.allow=always', '-c', 'protocol.https.allow=always',
-  '-c', 'gc.auto=0',
+  '-c', 'gc.auto=0', '-c', 'safe.directory=*',
 ];
 const H_ENV = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', HOME: '/tmp', GIT_TERMINAL_PROMPT: '0' };
 const T_ENV = {
@@ -64,7 +64,7 @@ const CLONE = `H: clone --no-checkout --no-tags --depth 50 --single-branch --bra
 const FETCH_T = `H: -C /tmp/relay/repo fetch --no-tags ${URL_} +refs/heads/main:refs/remotes/origin/main`;
 const TRUTH_T = `H: -C /tmp/relay/repo fetch --no-tags ${URL_} +refs/heads/main:refs/truth/base`;
 const PUSH_T = `H: -C /tmp/relay/repo push ${URL_} ${SHA}:refs/heads/rakit/demo/1`;
-const SCAN = `H: gitleaks git --no-banner --redact --exit-code 3 --report-format json --report-path /tmp/relay/leaks.json --log-opts=refs/truth/base..${SHA} /tmp/relay/repo`;
+const SCAN = `H: gitleaks git --no-banner --redact --ignore-gitleaks-allow --exit-code 3 --report-format json --report-path /tmp/relay/leaks.json --log-opts=refs/truth/base..${SHA} /tmp/relay/repo`;
 const REPORT = 'H: cat /tmp/relay/leaks.json';
 const pushScript = (extra: Record<string, Reply | Reply[]> = {}) => ({
   'S: rev-parse -q --verify MERGE_HEAD': { code: 1 },
@@ -170,6 +170,7 @@ describe('runRemote clone', () => {
     ['fatal: Remote branch nope not found in upstream origin', 'no-base'],
     ["fatal: unable to access 'x': Could not resolve host: git.example.com", 'unreachable'],
     ["fatal: Remote branch main not found\nfatal: couldn't find remote ref main", 'no-base'],
+    ["remote: The project you were looking for could not be found.\nfatal: repository 'https://h/g/r.git/' not found", 'auth'],
   ])('classifies %j as %s and removes the helper', async (out, code) => {
     const { provider, remove } = fake({ [CLONE]: { code: 128, out } });
     const error = await runRemote(provider, 'id', clone).catch((e) => e);
@@ -226,6 +227,7 @@ describe('runRemote fetch', () => {
       FROM_PROJECT,
       FETCH_T,
       NEW_KEY,
+      'S: rm -f .git/rakit-fetch.bundle .git/rakit-fetch.bundle.lock',
       `H: -C /tmp/relay/repo bundle create ${P}/.git/rakit-fetch.bundle refs/remotes/origin/main ^${OLD}`,
       SANDBOX_FETCH,
       'S: rm -f .git/rakit-fetch.bundle',

@@ -391,8 +391,8 @@ export async function runGit(
 
     return ref;
   };
-  const refuseDirty = async () => {
-    if ((await git(['status', '--porcelain'])).out !== '') {
+  const refuseDirty = async (...extra: string[]) => {
+    if ((await git(['status', '--porcelain', ...extra])).out !== '') {
       throw new GitStateError('dirty', 'Ada perubahan yang belum disimpan');
     }
   };
@@ -556,7 +556,9 @@ export async function runGit(
         throw new GitStateError('no-base', 'Cabang dasar belum diambil dari server');
       }
 
-      await refuseDirty();
+      await refuseMerging();
+      // Checkout keeps untracked files (and refuses to overwrite them), so they move onto the new branch.
+      await refuseDirty('--untracked-files=no');
 
       if ((await git(['rev-parse', '-q', '--verify', `refs/heads/${request.name}`])).code === 0) {
         const r = await git(['checkout', request.name]);

@@ -22,7 +22,7 @@ const SANDBOX_GIT = ['git', '-c', 'core.hooksPath=/dev/null', '-c', `safe.direct
 const HELPER_GIT = [
   'git', '-c', 'core.hooksPath=/dev/null', '-c', 'credential.helper=', '-c', 'protocol.allow=never',
   '-c', 'protocol.file.allow=always', '-c', 'protocol.http.allow=always', '-c', 'protocol.https.allow=always',
-  '-c', 'gc.auto=0',
+  '-c', 'gc.auto=0', '-c', 'safe.directory=*',
 ];
 const HELPER_ENV = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', HOME: '/tmp', GIT_TERMINAL_PROMPT: '0' };
 const UNREACHABLE = 'Host Git tidak terjangkau dari jaringan sandbox. Periksa RAKIT_EGRESS_ALLOW.';
@@ -48,7 +48,8 @@ export function scrub(text: string, remote: GitRemote): string {
 function remoteFailure(what: string, r: Run, remote: GitRemote) {
   const out = scrub(r.out, remote);
 
-  if (/Authentication failed|HTTP 401|HTTP 403|returned error: 40[13]|could not read Username/.test(out)) {
+  // GitLab answers 404 (`repository '…' not found`) to a token without access to the project.
+  if (/Authentication failed|HTTP 401|HTTP 403|returned error: 40[13]|could not read Username|repository '.*' not found/.test(out)) {
     return new GitRemoteError('auth', 'Server Git menolak token. Periksa token Git.');
   }
 
@@ -188,6 +189,8 @@ async function steps(
       }
 
       const bundle = '.git/rakit-fetch.bundle';
+      // A bundle create killed by the deadline leaves its lock behind, which would block every later fetch.
+      await ok('rm', sandbox(['rm', '-f', bundle, `${bundle}.lock`]));
       await ok('bundle', hgit(['-C', relay, 'bundle', 'create', `${project}/${bundle}`, ref, ...(old ? [`^${old}`] : [])]));
 
       try {
@@ -228,7 +231,7 @@ async function steps(
 
       const report = `${scratch}/leaks.json`;
       const scan = await h([
-        'gitleaks', 'git', '--no-banner', '--redact', '--exit-code', '3', '--report-format', 'json',
+        'gitleaks', 'git', '--no-banner', '--redact', '--ignore-gitleaks-allow', '--exit-code', '3', '--report-format', 'json',
         '--report-path', report, `--log-opts=refs/truth/base..${head}`, relay,
       ]);
 
