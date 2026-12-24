@@ -351,6 +351,8 @@ export async function execDuplex(docker: Docker, container: string, cmd: string[
   docker.modem.demuxStream(stream, out, new PassThrough());
 
   const duplex = new Duplex({
+    // Like a TCP socket: once the far end hangs up the tunnel is over, and it closes.
+    allowHalfOpen: false,
     read() {},
     write(chunk, _encoding, done) {
       stream.write(chunk, done);
@@ -365,7 +367,12 @@ export async function execDuplex(docker: Docker, container: string, cmd: string[
     },
   });
   out.on('data', (chunk) => duplex.push(chunk));
-  stream.on('end', () => duplex.push(null));
+  stream.on('end', () => {
+    duplex.push(null);
+
+    // An idle tunnel has no reader to notice the end: without this an HTTP agent keeps it pooled and reuses it dead.
+    duplex.read(0);
+  });
   stream.on('error', (error: Error) => duplex.destroy(error));
 
   return duplex;

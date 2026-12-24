@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const volumes = new Set<string>();
@@ -66,7 +67,7 @@ vi.mock('dockerode', () => ({
   },
 }));
 
-const { DockerProvider } = await import('../src/docker-provider.js');
+const { DockerProvider, execDuplex } = await import('../src/docker-provider.js');
 const spec = { id: 'abc', owner: 'o', chatId: 'c', image: 'img', cpus: 1, memoryBytes: 1, pidsLimit: 1 };
 
 describe('DockerProvider.ensure (fake docker)', () => {
@@ -92,6 +93,23 @@ describe('DockerProvider.ensure (fake docker)', () => {
     await p.ensure(spec);
 
     expect(created[0].Env).toContain('HTTPS_PROXY=http://10.0.0.9:3128');
+  });
+});
+
+describe('execDuplex', () => {
+  it('closes when the far end hangs up, so a keep-alive pool drops it instead of reusing a dead tunnel', async () => {
+    const raw = new PassThrough();
+    const docker = {
+      getContainer: () => ({ exec: async () => ({ start: async () => raw }) }),
+      modem: { demuxStream: (stream: PassThrough, out: PassThrough) => stream.on('data', (c) => out.write(c)) },
+    };
+
+    // Idle like a pooled socket: nobody is reading it when the app closes the connection.
+    const tunnel = await execDuplex(docker as any, 'c', ['socat']);
+    const closed = new Promise((resolve) => tunnel.on('close', resolve));
+    raw.end();
+
+    await expect(Promise.race([closed, new Promise((r) => setTimeout(r, 200, 'still open'))])).resolves.toBeUndefined();
   });
 });
 
