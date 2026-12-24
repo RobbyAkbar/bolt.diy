@@ -19,6 +19,10 @@ import { until } from './helpers.js';
 // The worker is re-run from source: the host Node executes .ts natively.
 const RUNNER = fileURLToPath(new URL('../src/runner/rakit-run.ts', import.meta.url));
 
+// The runner stops every process in /proc tagged with a name: names of this run only keep two suite runs on one host apart.
+const uniq = (name: string) => `${name}-${process.pid}`;
+const [DB, WEB, API, OLD] = ['db', 'web', 'api', 'old'].map(uniq);
+
 let tmp: string;
 let project: string;
 let ctx: RunnerContext;
@@ -172,8 +176,8 @@ describe('rakit-run commands', () => {
   it('up starts processes in after order and reports running with readyAt', async () => {
     const [a, b] = [await freePort(), await freePort()];
     writeConfig([
-      { name: 'web', command: server('web', b), port: b, after: ['db'] },
-      { name: 'db', command: server('db', a, 300), port: a },
+      { name: WEB, command: server(WEB, b), port: b, after: [DB] },
+      { name: DB, command: server(DB, a, 300), port: a },
     ]);
 
     const { code, json } = await run(['up', '--json']);
@@ -182,31 +186,31 @@ describe('rakit-run commands', () => {
     expect(json.config).toBe('ok');
     expect(json.job?.state).toBe('done');
     expect(json.processes.map((p) => [p.name, p.state, p.port])).toEqual([
-      ['web', 'running', b],
-      ['db', 'running', a],
+      [WEB, 'running', b],
+      [DB, 'running', a],
     ]);
-    expect(proc(json, 'db').readyAt).toBeGreaterThan(0);
-    expect(proc(json, 'web').startedAt).toBeGreaterThanOrEqual(proc(json, 'db').readyAt!);
+    expect(proc(json, DB).readyAt).toBeGreaterThan(0);
+    expect(proc(json, WEB).startedAt).toBeGreaterThanOrEqual(proc(json, DB).readyAt!);
   });
 
   it('up is idempotent: a second up keeps the same pids', async () => {
     const port = await freePort();
-    writeConfig([{ name: 'db', command: server('db', port), port }]);
+    writeConfig([{ name: DB, command: server(DB, port), port }]);
 
     const first = await run(['up', '--json']);
     const second = await run(['up', '--json']);
 
     expect(second.code).toBe(0);
-    expect(proc(second.json, 'db').state).toBe('running');
-    expect(proc(second.json, 'db').pid).toBe(proc(first.json, 'db').pid);
+    expect(proc(second.json, DB).state).toBe('running');
+    expect(proc(second.json, DB).pid).toBe(proc(first.json, DB).pid);
     expect(second.json.job?.id).not.toBe(first.json.job?.id);
   });
 
   it('a second up while a job runs follows that job', async () => {
     const [a, b] = [await freePort(), await freePort()];
     writeConfig([
-      { name: 'db', command: server('db', a, 500), port: a },
-      { name: 'web', command: server('web', b), port: b, after: ['db'] },
+      { name: DB, command: server(DB, a, 500), port: a },
+      { name: WEB, command: server(WEB, b), port: b, after: [DB] },
     ]);
 
     const { result, lines } = await capture(() =>
@@ -220,8 +224,8 @@ describe('rakit-run commands', () => {
     expect(ids[0]).toBeDefined();
     expect(ids[1]).toBe(ids[0]);
     expect(status(ctx).processes.map((p) => p.state)).toEqual(['running', 'running']);
-    expect(groupsOf('db').size).toBe(1);
-    expect(groupsOf('web').size).toBe(1);
+    expect(groupsOf(DB).size).toBe(1);
+    expect(groupsOf(WEB).size).toBe(1);
   });
 
   it('up fails a process whose port is taken by a foreign listener', async () => {
@@ -229,79 +233,78 @@ describe('rakit-run commands', () => {
     foreign = net.createServer().listen(a);
     await new Promise((r) => foreign!.once('listening', r));
     writeConfig([
-      { name: 'db', command: server('db', a), port: a },
-      { name: 'api', command: server('api', b), port: b, after: ['db'] },
+      { name: DB, command: server(DB, a), port: a },
+      { name: API, command: server(API, b), port: b, after: [DB] },
     ]);
 
     const { code, json } = await run(['up', '--json']);
 
     expect(code).toBe(1);
-    expect(proc(json, 'db').state).toBe('failed');
-    expect(proc(json, 'db').error).toContain('already in use');
-    expect(proc(json, 'api').state).toBe('blocked');
+    expect(proc(json, DB).state).toBe('failed');
+    expect(proc(json, DB).error).toContain('already in use');
+    expect(proc(json, API).state).toBe('blocked');
     expect(foreign.listening).toBe(true);
-    expect(groupsOf('db').size).toBe(0);
+    expect(groupsOf(DB).size).toBe(0);
   });
 
   it('up reports failed with logTail when a process exits before ready', async () => {
-    writeConfig([{ name: 'db', command: 'echo boom; exit 3' }]);
+    writeConfig([{ name: DB, command: 'echo boom; exit 3' }]);
 
     const { code, json } = await run(['up', '--json']);
 
     expect(code).toBe(1);
-    expect(proc(json, 'db')).toMatchObject({ state: 'failed', exitCode: 3 });
-    expect(proc(json, 'db').logTail).toContain('boom');
+    expect(proc(json, DB)).toMatchObject({ state: 'failed', exitCode: 3 });
+    expect(proc(json, DB).logTail).toContain('boom');
   });
 
   it('up times out a process that never opens its port', async () => {
     const port = await freePort();
-    writeConfig([{ name: 'db', command: 'sleep 1000', port, readyTimeout: 1 }]);
+    writeConfig([{ name: DB, command: 'sleep 1000', port, readyTimeout: 1 }]);
 
     const { code, json } = await run(['up', '--json']);
-    const pid = readState(ctx.paths, 'db')!.pid;
+    const pid = readState(ctx.paths, DB)!.pid;
 
     expect(code).toBe(1);
-    expect(proc(json, 'db').state).toBe('failed');
-    expect(proc(json, 'db').error).toContain('timeout');
+    expect(proc(json, DB).state).toBe('failed');
+    expect(proc(json, DB).error).toContain('timeout');
     await until(() => gone(pid), 3000);
   });
 
   it('a process whose cwd leaves the project or is missing fails', async () => {
+    const [a, b] = [uniq('a'), uniq('b')];
+
     fs.symlinkSync(os.tmpdir(), path.join(project, 'out'));
     writeConfig([
-      { name: 'a', command: 'sleep 1000', cwd: 'out' },
-      { name: 'b', command: 'sleep 1000', cwd: 'nope' },
+      { name: a, command: 'sleep 1000', cwd: 'out' },
+      { name: b, command: 'sleep 1000', cwd: 'nope' },
     ]);
 
     const { code, json } = await run(['up', '--json']);
 
     expect(code).toBe(1);
-    expect(proc(json, 'a')).toMatchObject({
+    expect(proc(json, a)).toMatchObject({
       state: 'failed',
       error: expect.stringContaining('cwd leaves the project'),
     });
-    expect(proc(json, 'b')).toMatchObject({ state: 'failed', error: expect.stringContaining('does not exist') });
+    expect(proc(json, b)).toMatchObject({ state: 'failed', error: expect.stringContaining('does not exist') });
   });
 
   it('setup failure stops up', async () => {
     const port = await freePort();
-    writeConfig([{ name: 'db', command: server('db', port), port }], [{ name: 'deps', command: 'echo nope; exit 1' }]);
+    writeConfig([{ name: DB, command: server(DB, port), port }], [{ name: 'deps', command: 'echo nope; exit 1' }]);
 
     const { code, json } = await run(['up', '--json']);
 
     expect(code).toBe(1);
     expect(json.setup).toMatchObject({ state: 'failed', step: 'deps' });
     expect(json.setup?.logTail).toContain('nope');
-    expect(proc(json, 'db').state).toBe('stopped');
+    expect(proc(json, DB).state).toBe('stopped');
     expect(listStateNames(ctx.paths)).toEqual([]);
   });
 
   it('setup step timeout fails setup', async () => {
     const port = await freePort();
-    writeConfig(
-      [{ name: 'db', command: server('db', port), port }],
-      [{ name: 'deps', command: 'sleep 5', timeout: 1 }],
-    );
+    writeConfig([{ name: DB, command: server(DB, port), port }], [{ name: 'deps', command: 'sleep 5', timeout: 1 }]);
 
     const started = Date.now();
     const { code, json } = await run(['up', '--json']);
@@ -310,14 +313,14 @@ describe('rakit-run commands', () => {
     expect(Date.now() - started).toBeLessThan(4000);
     expect(json.setup?.state).toBe('failed');
     expect(json.setup?.error).toContain('timeout');
-    expect(proc(json, 'db').state).toBe('stopped');
+    expect(proc(json, DB).state).toBe('stopped');
   });
 
   it('down stops in reverse order and kills the whole process group', async () => {
     const [a, b] = [await freePort(), await freePort()];
     writeConfig([
-      { name: 'db', command: server('db', a), port: a },
-      { name: 'web', command: `sleep 1000 & echo $! > ${tmp}/child.pid; ${server('web', b)}`, port: b, after: ['db'] },
+      { name: DB, command: server(DB, a), port: a },
+      { name: WEB, command: `sleep 1000 & echo $! > ${tmp}/child.pid; ${server(WEB, b)}`, port: b, after: [DB] },
     ]);
     expect((await run(['up'])).code).toBe(0);
 
@@ -329,20 +332,20 @@ describe('rakit-run commands', () => {
 
     expect(code).toBe(0);
     expect(json.processes.map((p) => p.state)).toEqual(['stopped', 'stopped']);
-    expect(fs.readFileSync(`${tmp}/stop.log`, 'utf8')).toBe('web,db,');
+    expect(fs.readFileSync(`${tmp}/stop.log`, 'utf8')).toBe(`${WEB},${DB},`);
     await until(() => gone(child), 3000);
   });
 
   it('down stops a running process that is no longer in the config', async () => {
     const [a, b] = [await freePort(), await freePort()];
     writeConfig([
-      { name: 'db', command: server('db', a), port: a },
-      { name: 'old', command: server('old', b), port: b },
+      { name: DB, command: server(DB, a), port: a },
+      { name: OLD, command: server(OLD, b), port: b },
     ]);
     expect((await run(['up'])).code).toBe(0);
 
-    const pid = readState(ctx.paths, 'old')!.pid;
-    writeConfig([{ name: 'db', command: server('db', a), port: a }]);
+    const pid = readState(ctx.paths, OLD)!.pid;
+    writeConfig([{ name: DB, command: server(DB, a), port: a }]);
 
     expect((await run(['down'])).code).toBe(0);
 
@@ -354,13 +357,13 @@ describe('rakit-run commands', () => {
     const port = await freePort();
     writeConfig([
       {
-        name: 'db',
+        name: DB,
         command: `node -e "require('net').createServer().listen(${port})" & echo $! > ${tmp}/child.pid; sleep 1; exit 0`,
         port,
       },
     ]);
     expect((await run(['up'])).code).toBe(0);
-    await until(() => proc(status(ctx), 'db').state === 'exited', 5000);
+    await until(() => proc(status(ctx), DB).state === 'exited', 5000);
 
     const child = Number(fs.readFileSync(`${tmp}/child.pid`, 'utf8'));
     extraPids.push(child);
@@ -373,24 +376,24 @@ describe('rakit-run commands', () => {
 
     const again = await run(['up', '--json']);
     expect(again.code).toBe(0);
-    expect(proc(again.json, 'db').error ?? '').not.toContain('already in use');
+    expect(proc(again.json, DB).error ?? '').not.toContain('already in use');
   });
 
   it('a process that fails before ready leaves no survivors', async () => {
-    writeConfig([{ name: 'db', command: 'sleep 1000 & setsid sleep 1001 & sleep 0.2; exit 3' }]);
+    writeConfig([{ name: DB, command: 'sleep 1000 & setsid sleep 1001 & sleep 0.2; exit 3' }]);
 
     const { code, json } = await run(['up', '--json']);
 
     expect(code).toBe(1);
-    expect(proc(json, 'db')).toMatchObject({ state: 'failed', exitCode: 3 });
-    expect(testPids('db')).toEqual([]);
+    expect(proc(json, DB)).toMatchObject({ state: 'failed', exitCode: 3 });
+    expect(testPids(DB)).toEqual([]);
   });
 
   it('a process that exits after ready is exited', async () => {
     const port = await freePort();
     writeConfig([
       {
-        name: 'db',
+        name: DB,
         command: `node -e "require('net').createServer().listen(${port});setTimeout(()=>process.exit(5),400)"`,
         port,
       },
@@ -398,30 +401,30 @@ describe('rakit-run commands', () => {
 
     expect((await run(['up'])).code).toBe(0);
 
-    await until(() => proc(status(ctx), 'db').state === 'exited', 3000);
+    await until(() => proc(status(ctx), DB).state === 'exited', 3000);
   });
 
   it('started processes do not carry BOLT_EXEC', async () => {
     ctx = makeCtx({ ...process.env, BOLT_EXEC: 't' });
 
     const port = await freePort();
-    writeConfig([{ name: 'db', command: server('db', port, 1000), port }]);
+    writeConfig([{ name: DB, command: server(DB, port, 1000), port }]);
 
     expect((await run(['up', '--wait', '0'])).code).toBe(0);
 
     const worker = readJob(ctx.paths)!.workerPid!;
     expect(environOf(worker)).not.toContain('BOLT_EXEC=t');
 
-    await until(() => proc(status(ctx), 'db').state === 'running', 5000);
+    await until(() => proc(status(ctx), DB).state === 'running', 5000);
 
-    const env = environOf(readState(ctx.paths, 'db')!.pid);
-    expect(env).toContain('RAKIT_RUN=db');
+    const env = environOf(readState(ctx.paths, DB)!.pid);
+    expect(env).toContain(`RAKIT_RUN=${DB}`);
     expect(env).not.toContain('BOLT_EXEC=t');
   });
 
   it('--wait 0 returns at once with job.state running', async () => {
     const port = await freePort();
-    writeConfig([{ name: 'db', command: server('db', port, 1500), port }]);
+    writeConfig([{ name: DB, command: server(DB, port, 1500), port }]);
 
     const started = Date.now();
     const { code, json } = await run(['up', '--json', '--wait', '0']);
@@ -433,13 +436,13 @@ describe('rakit-run commands', () => {
 
   it('down without names stops alive processes when run.json is invalid', async () => {
     const port = await freePort();
-    writeConfig([{ name: 'db', command: server('db', port), port }]);
+    writeConfig([{ name: DB, command: server(DB, port), port }]);
     expect((await run(['up'])).code).toBe(0);
 
-    const pid = readState(ctx.paths, 'db')!.pid;
+    const pid = readState(ctx.paths, DB)!.pid;
     fs.writeFileSync(path.join(project, '.rakit/run.json'), '{');
 
-    expect((await run(['down', 'db'])).code).toBe(2);
+    expect((await run(['down', DB])).code).toBe(2);
     expect(gone(pid)).toBe(false);
     expect((await run(['up'])).code).toBe(2);
 
@@ -453,17 +456,17 @@ describe('rakit-run commands', () => {
 
   it('status lists alive processes when run.json is missing', async () => {
     const port = await freePort();
-    writeConfig([{ name: 'db', command: server('db', port), port }]);
+    writeConfig([{ name: DB, command: server(DB, port), port }]);
     expect((await run(['up'])).code).toBe(0);
 
-    const pid = readState(ctx.paths, 'db')!.pid;
+    const pid = readState(ctx.paths, DB)!.pid;
     fs.rmSync(path.join(project, '.rakit/run.json'));
 
     const s = status(ctx);
 
     expect(s.config).toBe('missing');
     expect(s.error).toBeDefined();
-    expect(s.processes).toEqual([expect.objectContaining({ name: 'db', state: 'running', port, pid })]);
+    expect(s.processes).toEqual([expect.objectContaining({ name: DB, state: 'running', port, pid })]);
 
     expect((await run(['down'])).code).toBe(2);
     await until(() => gone(pid), 3000);
@@ -472,7 +475,7 @@ describe('rakit-run commands', () => {
 
   it('a restart while an up job runs reports busy with the up job', async () => {
     const port = await freePort();
-    writeConfig([{ name: 'db', command: server('db', port, 1000), port }]);
+    writeConfig([{ name: DB, command: server(DB, port, 1000), port }]);
 
     const up = await run(['up', '--json', '--wait', '0']);
     const restart = await run(['restart', '--json']);
@@ -481,7 +484,7 @@ describe('rakit-run commands', () => {
     expect(restart.code).toBe(0);
     expect(restart.json.job?.id).toBe(up.json.job?.id);
     expect(restart.json.busy).toEqual({ action: 'up', names: [] });
-    expect(proc(restart.json, 'db').state).toBe('running');
+    expect(proc(restart.json, DB).state).toBe('running');
   });
 
   it('main returns 2 for a missing config and 64 for an unknown command', async () => {
