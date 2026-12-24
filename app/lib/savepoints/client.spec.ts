@@ -25,6 +25,12 @@ describe('save point client', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('surfaces the code of a refused save', async () => {
+    open(true);
+    fetchMock.mockReturnValueOnce(json({ error: 'merge in progress', code: 'merging' }, 409));
+    await expect(savePoint()).rejects.toMatchObject({ status: 409, code: 'merging' });
+  });
+
   it('sets [] without fetching when not on Remote', async () => {
     open(true);
     runtimeKind.set('webcontainer');

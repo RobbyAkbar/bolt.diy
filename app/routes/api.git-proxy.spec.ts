@@ -1,6 +1,10 @@
 import { createStaticHandler, RouterContextProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { action, isAllowedGitHost, loader } from './api.git-proxy.$';
+import { migrate } from '~/lib/.server/db/migrations';
+import { createGitHost } from '~/lib/.server/git/store';
+import { loadMasterKey } from '~/lib/.server/settings/crypto';
+import { createTestD1 } from '~/lib/.server/usage/test-d1';
 
 const { queryRoute } = createStaticHandler([{ path: '/api/git-proxy/*', loader, action }]);
 
@@ -153,5 +157,39 @@ describe('/api/git-proxy', () => {
     fetchMock.mockResolvedValueOnce(new Response('ok'));
     await get('/api/git-proxy/github.com/a/b', {}, { Authorization: 'Basic c2VjcmV0' });
     expect(JSON.stringify(logSpy.mock.calls)).not.toContain('c2VjcmV0');
+  });
+});
+
+describe('/api/git-proxy with a company git host', () => {
+  const serverEnv = (db: D1Database) => ({
+    AUTH_USER_HEADER: 'X-Auth-User',
+    USAGE_DB: db,
+    HISTORY_BLOBS: {} as R2Bucket,
+  });
+
+  it('answers 404 before any upstream fetch once a host exists; unchanged without one', async () => {
+    const db = createTestD1();
+    await migrate(db);
+    fetchMock.mockResolvedValue(new Response('ok'));
+
+    expect((await get('/api/git-proxy/github.com/x', serverEnv(db))).status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const mk = (await loadMasterKey({
+      cloudflare: { env: { SECRETS_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString('base64') } },
+    }))!;
+    await createGitHost(db, mk, {
+      kind: 'gitlab',
+      name: 'corp',
+      baseUrl: 'https://git.corp.example',
+      allowUserTokens: false,
+      defaultNamespace: null,
+      token: 'glpat-abcdefgh1234',
+    });
+
+    const res = await get('/api/git-proxy/github.com/x', serverEnv(db));
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: 'Not found' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

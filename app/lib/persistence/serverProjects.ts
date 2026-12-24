@@ -16,6 +16,18 @@ export type ProjectView = {
   lease: { userId: string; name: string; expiresAt: string } | null;
   archivedAt: string | null;
   updatedAt: string;
+
+  // Git fields are optional: the server always sends them, older fixtures do not.
+  kind?: 'new' | 'existing';
+  registeredRepoId?: string | null;
+  gitHostId?: string | null;
+  repoPath?: string | null;
+  baseBranch?: string | null;
+  workBranch?: string | null;
+  cycle?: number;
+  prId?: string | null;
+  prUrl?: string | null;
+  prState?: 'open' | 'merged' | 'closed' | null;
 };
 
 export type Member = {
@@ -32,9 +44,10 @@ export async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
 
   if (!response.ok) {
-    const { error } = (await response.json().catch(() => ({}))) as { error?: string };
+    const { error, code } = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
     throw Object.assign(new Error(error || `Project request failed (${response.status})`), {
       status: response.status,
+      code,
     });
   }
 
@@ -48,6 +61,9 @@ export const jsonInit = (method: string, body: unknown): RequestInit => ({
 });
 
 export const listProjects = () => call<ProjectView[]>('/api/projects');
+
+export const createProject = (name: string, registeredRepoId?: string) =>
+  call<ProjectView>('/api/projects', jsonInit('POST', { name, ...(registeredRepoId ? { registeredRepoId } : {}) }));
 
 export const getProject = (id: string) => call<ProjectView>(projectPath(id));
 

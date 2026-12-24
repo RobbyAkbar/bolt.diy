@@ -12,6 +12,7 @@ import { Dialog, DialogDescription, DialogRoot, DialogTitle, DialogButton } from
 import { Switch } from '~/components/ui/Switch';
 import { activateConnector, type ConnectorActivationId } from '~/lib/services/connectorActivation';
 import { useMCPStore, type ConnectorId } from '~/lib/stores/mcp';
+import { useCompanyGit } from '~/lib/stores/session';
 import { classNames } from '~/utils/classNames';
 
 type ConnectorType = 'github' | 'gitlab' | 'vercel' | 'netlify' | 'supabase' | 'browser-use-cloud';
@@ -133,6 +134,7 @@ const CATEGORY_LABELS = {
 };
 
 export default function ConnectorsTab() {
+  const companyGit = useCompanyGit();
   const [selectedConnector, setSelectedConnector] = useState<ConnectorType | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [credentialConnector, setCredentialConnector] = useState<Connector | null>(null);
@@ -217,7 +219,7 @@ export default function ConnectorsTab() {
   };
 
   // Group connectors by category
-  const connectorsByCategory = CONNECTORS.reduce(
+  const connectorsByCategory = CONNECTORS.filter((c) => !(companyGit && c.category === 'source-control')).reduce(
     (acc, connector) => {
       if (!acc[connector.category]) {
         acc[connector.category] = [];

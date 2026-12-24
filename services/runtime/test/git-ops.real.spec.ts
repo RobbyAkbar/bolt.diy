@@ -1,0 +1,161 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { gitLock, runGit } from '../src/git-ops.js';
+import { hasGit, localProvider } from './helpers.js';
+
+const AUTHOR = { name: 'Ana', email: 'ana@x' };
+let dir: string;
+
+const sh = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+const write = (name: string, text: string) => writeFileSync(join(dir, name), text);
+const run = (request: Parameters<typeof runGit>[2]) => runGit(localProvider(dir), 'id', request);
+const commit = (message: string) => run({ op: 'commit', message, author: AUTHOR });
+const status = () => run({ op: 'status' }) as Promise<any>;
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'rakit-git-'));
+  write('a.txt', 'one\n');
+  await commit('first');
+  // What `git fetch` would leave behind: origin/main at the first commit.
+  sh('update-ref', 'refs/remotes/origin/main', 'HEAD');
+});
+
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+/** Leaves the work branch and origin/main with different edits of a.txt. */
+async function diverge() {
+  await run({ op: 'branch', name: 'rakit/demo/1', base: 'main' });
+  write('a.txt', 'mine\n');
+  await commit('mine');
+  sh('checkout', '-q', '--detach', 'origin/main');
+  write('a.txt', 'theirs\n');
+  sh('-c', 'user.name=T', '-c', 'user.email=t@x', 'commit', '-qam', 'theirs');
+  sh('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  sh('checkout', '-q', 'rakit/demo/1');
+}
+
+describe.skipIf(!hasGit)('git operations on a real repository', () => {
+  it('branch creates from origin/main, then only switches', async () => {
+    const created = (await run({ op: 'branch', name: 'rakit/demo/1', base: 'main' })) as any;
+    expect(created.branch).toBe('rakit/demo/1');
+    expect(created.head).toBe(sh('rev-parse', 'origin/main'));
+    expect((await status()).branch).toBe('rakit/demo/1');
+
+    sh('checkout', '-q', '--detach');
+    expect(await run({ op: 'branch', name: 'rakit/demo/1', base: 'main' })).toEqual({
+      op: 'branch',
+      branch: 'rakit/demo/1',
+      head: created.head,
+    });
+    expect((await status()).branch).toBe('rakit/demo/1');
+  });
+
+  it('two commits fired together through gitLock both resolve without a duplicate', async () => {
+    write('b.txt', 'b\n');
+    const first = gitLock('id', () => commit('one'));
+    const second = gitLock('id', () => commit('two'));
+    const results = (await Promise.all([first, second])) as any[];
+
+    expect(results.map((r) => r.committed).sort()).toEqual([false, true]);
+    expect(sh('log', '--format=%s')).toBe('one\nfirst');
+  });
+
+  it('merge keep leaves the conflict, blocks commit, and continues once resolved', async () => {
+    await diverge();
+    const before = sh('rev-parse', 'HEAD');
+    const merged = (await run({ op: 'merge', base: 'main', author: AUTHOR, onConflict: 'keep' })) as any;
+    expect(merged).toEqual({ op: 'merge', merged: false, conflicts: ['a.txt'], head: before });
+
+    await expect(commit('x')).rejects.toMatchObject({ code: 'merging' });
+    expect(await status()).toMatchObject({ merging: true, conflicts: ['a.txt'] });
+
+    await expect(run({ op: 'merge-continue', author: AUTHOR })).rejects.toMatchObject({
+      code: 'unresolved',
+      message: 'a.txt',
+    });
+
+    expect(await status()).toMatchObject({ merging: true, conflicts: ['a.txt'] });
+
+    write('a.txt', 'both\n');
+    const done = (await run({ op: 'merge-continue', author: AUTHOR })) as any;
+    expect(sh('rev-list', '--parents', '-n', '1', done.head).split(' ')).toHaveLength(3);
+    expect(sh('log', '-1', '--format=%s')).toBe('Gabung main terbaru');
+    expect(await status()).toMatchObject({ merging: false, conflicts: [], dirty: false });
+  });
+
+  /** Both sides touch b.txt (mine edits, theirs deletes it); with `withA` they also both edit a.txt. */
+  async function modifyDelete(withA: boolean) {
+    write('b.txt', 'b\n');
+    await commit('add b');
+    sh('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await run({ op: 'branch', name: 'rakit/demo/1', base: 'main' });
+    write('b.txt', 'mine\n');
+    withA && write('a.txt', 'mine\n');
+    await commit('mine');
+    sh('checkout', '-q', '--detach', 'origin/main');
+    sh('rm', '-q', 'b.txt');
+    withA && write('a.txt', 'theirs\n');
+    sh('-c', 'user.name=T', '-c', 'user.email=t@x', 'commit', '-qam', 'theirs');
+    sh('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    sh('checkout', '-q', 'rakit/demo/1');
+    const merged = (await run({ op: 'merge', base: 'main', author: AUTHOR, onConflict: 'keep' })) as any;
+    expect(merged.conflicts).toEqual(withA ? ['a.txt', 'b.txt'] : ['b.txt']);
+  }
+
+  it('a modify/delete conflict resolved by removing the file continues', async () => {
+    await modifyDelete(false);
+    rmSync(join(dir, 'b.txt'));
+    const done = (await run({ op: 'merge-continue', author: AUTHOR })) as any;
+    expect(sh('rev-list', '--parents', '-n', '1', done.head).split(' ')).toHaveLength(3);
+    expect(await status()).toMatchObject({ merging: false, dirty: false });
+  });
+
+  it('a marker file next to a removed unmerged path is unresolved', async () => {
+    await modifyDelete(true);
+    rmSync(join(dir, 'b.txt'));
+    await expect(run({ op: 'merge-continue', author: AUTHOR })).rejects.toMatchObject({
+      code: 'unresolved',
+      message: 'a.txt',
+    });
+    expect(await status()).toMatchObject({ merging: true, conflicts: ['a.txt', 'b.txt'] });
+  });
+
+  it('merge abort leaves a clean tree at the old head', async () => {
+    await diverge();
+    const before = sh('rev-parse', 'HEAD');
+    const merged = (await run({ op: 'merge', base: 'main', author: AUTHOR, onConflict: 'abort' })) as any;
+    expect(merged).toMatchObject({ merged: false, conflicts: ['a.txt'] });
+    expect(await status()).toMatchObject({ merging: false, dirty: false, head: before });
+  });
+
+  it('merge-abort undoes a kept merge', async () => {
+    await diverge();
+    await run({ op: 'merge', base: 'main', author: AUTHOR, onConflict: 'keep' });
+    const aborted = (await run({ op: 'merge-abort' })) as any;
+    expect(aborted.head).toBe(sh('rev-parse', 'HEAD'));
+    expect(await status()).toMatchObject({ merging: false, dirty: false });
+  });
+
+  it('commits keep .env files out but .env.example in, and append the secrets block once, also to an older repository', async () => {
+    // An exclude file from before the secrets block existed.
+    writeFileSync(join(dir, '.git/info/exclude'), '# rakit defaults\nnode_modules/\n');
+    write('.env', 'K=1\n');
+    write('.env.local', 'K=2\n');
+    write('.env.example', 'K=\n');
+    await commit('env');
+    await commit('again');
+
+    expect(sh('ls-files').split('\n')).toEqual(['.env.example', 'a.txt']);
+    expect(readFileSync(join(dir, '.git/info/exclude'), 'utf8').split('\n').filter((l) => l === '# rakit secrets')).toHaveLength(1);
+  });
+
+  it('an up-to-date merge is merged:true', async () => {
+    expect(await run({ op: 'merge', base: 'main', author: AUTHOR, onConflict: 'abort' })).toMatchObject({
+      merged: true,
+      conflicts: [],
+    });
+  });
+});

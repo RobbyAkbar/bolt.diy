@@ -97,6 +97,12 @@ describe('/api/projects/:id/git', () => {
     runtime.mockRejectedValueOnce(new RuntimeError('x', 409));
     expect((await call('budi', 'POST', git, { op: 'commit' })).status).toBe(409);
 
+    runtime.mockRejectedValueOnce(new RuntimeError('Merge in progress', 409, { code: 'merging' }));
+
+    const merging = await call('budi', 'POST', git, { op: 'commit' });
+    expect(merging.status).toBe(409);
+    expect(await merging.json()).toEqual({ error: 'Merge in progress', code: 'merging' });
+
     runtime.mockRejectedValueOnce(new RuntimeError('secret internal trace', 500));
 
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -116,6 +122,30 @@ describe('/api/projects/:id/git', () => {
     const res400 = await call('budi', 'GET', `${git}?op=status`);
     expect(res400.status).toBe(400);
     expect(await res400.json()).toEqual({ error: 'unknown commit' });
+  });
+
+  it('a repository project without a work branch refuses commit and restore with not-cloned; runtime untouched', async () => {
+    const repo = await createProject(db, {
+      name: 'Toko',
+      ownerId: project.ownerId,
+      repo: { id: 'r1', gitHostId: 'h1', repoPath: 'corp/shop', baseBranch: 'main' },
+    });
+
+    const url = `/api/projects/${repo.id}/git`;
+
+    for (const body of [
+      { op: 'commit', reason: 'agent' },
+      { op: 'restore', sha: 'abc1234' },
+    ]) {
+      const res = await call('ani', 'POST', url, body);
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: 'Repository code has not been taken yet', code: 'not-cloned' });
+    }
+
+    expect(runtime).not.toHaveBeenCalled();
+
+    // A project without a repository is unchanged.
+    expect((await call('ani', 'POST', git, { op: 'commit' })).status).toBe(200);
   });
 
   it('POST from a foreign origin is 403', async () => {

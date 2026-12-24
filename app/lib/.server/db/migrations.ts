@@ -32,6 +32,15 @@ export async function addColumnIfMissing(
   return true;
 }
 
+const GIT_DDL = [
+  `CREATE TABLE IF NOT EXISTS git_hosts (id TEXT PRIMARY KEY, kind TEXT NOT NULL,
+    name TEXT, base_url TEXT NOT NULL, allow_user_tokens INTEGER NOT NULL DEFAULT 1, default_namespace TEXT,
+    svc_ciphertext TEXT NOT NULL, svc_iv TEXT NOT NULL, svc_key_fp TEXT NOT NULL, updated_at INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS registered_repos (id TEXT PRIMARY KEY, name TEXT, description TEXT, git_host_id TEXT NOT NULL,
+    repo_path TEXT NOT NULL, base_branch TEXT NOT NULL, audience TEXT NOT NULL, status TEXT NOT NULL,
+    onboarded_by TEXT, updated_at INTEGER, UNIQUE (git_host_id, repo_path))`,
+];
+
 const BASELINE = [
   'CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, created_at TEXT)',
   'CREATE TABLE IF NOT EXISTS user_identities (provider TEXT, subject TEXT, user_id TEXT, PRIMARY KEY (provider, subject))',
@@ -114,6 +123,26 @@ export const MIGRATIONS: Migration[] = [
       }
 
       await db.prepare('CREATE INDEX IF NOT EXISTS idx_usage_userid_ts ON usage(user_id, ts)').run();
+    },
+  },
+  {
+    version: 6,
+    name: 'git',
+    up: async (db) => {
+      for (const sql of GIT_DDL) {
+        await db.prepare(sql).run();
+      }
+
+      await addColumnIfMissing(db, 'git_hosts', 'svc_last4', 'TEXT');
+
+      for (const [c, def] of [
+        ['cycle', 'INTEGER NOT NULL DEFAULT 0'],
+        ['pr_id', 'TEXT'],
+        ['pr_url', 'TEXT'],
+        ['pr_state', 'TEXT'],
+      ]) {
+        await addColumnIfMissing(db, 'projects', c, def);
+      }
     },
   },
 ];

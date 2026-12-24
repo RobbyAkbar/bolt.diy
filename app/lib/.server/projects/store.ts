@@ -19,6 +19,15 @@ export type Project = {
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
+  registeredRepoId: string | null;
+  gitHostId: string | null;
+  repoPath: string | null;
+  baseBranch: string | null;
+  workBranch: string | null;
+  cycle: number;
+  prId: string | null;
+  prUrl: string | null;
+  prState: 'open' | 'merged' | 'closed' | null;
 };
 
 export type Member = {
@@ -46,6 +55,15 @@ type ProjectRow = {
   created_at: string;
   updated_at: string;
   archived_at: string | null;
+  registered_repo_id: string | null;
+  git_host_id: string | null;
+  repo_path: string | null;
+  base_branch: string | null;
+  work_branch: string | null;
+  cycle: number | null;
+  pr_id: string | null;
+  pr_url: string | null;
+  pr_state: string | null;
 };
 
 const toProject = (r: ProjectRow): Project => ({
@@ -62,6 +80,15 @@ const toProject = (r: ProjectRow): Project => ({
   createdAt: r.created_at,
   updatedAt: r.updated_at,
   archivedAt: r.archived_at,
+  registeredRepoId: r.registered_repo_id,
+  gitHostId: r.git_host_id,
+  repoPath: r.repo_path,
+  baseBranch: r.base_branch,
+  workBranch: r.work_branch,
+  cycle: r.cycle ?? 0,
+  prId: r.pr_id,
+  prUrl: r.pr_url,
+  prState: r.pr_state === 'open' || r.pr_state === 'merged' || r.pr_state === 'closed' ? r.pr_state : null,
 });
 
 export function activeLease(p: Pick<Project, 'leaseUserId' | 'leaseExpiresAt'>, now: number): Lease | null {
@@ -100,7 +127,13 @@ export async function effectiveGlobalRole(
 
 export async function createProject(
   db: D1Database,
-  input: { name: string; ownerId: string; description?: string; kind?: 'new' | 'existing' },
+  input: {
+    name: string;
+    ownerId: string;
+    description?: string;
+    kind?: 'new' | 'existing';
+    repo?: { id: string; gitHostId: string; repoPath: string; baseBranch: string };
+  },
 ): Promise<Project> {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -109,8 +142,9 @@ export async function createProject(
   await db.batch([
     db
       .prepare(
-        `INSERT INTO projects (id, slug, name, description, kind, owner_id, sandbox_id, blob_prefix, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO projects (id, slug, name, description, kind, owner_id, sandbox_id, blob_prefix, created_at, updated_at,
+           registered_repo_id, git_host_id, repo_path, base_branch)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         id,
@@ -123,6 +157,10 @@ export async function createProject(
         `p/${id}`,
         now,
         now,
+        input.repo?.id ?? null,
+        input.repo?.gitHostId ?? null,
+        input.repo?.repoPath ?? null,
+        input.repo?.baseBranch ?? null,
       ),
     db
       .prepare(
@@ -180,6 +218,31 @@ export async function updateProject(
     .run();
 
   return getProject(db, id);
+}
+
+const GIT_COLUMNS = { workBranch: 'work_branch', cycle: 'cycle', prId: 'pr_id', prUrl: 'pr_url', prState: 'pr_state' };
+
+export async function updateProjectGit(
+  db: D1Database,
+  id: string,
+  patch: Partial<Pick<Project, 'workBranch' | 'cycle' | 'prId' | 'prUrl' | 'prState'>>,
+): Promise<void> {
+  const sets: string[] = ['updated_at = ?'];
+  const values: (string | number | null)[] = [new Date().toISOString()];
+
+  for (const [key, column] of Object.entries(GIT_COLUMNS)) {
+    const v = patch[key as keyof typeof patch];
+
+    if (v !== undefined) {
+      sets.push(`${column} = ?`);
+      values.push(v);
+    }
+  }
+
+  await db
+    .prepare(`UPDATE projects SET ${sets.join(', ')} WHERE id = ?`)
+    .bind(...values, id)
+    .run();
 }
 
 /** Replaces the default name once (first chat title); the slug follows. Later calls are no-ops. */

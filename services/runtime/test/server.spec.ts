@@ -89,6 +89,7 @@ describe('runtime server', () => {
   const provider = {
     exec: vi.fn(async (_id: string, argv: string[]): Promise<any> => (isInstall(argv) ? installSession() : session)),
     connect: vi.fn(async () => net.connect(targetPort, '127.0.0.1')),
+    helper: vi.fn(),
   };
   const stopWatch = vi.fn();
 
@@ -156,7 +157,7 @@ describe('runtime server', () => {
       answerGit();
       const res = await post({ 'x-rakit-internal': INTERNAL });
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ op: 'status', initialized: false, head: null, dirty: false });
+      expect(await res.json()).toEqual({ op: 'status', initialized: false, head: null, dirty: false, branch: null, merging: false, conflicts: [] });
       expect(authorize).not.toHaveBeenCalled();
     });
 
@@ -175,8 +176,74 @@ describe('runtime server', () => {
       expect((await post({ 'x-rakit-internal': INTERNAL }, { op: 'status' }, 'f'.repeat(16))).status).toBe(409);
     });
 
+    it('answers 409 with the code for a git state error', async () => {
+      // The first command (MERGE_HEAD lookup) succeeds: a merge is running.
+      provider.exec.mockImplementationOnce(async () => ({ ...fakeSession(), onData: vi.fn(), exit: Promise.resolve(0) }));
+      const res = await post(
+        { 'x-rakit-internal': INTERNAL },
+        { op: 'commit', message: 'm', author: { name: 'A', email: 'a@b' } },
+      );
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: 'Penggabungan belum selesai', code: 'merging' });
+    });
+
     it('answers 400 for a bad request', async () => {
       expect((await post({ 'x-rakit-internal': INTERNAL }, { op: 'nope' })).status).toBe(400);
+    });
+
+    describe('remote operations', () => {
+      const HEADER = 'Authorization: Basic b2F1dGgyOnRvaw==';
+      const remote = { url: 'https://git.example.com/g/r.git', authHeader: HEADER };
+      const SHA = 'a'.repeat(40);
+      const reply = (code: number, out = '') => ({
+        ...fakeSession(),
+        onData: (cb: (c: Uint8Array) => void) => cb(new TextEncoder().encode(out)),
+        exit: Promise.resolve(code),
+      });
+      const remove = vi.fn(async () => undefined);
+      const helperExec = vi.fn(async (argv: string[]) => {
+        const line = argv.join(' ');
+        if (argv[0] === 'gitleaks') return reply(3);
+        if (argv[0] === 'cat') return reply(0, JSON.stringify([{ RuleID: 'generic-api-key', File: '.env', Commit: SHA }]));
+        return reply(0, line.includes('rev-parse') ? SHA : '');
+      });
+
+      beforeEach(() => provider.helper.mockResolvedValue({ exec: helperExec, remove }));
+
+      it('answers 409 with the code for a clone into a project that is not empty', async () => {
+        provider.exec.mockImplementationOnce(async () => reply(0, 'x.txt'));
+        const res = await post({ 'x-rakit-internal': INTERNAL }, { op: 'clone', remote, base: 'main' });
+        expect(res.status).toBe(409);
+        expect(await res.json()).toMatchObject({ code: 'not-empty' });
+        expect(remove).toHaveBeenCalledTimes(1);
+      });
+
+      it('answers 409 secrets with the findings and no token', async () => {
+        // MERGE_HEAD lookup, status, HEAD.
+        provider.exec
+          .mockImplementationOnce(async () => reply(1))
+          .mockImplementationOnce(async () => reply(0))
+          .mockImplementationOnce(async () => reply(0, SHA));
+        const res = await post(
+          { 'x-rakit-internal': INTERNAL },
+          { op: 'push', remote, base: 'main', branch: 'rakit/demo/1' },
+        );
+        const text = await res.text();
+        expect(res.status).toBe(409);
+        expect(JSON.parse(text)).toEqual({
+          error: expect.any(String),
+          code: 'secrets',
+          findings: [{ rule: 'generic-api-key', file: '.env', commit: SHA.slice(0, 7) }],
+        });
+        expect(text).not.toContain('b2F1dGgyOnRvaw==');
+        expect(helperExec.mock.calls.some(([argv]) => argv.includes('push'))).toBe(false);
+      });
+
+      it('answers 400 for a push to the base branch', async () => {
+        const res = await post({ 'x-rakit-internal': INTERNAL }, { op: 'push', remote, base: 'main', branch: 'main' });
+        expect(res.status).toBe(400);
+        expect(provider.helper).not.toHaveBeenCalled();
+      });
     });
   });
 

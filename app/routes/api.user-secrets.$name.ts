@@ -2,7 +2,13 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { isPlainObject, readJson } from '~/lib/.server/history/http';
 import { loadMasterKey } from '~/lib/.server/settings/crypto';
 import { withSettings } from '~/lib/.server/settings/http';
-import { deleteSecret, isSecretName, normalizeSecretValue, putSecret } from '~/lib/.server/settings/store';
+import {
+  deleteSecret,
+  isGitSecretName,
+  isSecretName,
+  normalizeSecretValue,
+  putSecret,
+} from '~/lib/.server/settings/store';
 import type { UsageContext } from '~/lib/.server/usage/identity';
 
 export const loader = (args: LoaderFunctionArgs) => withSettings(args, [], async () => new Response(null));
@@ -11,7 +17,7 @@ export const action = (args: ActionFunctionArgs) =>
   withSettings(args, ['PUT', 'DELETE'], async ({ db, userId }) => {
     const name = args.params.name ?? '';
 
-    if (!isSecretName(name)) {
+    if (!isSecretName(name) || isGitSecretName(name)) {
       return Response.json({ error: 'invalid name' }, { status: 400 });
     }
 

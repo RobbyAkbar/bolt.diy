@@ -23,6 +23,7 @@ export interface GuardPolicy {
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const SANDBOX_NAME = /^bolt-sb-[a-z0-9-]+$/;
+const HELPER_NAME = /^bolt-sb-([a-z0-9-]+)-git$/;
 const ID = '[A-Za-z0-9_.-]+';
 
 type Check = (body: any, url: URL, policy: GuardPolicy) => string | undefined;
@@ -294,6 +295,21 @@ function checkContainer(body: any, url: URL, policy: GuardPolicy): string | unde
 
   if (!SANDBOX_NAME.test(host.NetworkMode ?? '')) {
     return 'network must be bolt-sb-*';
+  }
+
+  // A sandbox's git helper: its own network and exactly its project volume, nothing else.
+  const helperOf = HELPER_NAME.exec(url.searchParams.get('name') ?? '')?.[1];
+
+  if (helperOf) {
+    const mounts: any[] = host.Mounts ?? [];
+
+    if (host.NetworkMode !== `bolt-sb-${helperOf}`) {
+      return `network must be bolt-sb-${helperOf}`;
+    }
+
+    if (mounts.length !== 1 || mounts[0]?.Source !== `bolt-sb-${helperOf}-home`) {
+      return `a git helper mounts exactly bolt-sb-${helperOf}-home`;
+    }
   }
 
   return (

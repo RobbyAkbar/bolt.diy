@@ -46,6 +46,14 @@ export interface ExecSession {
   kill(): Promise<void>;
 }
 
+/** A short-lived container next to a sandbox, sharing its project volume (the only place network git credentials may exist). */
+export interface HelperSession {
+  exec(argv: string[], opts?: ExecOptions): Promise<ExecSession>;
+
+  /** Force-removes the container; never throws. */
+  remove(): Promise<void>;
+}
+
 export interface SandboxProvider {
   /** Create the sandbox if missing, start it if stopped. `createdVolume`: the project volume did not exist before this call. */
   ensure(spec: SandboxSpec): Promise<{ createdVolume: boolean }>;
@@ -56,4 +64,7 @@ export interface SandboxProvider {
 
   /** A raw TCP stream to `port` inside the sandbox (previews, HMR). */
   connect(id: string, port: number): Promise<Duplex>;
+
+  /** A fresh container from sandbox `id`'s image that mounts its project volume and runs nothing but `sleep`. */
+  helper(id: string): Promise<HelperSession>;
 }

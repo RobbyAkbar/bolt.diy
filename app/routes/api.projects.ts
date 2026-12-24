@@ -1,5 +1,6 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { z } from 'zod';
+import { getRegisteredRepo } from '~/lib/.server/git/repos';
 import { readJson } from '~/lib/.server/history/http';
 import { audit } from '~/lib/.server/org/audit';
 import { withUser } from '~/lib/.server/org/auth';
@@ -9,6 +10,7 @@ import { createProject } from '~/lib/.server/projects/store';
 export const createBody = z.object({
   name: z.string().trim().min(1).max(80),
   description: z.string().max(500).optional(),
+  registeredRepoId: z.string().min(1).max(100).optional(),
 });
 
 export const loader = (args: LoaderFunctionArgs) =>
@@ -26,7 +28,29 @@ export const action = (args: ActionFunctionArgs) =>
       return Response.json({ error: 'invalid body' }, { status: 400 });
     }
 
-    const project = await createProject(env.db, { ...body.data, ownerId: env.userId });
+    const { registeredRepoId, ...rest } = body.data;
+
+    let repo;
+
+    if (registeredRepoId !== undefined) {
+      if (env.user.role === 'business') {
+        return Response.json({ error: 'Forbidden' }, { status: 403 });
+      }
+
+      const found = await getRegisteredRepo(env.db, registeredRepoId);
+
+      if (!found || found.status === 'hidden') {
+        return Response.json({ error: 'Repository not available' }, { status: 400 });
+      }
+
+      repo = { id: found.id, gitHostId: found.gitHostId, repoPath: found.repoPath, baseBranch: found.baseBranch };
+    }
+
+    const project = await createProject(env.db, {
+      ...rest,
+      ownerId: env.userId,
+      ...(repo ? { kind: 'existing' as const, repo } : {}),
+    });
     await audit(env, args.request, {
       action: 'project.created',
       targetType: 'project',

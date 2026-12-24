@@ -591,6 +591,14 @@ export const Menu = () => {
                   {t('common.admin')}
                 </a>
               )}
+              {me?.features.companyGit && (me.role === 'admin' || me.role === 'developer') && (
+                <a
+                  href="/repos"
+                  className="text-sm text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary"
+                >
+                  {t('repos.nav')}
+                </a>
+              )}
               {me?.logoutUrl && (
                 <a
                   href={me.logoutUrl}
