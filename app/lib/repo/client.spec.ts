@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { autoClone, loadRepo, publishRepo, repoOp, repoState, type RepoView } from './client';
+import {
+  autoClone,
+  cloneReplacing,
+  freshSendBlock,
+  loadRepo,
+  publishRepo,
+  repoOp,
+  repoState,
+  type RepoView,
+} from './client';
 import { runtimeKind } from '~/lib/runtime-adapter/choice';
 import { savePoints } from '~/lib/savepoints/client';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
@@ -79,6 +88,15 @@ describe('repo client', () => {
     expect(repoState.get()).toBeNull();
   });
 
+  it('a failed op reloads the view, so the buttons match what the op left behind', async () => {
+    const left = { ...view, git: { ...view.git!, merging: true, conflicts: ['a.txt'] } } as RepoView;
+    fetchMock.mockImplementation((_url: string, init: RequestInit) =>
+      init.method === 'POST' ? json({ error: 'x', code: 'conflict' }, 409) : json(left),
+    );
+    expect(await repoOp('sync')).toMatchObject({ ok: false, code: 'conflict' });
+    expect(repoState.get()).toEqual(left);
+  });
+
   it('a rejected fetch resolves code "other"', async () => {
     fetchMock.mockRejectedValueOnce(new Error('offline'));
     expect(await repoOp('clone')).toMatchObject({ ok: false, code: 'other', error: 'offline' });
@@ -124,6 +142,42 @@ describe('repo client', () => {
       await loadRepo();
       await vi.waitFor(() => expect(autoClone.get()?.running).toBe(false));
       expect(autoClone.get()?.failure).toMatchObject({ ok: false, code: 'auth' });
+    });
+
+    it('a clone asked for by hand, with replace, is not repeated by the automatic one when it fails', async () => {
+      currentProject.set({ id: 'c5', held: true } as unknown as OpenProject);
+      fetchMock.mockImplementation((_url: string, init: RequestInit) =>
+        init.method === 'POST' ? json({ error: 'x', code: 'not-empty' }, 409) : json(fresh),
+      );
+      expect(await cloneReplacing()).toMatchObject({ ok: false, code: 'not-empty' });
+      await new Promise((r) => setTimeout(r, 10));
+      expect(posts()).toEqual([{ op: 'clone', replace: true }]);
+      expect(repoState.get()).toEqual(fresh);
+    });
+
+    it('code taken in another browser: a load brings the work branch and the files, and chat is no longer held back', async () => {
+      currentProject.set({ id: 'c6', held: false, repoPath: 'g/a', workBranch: null } as unknown as OpenProject);
+      loadTree.mockClear();
+      fetchMock.mockImplementation(() => json(cloned));
+
+      expect(await freshSendBlock('build')).not.toBe('repo.chat.blocked');
+      expect(currentProject.get()?.workBranch).toBe('rakit/a/1');
+      await vi.waitFor(() => expect(loadTree).toHaveBeenCalledTimes(1));
+      expect(posts()).toEqual([]);
+
+      // Not blocked by the clone: no request at all.
+      fetchMock.mockClear();
+      await freshSendBlock('build');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('still not cloned after the fresh look: chat stays blocked, discussing does not ask', async () => {
+      currentProject.set({ id: 'c7', held: false, repoPath: 'g/a', workBranch: null } as unknown as OpenProject);
+      fetchMock.mockImplementation(() => json(fresh));
+      expect(await freshSendBlock('build')).toBe('repo.chat.blocked');
+      fetchMock.mockClear();
+      expect(await freshSendBlock('discuss')).toBeNull();
+      expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it('not held here, or a role that cannot publish: no clone', async () => {

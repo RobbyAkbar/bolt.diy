@@ -36,7 +36,7 @@ export async function loader(args: LoaderFunctionArgs) {
 export async function action(args: ActionFunctionArgs) {
   const body = await readJson<{ op?: unknown }>(args.request).catch(() => null);
   const op = OPS.find((o) => o === body?.op);
-  const input = body as { title?: unknown; description?: unknown } | null;
+  const input = body as { title?: unknown; description?: unknown; replace?: unknown } | null;
 
   // An invalid op is checked against `read` first so non-members still get 404.
   return withProject(args, { need: op && op !== 'refresh-pr' ? 'lease' : 'read', methods: ['POST'] }, async (env) => {
@@ -76,7 +76,7 @@ export async function action(args: ActionFunctionArgs) {
 
     try {
       if (op === 'clone') {
-        await cloneRepo(env, context);
+        await cloneRepo(env, context, input?.replace === true);
       } else if (op === 'start') {
         await startCycle(env, context);
       } else if (op === 'sync') {
@@ -96,7 +96,11 @@ export async function action(args: ActionFunctionArgs) {
         await audit(env, args.request, {
           ...entry,
           action: 'project.cloned',
-          detail: { repoPath: fresh.repoPath, baseBranch: fresh.baseBranch },
+          detail: {
+            repoPath: fresh.repoPath,
+            baseBranch: fresh.baseBranch,
+            ...(input?.replace === true ? { replaced: true } : {}),
+          },
         });
       }
 

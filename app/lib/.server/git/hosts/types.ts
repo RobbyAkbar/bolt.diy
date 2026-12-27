@@ -33,4 +33,7 @@ export interface GitHostClient {
     input: { source: string; target: string; title: string; body: string },
   ): Promise<HostPullRequest>;
   getPullRequest(path: string, id: string): Promise<HostPullRequest | null>;
+
+  /** The open request from `source` into `target`, if the host has one. */
+  findOpenPullRequest(path: string, input: { source: string; target: string }): Promise<HostPullRequest | null>;
 }

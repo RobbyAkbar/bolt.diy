@@ -35,6 +35,7 @@ import { executeTextUtility, getPluginToolName, isSupportedAdapter } from '~/lib
 import { pluginDatabase } from '~/lib/plugins/database';
 import type { PluginManifest } from '~/lib/plugins/schema';
 import { pluginManifestSchema } from '~/lib/plugins/schema';
+import { freshSendBlock } from '~/lib/repo/client';
 import {
   initialChatMode,
   recordBuiltRequirements,
@@ -50,7 +51,7 @@ import { defaultSelection, orgProviderList, useLlmPolicy } from '~/lib/stores/ll
 import { logStore } from '~/lib/stores/logs';
 import { useMCPStore } from '~/lib/stores/mcp';
 import { usePluginStore } from '~/lib/stores/plugins';
-import { currentProject, sendBlock } from '~/lib/stores/project';
+import { currentProject } from '~/lib/stores/project';
 import { streamingState } from '~/lib/stores/streaming';
 import { supabaseConnection } from '~/lib/stores/supabase';
 import { clearTerminalContext, terminalContextAttachments } from '~/lib/stores/terminalContext';
@@ -1053,7 +1054,7 @@ export const ChatImpl = memo(
     };
 
     const sendMessage = async (_event: React.UIEvent, messageInput?: string) => {
-      const blocked = sendBlock(chatMode);
+      const blocked = await freshSendBlock(chatMode);
 
       if (blocked) {
         toast.info(t(blocked));

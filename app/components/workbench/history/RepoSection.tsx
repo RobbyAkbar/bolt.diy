@@ -1,7 +1,16 @@
 import { useStore } from '@nanostores/react';
 import { useEffect, useState } from 'react';
 import { t } from '~/lib/i18n';
-import { autoClone, loadRepo, publishRepo, repoOp, repoState, type RepoOp, type RepoOpResult } from '~/lib/repo/client';
+import {
+  autoClone,
+  cloneReplacing,
+  loadRepo,
+  publishRepo,
+  repoOp,
+  repoState,
+  type RepoOp,
+  type RepoOpResult,
+} from '~/lib/repo/client';
 import { currentProject } from '~/lib/stores/project';
 import { useSession } from '~/lib/stores/session';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -62,12 +71,16 @@ export function RepoSection() {
   const [error, setError] = useState<string>();
   const [note, setNote] = useState<string>();
   const [form, setForm] = useState(false);
+
+  // 'offer': the last clone was refused as not-empty; 'confirm': the holder is being asked before the folder is emptied.
+  const [replace, setReplace] = useState<'offer' | 'confirm'>();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
 
   useEffect(() => {
     setError(undefined);
     setNote(undefined);
+    setReplace(undefined);
     void loadRepo();
   }, [project?.id]);
 
@@ -79,6 +92,7 @@ export function RepoSection() {
   const mine = auto?.id === project?.id ? auto : null;
   const cloning = mine?.running === true;
   const shown = error ?? (mine?.failure && errorText(mine.failure, view.baseBranch ?? ''));
+  const offerReplace = replace ?? (mine?.failure?.code === 'not-empty' ? 'offer' : undefined);
 
   /** Editor buffers go to the sandbox first (`save`); the tree reloads after a change that bypasses the file watcher. */
   const run = async (
@@ -90,6 +104,7 @@ export function RepoSection() {
     autoClone.set(null);
     setError(undefined);
     setNote(undefined);
+    setReplace(undefined);
 
     try {
       if (opts.save) {
@@ -100,6 +115,7 @@ export function RepoSection() {
 
       if (!result.ok) {
         setError(errorText(result, view.baseBranch ?? ''));
+        setReplace(result.code === 'not-empty' ? 'offer' : undefined);
 
         return false;
       }
@@ -138,6 +154,24 @@ export function RepoSection() {
         <button className={`${BUTTON} mt-2`} disabled={!!busy || cloning} onClick={() => op('clone', { tree: true })}>
           {busy === 'clone' || cloning ? t('repo.cloning') : t('repo.clone')}
         </button>
+      )}
+      {git?.initialized === false && held && offerReplace === 'offer' && (
+        <button className={`${BUTTON} ml-2 mt-2`} disabled={!!busy || cloning} onClick={() => setReplace('confirm')}>
+          {t('repo.clone.replace')}
+        </button>
+      )}
+      {git?.initialized === false && held && offerReplace === 'confirm' && (
+        <div className="mt-2">
+          <p className="text-xs text-bolt-elements-textPrimary">{t('repo.clone.replace.confirm')}</p>
+          <div className="mt-1 flex gap-2">
+            <button className={BUTTON} disabled={!!busy} onClick={() => run('clone', cloneReplacing, { tree: true })}>
+              {t('repo.clone.replace.yes')}
+            </button>
+            <button className={BUTTON} disabled={!!busy} onClick={() => setReplace('offer')}>
+              {t('repo.clone.replace.no')}
+            </button>
+          </div>
+        </div>
       )}
       {!git && <p className="mt-2 text-xs text-bolt-elements-textSecondary">{t('repo.unavailable')}</p>}
       {git?.initialized && git.merging && (

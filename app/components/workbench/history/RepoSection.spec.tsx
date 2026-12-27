@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   publish: vi.fn(),
   saveAll: vi.fn(),
   loadTree: vi.fn(),
+  replace: vi.fn(),
 }));
 
 vi.mock('~/lib/stores/workbench', () => ({
@@ -21,6 +22,7 @@ vi.mock('~/lib/repo/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/lib/repo/client')>()),
   loadRepo: mocks.load,
   repoOp: mocks.op,
+  cloneReplacing: mocks.replace,
   publishRepo: mocks.publish,
 }));
 
@@ -219,6 +221,39 @@ describe('RepoSection', () => {
     rerender(<RepoSection />);
     expect(screen.getByRole('alert').textContent).toBe(t('repo.error.not-empty'));
     expect(screen.getByText(t('repo.clone')).closest('button')!.disabled).toBe(false);
+  });
+
+  it('a clone refused as not-empty offers to empty the workspace, and asks before doing it', async () => {
+    repoState.set(make({ workBranch: null }, { initialized: false }));
+    mocks.op.mockResolvedValue({ ok: false, code: 'not-empty', error: 'x', extra: {} });
+    mocks.replace.mockResolvedValue({ ok: true });
+    render(<RepoSection />);
+    expect(screen.queryByText(t('repo.clone.replace'))).toBeNull();
+
+    fireEvent.click(screen.getByText(t('repo.clone')));
+    fireEvent.click(await screen.findByText(t('repo.clone.replace')));
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(screen.getByText(t('repo.clone.replace.confirm'))).toBeTruthy();
+
+    fireEvent.click(screen.getByText(t('repo.clone.replace.no')));
+    expect(screen.queryByText(t('repo.clone.replace.confirm'))).toBeNull();
+
+    fireEvent.click(screen.getByText(t('repo.clone.replace')));
+    fireEvent.click(screen.getByText(t('repo.clone.replace.yes')));
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mocks.loadTree).toHaveBeenCalled());
+    expect(screen.queryByText(t('repo.clone.replace'))).toBeNull();
+  });
+
+  it('the automatic clone refused as not-empty offers the same; nobody but the holder sees it', () => {
+    repoState.set(make({ workBranch: null }, { initialized: false }));
+    autoClone.set({ id: 'p1', running: false, failure: { ok: false, code: 'not-empty', error: 'x', extra: {} } });
+    render(<RepoSection />);
+    expect(screen.getByText(t('repo.clone.replace'))).toBeTruthy();
+    cleanup();
+    as('developer', false);
+    render(<RepoSection />);
+    expect(screen.queryByText(t('repo.clone.replace'))).toBeNull();
   });
 
   it('an unknown code falls back to the generic text with the server error', async () => {

@@ -190,11 +190,17 @@ export async function startCycle(env: ProjectEnv, context: UsageContext): Promis
   await updateProjectGit(env.db, project.id, { workBranch: name, cycle, prId: null, prUrl: null, prState: null });
 }
 
-export async function cloneRepo(env: ProjectEnv, context: UsageContext): Promise<void> {
+/** `replace` empties the workspace first: only for a project whose code was never taken, so no work branch is lost. */
+export async function cloneRepo(env: ProjectEnv, context: UsageContext, replace = false): Promise<void> {
   const project = connected(env.project);
+
+  if (replace && project.workBranch) {
+    throw new RepoFlowError(409, 'already-cloned', 'The repository code is already in the workspace');
+  }
+
   const remote = await remoteOf(env, context);
 
-  await git(env, context, { op: 'clone', remote, base: project.baseBranch });
+  await git(env, context, { op: 'clone', remote, base: project.baseBranch, ...(replace ? { replace: true } : {}) });
   await startCycle(env, context);
 }
 
@@ -326,7 +332,29 @@ export async function publish(
 
     return { prUrl: pr.url, created: true };
   } catch (e) {
-    throw hostFailure(e, source);
+    /*
+     * The host already has a request for this branch (opened there, or by a publish whose answer was lost): it is
+     * this project's, since only RakIT pushes `rakit/<slug>/<n>`.
+     */
+    const existing =
+      e instanceof GitHostError && e.code === 'conflict'
+        ? await client
+            .findOpenPullRequest(project.repoPath, { source: branch, target: project.baseBranch })
+            .catch(() => null)
+        : null;
+
+    if (!existing) {
+      throw hostFailure(e, source);
+    }
+
+    await updateProjectGit(env.db, project.id, { prId: existing.id, prUrl: existing.url, prState: 'open' });
+    await audit(env, request, {
+      ...entry,
+      action: 'project.pr_adopted',
+      detail: { prId: existing.id, branch, tokenSource: source },
+    });
+
+    return { prUrl: existing.url, created: false };
   }
 }
 

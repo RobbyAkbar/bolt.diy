@@ -156,5 +156,15 @@ export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fet
 
       return res && toPullRequest(await json<GlMergeRequest>(res));
     },
+
+    async findOpenPullRequest(path, input) {
+      const query = `state=opened&source_branch=${encodeURIComponent(input.source)}&target_branch=${encodeURIComponent(input.target)}&per_page=1`;
+
+      const [found] = await json<GlMergeRequest[]>(
+        await request(`${project(path)}/merge_requests?${query}`, undefined, false),
+      );
+
+      return found ? toPullRequest(found) : null;
+    },
   };
 }

@@ -119,6 +119,13 @@ describe('/api/projects/:id/repo', () => {
     const rows = (await kit.db.prepare("SELECT detail FROM audit_log WHERE action = 'project.cloned'").all()).results;
     expect(rows).toEqual([{ detail: JSON.stringify({ repoPath: 'corp/shop', baseBranch: 'main' }) }]);
 
+    // Asked again with `replace` once the code is there: refused, and the workspace is not touched.
+    runtime.mockClear();
+
+    const again = await call('dev-eko', 'POST', repo, { op: 'clone', replace: true });
+    expect([again.status, ((await again.json()) as any).code]).toEqual([409, 'already-cloned']);
+    expect(runtime).not.toHaveBeenCalled();
+
     runtime.mockRejectedValueOnce(new RuntimeError('Merge in progress', 409, { code: 'merging' }));
 
     const refused = await call('dev-eko', 'POST', repo, { op: 'sync' });
