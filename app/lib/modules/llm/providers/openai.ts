@@ -1,16 +1,8 @@
 import { createOpenAI } from '@ai-sdk/openai';
 import type { LanguageModel } from 'ai';
-import { BaseProvider } from '~/lib/modules/llm/base-provider';
+import { BaseProvider, isResponsesOnlyModel } from '~/lib/modules/llm/base-provider';
 import type { ModelInfo } from '~/lib/modules/llm/types';
 import type { IProviderSetting } from '~/types/model';
-
-function isResponsesOnlyModel(modelId: string): boolean {
-  /*
-   * OpenAI Codex models are Responses-API-only (not supported in /v1/chat/completions).
-   * Examples: gpt-5.3-codex, gpt-5.1-codex-mini, codex-mini-latest
-   */
-  return modelId.includes('codex') || modelId.startsWith('codex-');
-}
 
 export default class OpenAIProvider extends BaseProvider {
   name = 'OpenAI';

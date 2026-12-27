@@ -140,6 +140,13 @@ describe('OpenAI provider wire format (characterization, v4)', () => {
     expect(urlA).toContain('/chat/completions');
   });
 
+  it('sends a codex deployment on a custom base URL to the Responses API', async () => {
+    const model = getOpenAILikeModel('https://corp.openai.azure.com/openai/v1', 'k', 'gpt-5.3-codex');
+    const url = await requestUrl(model);
+
+    expect(url).toBe('https://corp.openai.azure.com/openai/v1/responses');
+  });
+
   it('honours a baseURL with no version segment', async () => {
     const model = getOpenAILikeModel('https://api.perplexity.ai/', 'k', 'sonar');
     const url = await requestUrl(model);
