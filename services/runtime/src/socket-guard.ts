@@ -231,11 +231,19 @@ function mountProblem(m: any, allowed: (source: string) => boolean): string | un
   return extra || m.BindOptions != null || m.TmpfsOptions != null ? 'volume mounts take no driver or bind options' : undefined;
 }
 
-/** `NetworkingConfig.EndpointsConfig` attaches the container to every network it names (API 1.44+). */
+/**
+ * `NetworkingConfig.EndpointsConfig` attaches the container to every network it names (API 1.44+), and the daemon
+ * takes an endpoint's own `NetworkID` over the name it is listed under: so the settings must be empty.
+ */
 function endpointsProblem(body: any, allowed: string[]): string | undefined {
-  return Object.keys(body?.NetworkingConfig?.EndpointsConfig ?? {}).every((name) => allowed.includes(name))
+  const plain = (settings: unknown) =>
+    settings == null || (typeof settings === 'object' && !Array.isArray(settings) && !Object.keys(settings).length);
+
+  return Object.entries(body?.NetworkingConfig?.EndpointsConfig ?? {}).every(
+    ([name, settings]) => allowed.includes(name) && plain(settings),
+  )
     ? undefined
-    : 'the container may only join its own network';
+    : 'the container may only join its own network, without endpoint settings';
 }
 
 const isHost = (mode: unknown) => typeof mode === 'string' && (mode === 'host' || mode.startsWith('container:'));
