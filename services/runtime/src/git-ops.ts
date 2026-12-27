@@ -567,23 +567,34 @@ export async function runGit(
 
       await refuseMerging();
 
-      const exists = (await git(['rev-parse', '-q', '--verify', `refs/heads/${request.name}`])).code === 0;
-      const ref = exists ? undefined : await baseRef(request.base);
-
-      // Checkout keeps untracked files (and refuses to overwrite them), so they move onto the new branch. A new
-      // branch at the commit already checked out (edits made right after the clone) keeps tracked edits as well.
-      if (!ref || shaLine(await git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])) !== (await headOf())) {
+      // Checkout keeps untracked files (and refuses to overwrite them), so they move onto the new branch.
+      if ((await git(['rev-parse', '-q', '--verify', `refs/heads/${request.name}`])).code === 0) {
         await refuseDirty('--untracked-files=no');
-      }
 
-      if (!ref) {
         const r = await git(['checkout', request.name]);
 
         if (r.code !== 0) {
           throw failed('checkout', r);
         }
       } else {
-        const r = await git(['checkout', '-b', request.name, '--no-track', ref]);
+        let start = await baseRef(request.base);
+
+        /*
+         * Tracked edits with no branch to hold them yet (made after the clone, before the first work branch): the
+         * branch starts at the commit they were made on, which the base contains, so they stay as they are and
+         * "update from base" brings the rest. Edits on any other commit are refused as before.
+         */
+        if ((await git(['status', '--porcelain', '--untracked-files=no'])).out !== '') {
+          const head = await headOf();
+
+          if (!head || (await git(['merge-base', '--is-ancestor', head, start])).code !== 0) {
+            throw new GitStateError('dirty', 'Ada perubahan yang belum disimpan');
+          }
+
+          start = head;
+        }
+
+        const r = await git(['checkout', '-b', request.name, '--no-track', start]);
 
         if (r.code !== 0) {
           throw failed('checkout', r);

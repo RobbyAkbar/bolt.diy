@@ -60,6 +60,31 @@ describe.skipIf(!hasGit)('git operations on a real repository', () => {
     expect(await status()).toMatchObject({ branch: 'rakit/demo/1', dirty: true });
   });
 
+  it('the same after the base moved on the server: the branch starts where the edits were made', async () => {
+    const cloned = sh('rev-parse', 'HEAD');
+    sh('checkout', '-q', '--detach');
+    write('a.txt', 'theirs\n');
+    sh('-c', 'user.name=T', '-c', 'user.email=t@x', 'commit', '-qam', 'theirs');
+    sh('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    sh('checkout', '-q', '-');
+    write('a.txt', 'edited\n');
+
+    expect(await run({ op: 'branch', name: 'rakit/demo/1', base: 'main' })).toEqual({
+      op: 'branch',
+      branch: 'rakit/demo/1',
+      head: cloned,
+    });
+    expect(readFileSync(join(dir, 'a.txt'), 'utf8')).toBe('edited\n');
+  });
+
+  it('tracked edits on a commit the base does not contain are still dirty', async () => {
+    write('a.txt', 'mine\n');
+    await commit('mine');
+    write('a.txt', 'more\n');
+    await expect(run({ op: 'branch', name: 'rakit/demo/1', base: 'main' })).rejects.toMatchObject({ code: 'dirty' });
+    expect((await status()).branch).not.toBe('rakit/demo/1');
+  });
+
   it('two commits fired together through gitLock both resolve without a duplicate', async () => {
     write('b.txt', 'b\n');
     const first = gitLock('id', () => commit('one'));

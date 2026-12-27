@@ -93,7 +93,10 @@ function checkInvariants(calls: Call[], tokenKeys: string[]) {
     expect(c.argv.some((a, i) => a === '-C' && c.argv[i + 1].startsWith(P))).toBe(false);
 
     if (c.argv.some((a) => a.includes(`${P}/.git`))) {
-      expect(c.key).toMatch(/fetch --no-tags --update-shallow file:\/\/\/home\/project\/\.git |bundle create \/home\/project\/\.git\/rakit-fetch\.bundle /);
+      // Git reads the sandbox's repository only as a fetch source; the clone's own `.git` is put in place by cp and mv.
+      expect(c.key).toMatch(
+        /fetch --no-tags --update-shallow file:\/\/\/home\/project\/\.git |bundle create \/home\/project\/\.git\/rakit-fetch\.bundle |^H: cp -a \/tmp\/relay\/dotgit \/home\/project\/\.git\.rakit-incoming$|^H: mv -T \/home\/project\/\.git\.rakit-incoming \/home\/project\/\.git$/,
+      );
     }
   }
 
@@ -140,17 +143,18 @@ describe('scrub', () => {
 
 describe('runRemote clone', () => {
   const clone = { op: 'clone' as const, remote, base: 'main' };
+  // The files first; `.git` last, by a rename inside the project volume.
+  const COPY = [
+    'H: mv /tmp/relay/clone/.git /tmp/relay/dotgit',
+    `H: cp -a /tmp/relay/clone/. ${P}/`,
+    `H: cp -a /tmp/relay/dotgit ${P}/.git.rakit-incoming`,
+    `H: mv -T ${P}/.git.rakit-incoming ${P}/.git`,
+  ];
 
   it('follows the procedure, the token only in the clone exec', async () => {
     const { provider, calls, keys, remove } = fake({ 'S: rev-parse HEAD': { out: SHA }, [`S: ls -A ${P}`]: { out: '.rakit' } });
     expect(await runRemote(provider, 'id', clone)).toEqual({ op: 'clone', head: SHA });
-    expect(keys()).toEqual([
-      `S: ls -A ${P}`,
-      CLONE,
-      'H: -C /tmp/relay/clone checkout main',
-      `H: cp -a /tmp/relay/clone/. ${P}/`,
-      'S: rev-parse HEAD',
-    ]);
+    expect(keys()).toEqual([`S: ls -A ${P}`, CLONE, 'H: -C /tmp/relay/clone checkout main', ...COPY, 'S: rev-parse HEAD']);
     checkInvariants(calls, [CLONE]);
     expect(provider.helper).toHaveBeenCalledTimes(1);
     expect(remove).toHaveBeenCalledTimes(1);
@@ -165,24 +169,38 @@ describe('runRemote clone', () => {
 
   const EMPTY = `H: find ${P} -mindepth 1 -maxdepth 1 ! -name .rakit -exec rm -rf -- {} +`;
 
-  it('replace empties the folder (all but .rakit) in the helper, without the token, then clones', async () => {
-    const { provider, calls, keys } = fake({
-      'S: rev-parse HEAD': { out: SHA },
-      [`S: ls -A ${P}`]: [{ out: '.rakit\nx.txt' }, { out: '.rakit' }],
-    });
+  it('replace takes the code first, then empties the folder (all but .rakit) in the helper without the token, then copies', async () => {
+    const { provider, calls, keys } = fake({ 'S: rev-parse HEAD': { out: SHA }, [`S: ls -A ${P}`]: { out: '.rakit' } });
     expect(await runRemote(provider, 'id', { ...clone, replace: true })).toEqual({ op: 'clone', head: SHA });
-    expect(keys().slice(0, 4)).toEqual([`S: ls -A ${P}`, EMPTY, `S: ls -A ${P}`, CLONE]);
+    expect(keys()).toEqual([
+      CLONE,
+      'H: -C /tmp/relay/clone checkout main',
+      EMPTY,
+      `S: ls -A ${P}`,
+      ...COPY,
+      'S: rev-parse HEAD',
+    ]);
     checkInvariants(calls, [CLONE]);
   });
 
-  it('replace leaves an empty folder alone, and a folder it could not empty is still not-empty', async () => {
-    const empty = fake({ 'S: rev-parse HEAD': { out: SHA } });
-    await runRemote(empty.provider, 'id', { ...clone, replace: true });
-    expect(empty.keys()).not.toContain(EMPTY);
+  it.each([
+    [CLONE, 'auth', 'fatal: Authentication failed for x'],
+    [CLONE, 'unreachable', 'Failed to connect to x'],
+    [CLONE, 'no-base', "fatal: couldn't find remote ref main"],
+  ])('replace deletes nothing when the clone fails (%s → %s)', async (key, code, out) => {
+    const { provider, keys } = fake({ [key]: { code: 128, out } });
+    await expect(runRemote(provider, 'id', { ...clone, replace: true })).rejects.toMatchObject({ code });
+    expect(keys()).toEqual([CLONE]);
+  });
+
+  it('replace deletes nothing when the checkout fails; a folder it could not empty is still not-empty and gets no copy', async () => {
+    const broken = fake({ 'H: -C /tmp/relay/clone checkout main': { code: 1, out: 'error' } });
+    await expect(runRemote(broken.provider, 'id', { ...clone, replace: true })).rejects.toThrow();
+    expect(broken.keys()).not.toContain(EMPTY);
 
     const stuck = fake({ [`S: ls -A ${P}`]: { out: 'x.txt' } });
     await expect(runRemote(stuck.provider, 'id', { ...clone, replace: true })).rejects.toMatchObject({ code: 'not-empty' });
-    expect(stuck.keys()).toEqual([`S: ls -A ${P}`, EMPTY, `S: ls -A ${P}`]);
+    expect(stuck.keys().slice(-2)).toEqual([EMPTY, `S: ls -A ${P}`]);
   });
 
   it('replace is a boolean, kept only when true', () => {
