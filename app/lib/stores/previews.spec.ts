@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { PreviewsStore, applyPreferredPort, pickPreviewIndex } from './previews';
+import { describe, expect, it, vi } from 'vitest';
+import { PreviewsStore, applyPreferredPort, pickPreviewIndex, previewLink } from './previews';
 import type { Runtime } from '~/lib/runtime-adapter';
 
 describe('PreviewsStore', () => {
@@ -60,5 +60,25 @@ describe('applyPreferredPort', () => {
     const gone = applyPreferredPort(a, 5173, 5173);
     expect(gone).toEqual({ applied: undefined });
     expect(applyPreferredPort(ab, 5173, gone.applied)).toEqual({ index: 1, applied: 5173 });
+  });
+});
+
+describe('previewLink', () => {
+  const preview = { baseUrl: 'https://p-1-3000.example/__bolt_auth/old', port: 3000 };
+
+  it('asks a remote runtime for a new link on every call, and puts the path after it', async () => {
+    const previewUrl = vi.fn(async () => 'https://p-1-3000.example/__bolt_auth/new');
+
+    expect(await previewLink(Promise.resolve({ previewUrl }), preview, '/todos')).toBe(
+      'https://p-1-3000.example/__bolt_auth/new/todos',
+    );
+    expect(previewUrl).toHaveBeenCalledWith(3000);
+  });
+
+  it('keeps the stored address when the runtime mints no links or the request fails', async () => {
+    const failing = { previewUrl: () => Promise.reject(new Error('offline')) };
+
+    expect(await previewLink(Promise.resolve({}), preview)).toBe(preview.baseUrl);
+    expect(await previewLink(Promise.resolve(failing), preview)).toBe(preview.baseUrl);
   });
 });
