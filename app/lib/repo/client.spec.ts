@@ -97,6 +97,16 @@ describe('repo client', () => {
     expect(repoState.get()).toEqual(left);
   });
 
+  it('a failed op whose reload fails too keeps the view it had', async () => {
+    fetchMock.mockReturnValueOnce(json(view));
+    await loadRepo();
+    fetchMock.mockImplementation((_url: string, init: RequestInit) =>
+      init.method === 'POST' ? json({ error: 'x', code: 'unavailable' }, 503) : Promise.reject(new TypeError('down')),
+    );
+    expect(await repoOp('sync')).toMatchObject({ ok: false, code: 'unavailable' });
+    expect(repoState.get()).toEqual(view);
+  });
+
   it('a rejected fetch resolves code "other"', async () => {
     fetchMock.mockRejectedValueOnce(new Error('offline'));
     expect(await repoOp('clone')).toMatchObject({ ok: false, code: 'other', error: 'offline' });

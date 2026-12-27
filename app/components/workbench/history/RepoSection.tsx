@@ -72,7 +72,7 @@ export function RepoSection() {
   const [note, setNote] = useState<string>();
   const [form, setForm] = useState(false);
 
-  // 'offer': the last clone was refused as not-empty; 'confirm': the holder is being asked before the folder is emptied.
+  // 'offer': the code could not be taken into what the workspace holds; 'confirm': the holder is asked before it is emptied.
   const [replace, setReplace] = useState<'offer' | 'confirm'>();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -115,7 +115,16 @@ export function RepoSection() {
 
       if (!result.ok) {
         setError(errorText(result, view.baseBranch ?? ''));
-        setReplace(result.code === 'not-empty' ? 'offer' : undefined);
+
+        // `no-base` before any work branch: the folder holds a repository that is not this one (a `git init` by hand).
+        setReplace(
+          result.code === 'not-empty' || (result.code === 'no-base' && !view.workBranch) ? 'offer' : undefined,
+        );
+
+        if (opts.tree) {
+          // A failed clone may still have changed the files.
+          workbenchStore.loadTree().catch(() => undefined);
+        }
 
         return false;
       }
@@ -155,12 +164,12 @@ export function RepoSection() {
           {busy === 'clone' || cloning ? t('repo.cloning') : t('repo.clone')}
         </button>
       )}
-      {git?.initialized === false && held && offerReplace === 'offer' && (
+      {git && !view.workBranch && held && offerReplace === 'offer' && (
         <button className={`${BUTTON} ml-2 mt-2`} disabled={!!busy || cloning} onClick={() => setReplace('confirm')}>
           {t('repo.clone.replace')}
         </button>
       )}
-      {git?.initialized === false && held && offerReplace === 'confirm' && (
+      {git && !view.workBranch && held && offerReplace === 'confirm' && (
         <div className="mt-2">
           <p className="text-xs text-bolt-elements-textPrimary">{t('repo.clone.replace.confirm')}</p>
           <div className="mt-1 flex gap-2">

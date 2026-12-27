@@ -10,7 +10,14 @@ type GlProject = {
   empty_repo: boolean;
   web_url: string;
 };
-type GlMergeRequest = { iid: number; web_url: string; state: keyof typeof PR_STATE; title: string };
+type GlMergeRequest = {
+  iid: number;
+  web_url: string;
+  state: keyof typeof PR_STATE;
+  title: string;
+  source_project_id?: number;
+  target_project_id?: number;
+};
 
 const toRepo = (p: GlProject): HostRepo => ({
   path: p.path_with_namespace,
@@ -158,13 +165,16 @@ export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fet
     },
 
     async findOpenPullRequest(path, input) {
-      const query = `state=opened&source_branch=${encodeURIComponent(input.source)}&target_branch=${encodeURIComponent(input.target)}&per_page=1`;
+      const query = `state=opened&source_branch=${encodeURIComponent(input.source)}&target_branch=${encodeURIComponent(input.target)}&per_page=20`;
 
-      const [found] = await json<GlMergeRequest[]>(
+      const list = await json<GlMergeRequest[]>(
         await request(`${project(path)}/merge_requests?${query}`, undefined, false),
       );
 
-      return found ? toPullRequest(found) : null;
+      // A fork may have a branch of the same name with its own request into this project.
+      const own = list.find((m) => m.source_project_id === m.target_project_id);
+
+      return own ? toPullRequest(own) : null;
     },
   };
 }

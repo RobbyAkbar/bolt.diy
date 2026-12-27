@@ -191,6 +191,7 @@ export const ChatImpl = memo(
 
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const hasAppliedInitialMessagesRef = useRef(false);
+    const checkingSendRef = useRef(false);
     const startedRestoredProjectRef = useRef<ProjectCommands>(undefined);
     const hasStoredMessages = initialMessages.length > 0 || archivedMessages.length > 0;
     const [chatStarted, setChatStarted] = useState(hasStoredMessages);
@@ -1054,7 +1055,14 @@ export const ChatImpl = memo(
     };
 
     const sendMessage = async (_event: React.UIEvent, messageInput?: string) => {
-      const blocked = await freshSendBlock(chatMode);
+      // The check may ask the server once; a second Enter meanwhile must not send the same message twice.
+      if (checkingSendRef.current) {
+        return;
+      }
+
+      checkingSendRef.current = true;
+
+      const blocked = await freshSendBlock(chatMode).finally(() => (checkingSendRef.current = false));
 
       if (blocked) {
         toast.info(t(blocked));

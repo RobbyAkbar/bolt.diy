@@ -93,7 +93,7 @@ function syncWorkBranch(view: RepoView) {
 /** `sendBlock`, after one fresh look at the repository when the block is the missing clone. */
 export async function freshSendBlock(chatMode: ChatMode): Promise<string | null> {
   if (sendBlock(chatMode) === 'repo.chat.blocked') {
-    await loadRepo();
+    await loadRepo().catch(() => undefined);
   }
 
   return sendBlock(chatMode);
@@ -143,7 +143,14 @@ async function post(body: { op: string } & Record<string, unknown>): Promise<Rep
     const { error, code, ...extra } = res.body;
 
     // A failed op may still have changed the repository (a merge left open, a clone half done): show what is there.
+    const before = repoState.get();
     await loadRepo().catch(() => undefined);
+
+    // If that look fails too, the section keeps what it showed, so the error stays visible.
+    if (!repoState.get() && before && currentProject.get()?.id === id) {
+      repoState.set(before);
+      loadedFor = id;
+    }
 
     return { ok: false, code: typeof code === 'string' ? code : 'other', error: String(error), extra };
   }

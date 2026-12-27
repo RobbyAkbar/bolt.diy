@@ -245,6 +245,26 @@ describe('RepoSection', () => {
     expect(screen.queryByText(t('repo.clone.replace'))).toBeNull();
   });
 
+  it('a folder with a repository of its own (start answers no-base before any work branch) gets the same way out', async () => {
+    repoState.set(make({ workBranch: null }));
+    mocks.op.mockResolvedValue({ ok: false, code: 'no-base', error: 'x', extra: {} });
+    mocks.replace.mockResolvedValue({ ok: true });
+    render(<RepoSection />);
+    fireEvent.click(screen.getByText(t('repo.next')));
+    fireEvent.click(await screen.findByText(t('repo.clone.replace')));
+    fireEvent.click(screen.getByText(t('repo.clone.replace.yes')));
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledTimes(1));
+  });
+
+  it('with a work branch, no-base never offers to empty the workspace', async () => {
+    repoState.set(make({ pr: { id: '1', url: 'u', state: 'merged' } }));
+    mocks.op.mockResolvedValue({ ok: false, code: 'no-base', error: 'x', extra: {} });
+    render(<RepoSection />);
+    fireEvent.click(screen.getByText(t('repo.next')));
+    await screen.findByRole('alert');
+    expect(screen.queryByText(t('repo.clone.replace'))).toBeNull();
+  });
+
   it('the automatic clone refused as not-empty offers the same; nobody but the holder sees it', () => {
     repoState.set(make({ workBranch: null }, { initialized: false }));
     autoClone.set({ id: 'p1', running: false, failure: { ok: false, code: 'not-empty', error: 'x', extra: {} } });
