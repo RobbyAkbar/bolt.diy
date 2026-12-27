@@ -14,7 +14,11 @@ vi.mock('~/lib/.server/runtime/client', async (orig) => ({
   callRuntime: vi.fn(),
 }));
 
-const hostApi = vi.hoisted(() => ({ createPullRequest: vi.fn(), getPullRequest: vi.fn() }));
+const hostApi = vi.hoisted(() => ({
+  createPullRequest: vi.fn(),
+  getPullRequest: vi.fn(),
+  findOpenPullRequest: vi.fn(),
+}));
 
 vi.mock('~/lib/.server/git/hosts', async (orig) => ({
   ...(await orig<typeof import('~/lib/.server/git/hosts')>()),
@@ -42,6 +46,8 @@ const withProject = async (patch: Parameters<typeof updateProjectGit>[2] = {}) =
 beforeEach(async () => {
   hostApi.createPullRequest.mockReset();
   hostApi.getPullRequest.mockReset();
+  hostApi.findOpenPullRequest.mockReset();
+  hostApi.findOpenPullRequest.mockResolvedValue(null);
   hostApi.createPullRequest.mockResolvedValue({
     id: '7',
     url: 'https://git.corp/corp/shop/-/merge_requests/7',
@@ -181,6 +187,16 @@ describe('workflow', () => {
     });
   });
 
+  it('cloneRepo with replace asks the runtime to empty the folder; never once a work branch exists', async () => {
+    await cloneRepo(env, ctx(), true);
+    expect(reqOf('clone')).toMatchObject({ op: 'clone', base: 'main', replace: true });
+
+    runtime.mockClear();
+    await withProject({ cycle: 1, workBranch: `rakit/${project.slug}/1` });
+    await expect(cloneRepo(env, ctx(), true)).rejects.toMatchObject({ status: 409, code: 'already-cloned' });
+    expect(runtime).not.toHaveBeenCalled();
+  });
+
   describe('publish', () => {
     const input = { title: 'Fitur stok', description: 'Isi' };
     const req = () => new Request('https://app.test/x', { method: 'POST' });
@@ -291,6 +307,28 @@ describe('workflow', () => {
 
       hostApi.createPullRequest.mockRejectedValueOnce(new GitHostError('dup', 'conflict'));
       await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({ status: 409, code: 'pr-exists' });
+
+      // The lookup itself failing changes nothing about that answer.
+      hostApi.createPullRequest.mockRejectedValueOnce(new GitHostError('dup', 'conflict'));
+      hostApi.findOpenPullRequest.mockRejectedValueOnce(new GitHostError('down', 'unreachable'));
+      await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({ status: 409, code: 'pr-exists' });
+    });
+
+    it('a merge request the host already has for the branch is adopted, not refused', async () => {
+      const url = 'https://git.corp/corp/shop/-/merge_requests/9';
+      hostApi.createPullRequest.mockRejectedValueOnce(new GitHostError('dup', 'conflict'));
+      hostApi.findOpenPullRequest.mockResolvedValueOnce({ id: '9', url, state: 'open', title: 'lama' });
+
+      expect(await publish(env, ctx(), req(), input)).toEqual({ prUrl: url, created: false });
+      expect(hostApi.findOpenPullRequest).toHaveBeenCalledWith('corp/shop', { source: branch(), target: 'main' });
+
+      const stored = (await getProject(kit.db, project.id))!;
+      expect([stored.prId, stored.prUrl, stored.prState]).toEqual(['9', url, 'open']);
+
+      const rows = await kit.db.prepare("SELECT detail FROM audit_log WHERE action = 'project.pr_adopted'").all();
+      expect(rows.results.map((r: any) => JSON.parse(r.detail))).toEqual([
+        { prId: '9', branch: branch(), tokenSource: 'user' },
+      ]);
     });
 
     it('other host failures after a push become fixed-message flow errors; the PR columns stay unset', async () => {

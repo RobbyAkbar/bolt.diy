@@ -327,7 +327,13 @@ export const en: Record<string, string> = {
     'The Git host is not reachable from the sandbox network. Ask an admin to check RAKIT_EGRESS_ALLOW.',
   'repo.error.host-unreachable': 'The Git host is not reachable from the RakIT server. Try again or contact an admin.',
   'repo.error.host-failed': 'The Git host answered with an error. Try again or contact an admin.',
-  'repo.error.not-empty': 'The workspace already contains files, so the code was not fetched.',
+  'repo.error.not-empty':
+    'The workspace already contains files, so the code was not fetched. Empty the workspace to fetch the code from Git.',
+  'repo.clone.replace': 'Empty the workspace & fetch code',
+  'repo.clone.replace.confirm':
+    "Every file in this project's workspace will be deleted and replaced with the code from Git. This cannot be undone.",
+  'repo.clone.replace.yes': 'Yes, delete and fetch code',
+  'repo.clone.replace.no': 'Cancel',
   'repo.error.not-cloned': 'The code from Git has not been fetched yet.',
   'repo.chat.blocked':
     'The code from Git has not been fetched yet. Wait until it finishes, or open the History tab to retry.',

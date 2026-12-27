@@ -560,6 +560,23 @@ describe('branch and merge commands', () => {
     expect(e2.code).toBe('no-base');
   });
 
+  it('a new branch with tracked edits starts where they were made if the base contains that commit, else dirty', async () => {
+    const script = {
+      ...ready,
+      'rev-parse -q --verify refs/heads/rakit/demo/1': { code: 1 },
+      'status --porcelain --untracked-files=no': { out: ' M a\n' },
+    };
+    const onBase = fakeProvider(script);
+    expect(await runGit(onBase.provider, 'id', { op: 'branch', name: 'rakit/demo/1', base: 'main' })).toMatchObject({ op: 'branch' });
+    expect(onBase.subs()).toContain(`merge-base --is-ancestor ${SHA} ${BASE}`);
+    expect(onBase.subs()).toContain(`checkout -b rakit/demo/1 --no-track ${SHA}`);
+
+    const elsewhere = fakeProvider({ ...script, [`merge-base --is-ancestor ${SHA} ${BASE}`]: { code: 1 } });
+    const err = await runGit(elsewhere.provider, 'id', { op: 'branch', name: 'rakit/demo/1', base: 'main' }).catch((e) => e);
+    expect(err.code).toBe('dirty');
+    expect(elsewhere.subs().some((x) => x.startsWith('checkout'))).toBe(false);
+  });
+
   it('untracked files neither block the branch nor get committed', async () => {
     const { provider, subs } = fakeProvider({
       ...ready,

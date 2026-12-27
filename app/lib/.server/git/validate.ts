@@ -14,10 +14,13 @@ export const baseUrlSchema = z
   .max(2048)
   .transform((v, ctx) => {
     try {
-      const u = new URL(v.trim());
+      const raw = v.trim();
+      const u = new URL(raw);
 
-      if (/^https?:$/.test(u.protocol) && !u.username && !u.password && !u.search && !u.hash) {
-        return u.href.replace(/\/+$/, '');
+      // The raw text is checked too: `https://x/?` and `https://x/#` parse with an empty search and hash.
+      if (/^https?:$/.test(u.protocol) && !u.username && !u.password && !/[?#]/.test(raw)) {
+        // API and clone paths are appended to this, so it is the origin and path only.
+        return (u.origin + u.pathname).replace(/\/+$/, '');
       }
     } catch {
       // falls through to the issue below

@@ -331,7 +331,13 @@ export const id: Record<string, string> = {
     'Host Git tidak terjangkau dari jaringan sandbox. Minta admin memeriksa RAKIT_EGRESS_ALLOW.',
   'repo.error.host-unreachable': 'Host Git tidak terjangkau dari server RakIT. Coba lagi atau hubungi admin.',
   'repo.error.host-failed': 'Host Git menjawab dengan galat. Coba lagi atau hubungi admin.',
-  'repo.error.not-empty': 'Workspace sudah berisi berkas, jadi kode tidak diambil.',
+  'repo.error.not-empty':
+    'Workspace sudah berisi berkas, jadi kode tidak diambil. Kosongkan workspace untuk mengambil kode dari Git.',
+  'repo.clone.replace': 'Kosongkan workspace & ambil kode',
+  'repo.clone.replace.confirm':
+    'Semua berkas di workspace proyek ini akan dihapus dan diganti kode dari Git. Ini tidak bisa dibatalkan.',
+  'repo.clone.replace.yes': 'Ya, hapus dan ambil kode',
+  'repo.clone.replace.no': 'Batal',
   'repo.error.not-cloned': 'Kode dari Git belum diambil.',
   'repo.chat.blocked': 'Kode dari Git belum diambil. Tunggu sampai selesai, atau buka tab Riwayat untuk mengulang.',
   'repo.error.busy': 'Git sedang dipakai proses lain di workspace. Coba lagi.',

@@ -142,6 +142,32 @@ describe('gitlab host client', () => {
     expect(await client(reply(404)).getPullRequest('g/r', '3')).toBeNull();
   });
 
+  it('findOpenPullRequest asks for the open request of the two branches; none is null', async () => {
+    const f = reply(200, [
+      { iid: 11, web_url: 'fork', state: 'opened', title: 'f', source_project_id: 5, target_project_id: 2 },
+      { iid: 9, web_url: 'u', state: 'opened', title: 't', source_project_id: 2, target_project_id: 2 },
+    ]);
+
+    expect(await client(f).findOpenPullRequest('g/r', { source: 'rakit/a/1', target: 'release/1.0' })).toEqual({
+      id: '9',
+      url: 'u',
+      state: 'open',
+      title: 't',
+    });
+    expect(call(f)[0]).toBe(
+      `${BASE}/api/v4/projects/g%2Fr/merge_requests?state=opened&source_branch=rakit%2Fa%2F1&target_branch=release%2F1.0&per_page=20`,
+    );
+    expect(await client(reply(200, [])).findOpenPullRequest('g/r', { source: 's', target: 'main' })).toBeNull();
+
+    const forkOnly = reply(200, [
+      { iid: 11, web_url: 'fork', state: 'opened', title: 'f', source_project_id: 5, target_project_id: 2 },
+    ]);
+    expect(await client(forkOnly).findOpenPullRequest('g/r', { source: 's', target: 'main' })).toBeNull();
+    expect((await codeOf(client(reply(403)).findOpenPullRequest('g/r', { source: 's', target: 'main' }))).code).toBe(
+      'auth',
+    );
+  });
+
   it('maps a 404 on the list calls to not-found', async () => {
     expect((await codeOf(client(reply(404)).listRepos('x'))).code).toBe('not-found');
     expect((await codeOf(client(reply(404)).listNamespaces())).code).toBe('not-found');

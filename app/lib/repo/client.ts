@@ -1,8 +1,9 @@
 /** Browser side of the repository API (`/api/projects/<id>/repo`). */
 import { atom } from 'nanostores';
 import { request } from '~/components/repos/api';
+import type { ChatMode } from '~/lib/common/chat-mode';
 import { loadSavePoints } from '~/lib/savepoints/client';
-import { currentProject } from '~/lib/stores/project';
+import { currentProject, sendBlock } from '~/lib/stores/project';
 
 // Type-only mirror of the server's RepoView (server types cannot be imported here).
 export type RepoView = {
@@ -65,9 +66,37 @@ export async function loadRepo(): Promise<void> {
     repoState.set(ok ? body : null);
 
     if (ok) {
+      syncWorkBranch(body);
       afterLoad(id, body);
     }
   }
+}
+
+/** The chat guard reads the open project's work branch; the code may have been taken in another browser. */
+function syncWorkBranch(view: RepoView) {
+  const open = currentProject.get();
+
+  if (!open || open.workBranch === view.workBranch) {
+    return;
+  }
+
+  currentProject.set({ ...open, workBranch: view.workBranch });
+
+  if (!open.workBranch) {
+    // The clone's copy bypassed this page's file watcher.
+    void import('~/lib/stores/workbench').then(({ workbenchStore }) =>
+      workbenchStore.loadTree().catch(() => undefined),
+    );
+  }
+}
+
+/** `sendBlock`, after one fresh look at the repository when the block is the missing clone. */
+export async function freshSendBlock(chatMode: ChatMode): Promise<string | null> {
+  if (sendBlock(chatMode) === 'repo.chat.blocked') {
+    await loadRepo().catch(() => undefined);
+  }
+
+  return sendBlock(chatMode);
 }
 
 /** A repository project held here gets its code before anything else writes to it; an open merge request is refreshed. */
@@ -96,17 +125,32 @@ function afterLoad(id: string, view: RepoView) {
   }
 }
 
-async function post(body: unknown): Promise<RepoOpResult> {
+async function post(body: { op: string } & Record<string, unknown>): Promise<RepoOpResult> {
   const id = currentProject.get()?.id;
 
   if (!id) {
     return { ok: false, code: 'other', error: 'No project open', extra: {} };
   }
 
+  if (body.op === 'clone') {
+    // A clone asked for by hand is not repeated by the automatic one.
+    cloneTried.add(id);
+  }
+
   const res = await request('POST', url(id), body);
 
   if (!res.ok) {
     const { error, code, ...extra } = res.body;
+
+    // A failed op may still have changed the repository (a merge left open, a clone half done): show what is there.
+    const before = repoState.get();
+    await loadRepo().catch(() => undefined);
+
+    // If that look fails too, the section keeps what it showed, so the error stays visible.
+    if (!repoState.get() && before && currentProject.get()?.id === id) {
+      repoState.set(before);
+      loadedFor = id;
+    }
 
     return { ok: false, code: typeof code === 'string' ? code : 'other', error: String(error), extra };
   }
@@ -121,7 +165,7 @@ async function post(body: unknown): Promise<RepoOpResult> {
   repoState.set(res.body);
   loadedFor = id;
 
-  // The chat guard reads the open project's work branch.
+  // The chat guard reads the open project's work branch. (The caller reloads the file tree itself.)
   if (open.workBranch !== res.body.workBranch) {
     currentProject.set({ ...open, workBranch: res.body.workBranch });
   }
@@ -132,5 +176,8 @@ async function post(body: unknown): Promise<RepoOpResult> {
 }
 
 export const repoOp = (op: RepoOp) => post({ op });
+
+/** Empties the workspace, then takes the code: the way out of a clone refused as `not-empty`. */
+export const cloneReplacing = () => post({ op: 'clone', replace: true });
 
 export const publishRepo = (title: string, description: string) => post({ op: 'publish', title, description });

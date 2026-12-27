@@ -238,6 +238,35 @@ describe.skipIf(!hasHttpBackend)('remote git through the relay, against git http
     expect(server.requests).toEqual([]);
   });
 
+  it('clone with replace empties the project first and keeps .rakit', async () => {
+    writeFileSync(join(project, 'x.txt'), 'mine\n');
+    mkdirSync(join(project, 'old', 'deep'), { recursive: true });
+    mkdirSync(join(project, '.rakit'), { recursive: true });
+    writeFileSync(join(project, '.rakit', 'keep.json'), '{}');
+
+    await remoteOp({ op: 'clone', remote, base: 'main', replace: true });
+
+    expect(existsSync(join(project, 'x.txt'))).toBe(false);
+    expect(existsSync(join(project, 'old'))).toBe(false);
+    expect(existsSync(join(project, '.rakit', 'keep.json'))).toBe(true);
+    expect(git(project, 'rev-parse', 'HEAD')).toBe(git(bare, 'rev-parse', 'main'));
+  });
+
+  it('clone with replace and a wrong token deletes nothing', async () => {
+    writeFileSync(join(project, 'x.txt'), 'mine\n');
+    remote = { ...remote, authHeader: `Authorization: ${basic('wrong')}` };
+
+    await expect(remoteOp({ op: 'clone', remote, base: 'main', replace: true })).rejects.toMatchObject({ code: 'auth' });
+    expect(readFileSync(join(project, 'x.txt'), 'utf8')).toBe('mine\n');
+    expect(existsSync(join(project, '.git'))).toBe(false);
+  });
+
+  it('a clone leaves a repository with its files and no leftover of the copy', async () => {
+    await clone();
+    expect(git(project, 'status', '--porcelain')).toBe('');
+    expect(existsSync(join(project, '.git.rakit-incoming'))).toBe(false);
+  });
+
   it('a hostile .git never runs code on the helper side nor steers its traffic', async () => {
     await clone();
     await local({ op: 'branch', name: BRANCH, base: 'main' });

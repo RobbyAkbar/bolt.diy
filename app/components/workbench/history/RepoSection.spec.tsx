@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RepoSection } from './RepoSection';
 import { t } from '~/lib/i18n';
 import { autoClone, repoState, type RepoView } from '~/lib/repo/client';
+import { page } from '~/lib/runtime-adapter/choice';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
 import { sessionStore, type Me } from '~/lib/stores/session';
 
@@ -12,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   publish: vi.fn(),
   saveAll: vi.fn(),
   loadTree: vi.fn(),
+  replace: vi.fn(),
 }));
 
 vi.mock('~/lib/stores/workbench', () => ({
@@ -21,8 +23,11 @@ vi.mock('~/lib/repo/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/lib/repo/client')>()),
   loadRepo: mocks.load,
   repoOp: mocks.op,
+  cloneReplacing: mocks.replace,
   publishRepo: mocks.publish,
 }));
+
+const reload = vi.spyOn(page, 'reload').mockImplementation(() => undefined);
 
 const make = (over: Partial<RepoView> = {}, git: Partial<NonNullable<RepoView['git']>> | null = {}): RepoView => ({
   connected: true,
@@ -219,6 +224,64 @@ describe('RepoSection', () => {
     rerender(<RepoSection />);
     expect(screen.getByRole('alert').textContent).toBe(t('repo.error.not-empty'));
     expect(screen.getByText(t('repo.clone')).closest('button')!.disabled).toBe(false);
+  });
+
+  it('a clone refused as not-empty offers to empty the workspace, and asks before doing it', async () => {
+    repoState.set(make({ workBranch: null }, { initialized: false }));
+    mocks.op.mockResolvedValue({ ok: false, code: 'not-empty', error: 'x', extra: {} });
+    mocks.replace.mockResolvedValue({ ok: true });
+    render(<RepoSection />);
+    expect(screen.queryByText(t('repo.clone.replace'))).toBeNull();
+
+    fireEvent.click(screen.getByText(t('repo.clone')));
+    fireEvent.click(await screen.findByText(t('repo.clone.replace')));
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(screen.getByText(t('repo.clone.replace.confirm'))).toBeTruthy();
+
+    fireEvent.click(screen.getByText(t('repo.clone.replace.no')));
+    expect(screen.queryByText(t('repo.clone.replace.confirm'))).toBeNull();
+
+    fireEvent.click(screen.getByText(t('repo.clone.replace')));
+    fireEvent.click(screen.getByText(t('repo.clone.replace.yes')));
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledTimes(1));
+
+    // Deleted files leave the tree only with a fresh page.
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(t('repo.clone.replace'))).toBeNull();
+  });
+
+  it.each(['not-empty', 'dirty'])(
+    'before any work branch, a start refused as %s gets the same way out',
+    async (code) => {
+      repoState.set(make({ workBranch: null }));
+      mocks.op.mockResolvedValue({ ok: false, code, error: 'x', extra: {} });
+      mocks.replace.mockResolvedValue({ ok: true });
+      render(<RepoSection />);
+      fireEvent.click(screen.getByText(t('repo.next')));
+      fireEvent.click(await screen.findByText(t('repo.clone.replace')));
+      fireEvent.click(screen.getByText(t('repo.clone.replace.yes')));
+      await waitFor(() => expect(mocks.replace).toHaveBeenCalledTimes(1));
+    },
+  );
+
+  it.each(['not-empty', 'dirty'])('with a work branch, %s never offers to empty the workspace', async (code) => {
+    repoState.set(make({ pr: { id: '1', url: 'u', state: 'merged' } }));
+    mocks.op.mockResolvedValue({ ok: false, code, error: 'berkas x', extra: {} });
+    render(<RepoSection />);
+    fireEvent.click(screen.getByText(t('repo.next')));
+    expect((await screen.findByRole('alert')).textContent).toBe(t('repo.error.other', { error: 'berkas x' }));
+    expect(screen.queryByText(t('repo.clone.replace'))).toBeNull();
+  });
+
+  it('the automatic clone refused as not-empty offers the same; nobody but the holder sees it', () => {
+    repoState.set(make({ workBranch: null }, { initialized: false }));
+    autoClone.set({ id: 'p1', running: false, failure: { ok: false, code: 'not-empty', error: 'x', extra: {} } });
+    render(<RepoSection />);
+    expect(screen.getByText(t('repo.clone.replace'))).toBeTruthy();
+    cleanup();
+    as('developer', false);
+    render(<RepoSection />);
+    expect(screen.queryByText(t('repo.clone.replace'))).toBeNull();
   });
 
   it('an unknown code falls back to the generic text with the server error', async () => {

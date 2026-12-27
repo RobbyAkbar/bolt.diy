@@ -228,7 +228,10 @@ describe('project session', () => {
     currentProject.set({ ...currentProject.get()!, repoPath: 'g/a', workBranch: null });
 
     expect(sendBlock('build')).toBe('repo.chat.blocked');
-    expect(sendBlock('discuss')).toBe('repo.chat.blocked');
+    expect(sendBlock('interview')).toBe('repo.chat.blocked');
+
+    // Discussing writes nothing to the workspace.
+    expect(sendBlock('discuss')).toBeNull();
 
     currentProject.set({ ...currentProject.get()!, workBranch: 'rakit/a/1' });
     expect(sendBlock('build')).toBeNull();

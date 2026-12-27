@@ -149,10 +149,14 @@ async function steps(
 
   switch (request.op) {
     case 'clone': {
-      const entries = await ok('ls', sandbox(['ls', '-A', project]));
+      const occupied = async () =>
+        (await ok('ls', sandbox(['ls', '-A', project]))).out.split('\n').some((name) => name && name !== '.rakit');
+      const notEmpty = () =>
+        new GitRemoteError('not-empty', 'Folder proyek sudah berisi file, jadi repositori tidak bisa diambil ke dalamnya.');
 
-      if (entries.out.split('\n').some((name) => name && name !== '.rakit')) {
-        throw new GitRemoteError('not-empty', 'Folder proyek sudah berisi file, jadi repositori tidak bisa diambil ke dalamnya.');
+      // Without `replace` this is answered before anything touches the network.
+      if (!request.replace && (await occupied())) {
+        throw notEmpty();
       }
 
       const clone = `${scratch}/clone`;
@@ -160,8 +164,26 @@ async function steps(
         'clone', '--no-checkout', '--no-tags', '--depth', '50', '--single-branch', '--branch', base, remote.url, clone,
       ]);
       await ok('checkout', hgit(['-C', clone, 'checkout', base]));
+
+      if (request.replace) {
+        // Only now that the code is here: a refused token or an unreachable host has deleted nothing. By the
+        // helper: its tools are the image's own, and it holds no token in this exec.
+        await ok('rm', h(['find', project, '-mindepth', '1', '-maxdepth', '1', '!', '-name', '.rakit', '-exec', 'rm', '-rf', '--', '{}', '+']));
+
+        if (await occupied()) {
+          throw notEmpty();
+        }
+      }
+
+      // The files first and `.git` last, by a rename: a copy cut short leaves a folder that is not a repository
+      // (not-empty, which `replace` clears), never a repository whose missing files read as deletions.
       // A plain copy: .git/config holds `remote.origin.url = <url>` and no credentials.
+      const incoming = `${project}/.git.rakit-incoming`;
+      await ok('mv', h(['mv', `${clone}/.git`, `${scratch}/dotgit`]));
       await ok('copy', h(['cp', '-a', `${clone}/.`, `${project}/`]));
+      await ok('copy', h(['cp', '-a', `${scratch}/dotgit`, incoming]));
+      // -T: a `.git` planted meanwhile makes this fail, not swallow the repository as a subfolder.
+      await ok('mv', h(['mv', '-T', incoming, `${project}/.git`]));
 
       return { op: 'clone', head: await sha('rev-parse', sgit(['rev-parse', 'HEAD'])) };
     }

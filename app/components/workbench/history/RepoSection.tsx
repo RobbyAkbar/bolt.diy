@@ -1,7 +1,17 @@
 import { useStore } from '@nanostores/react';
 import { useEffect, useState } from 'react';
 import { t } from '~/lib/i18n';
-import { autoClone, loadRepo, publishRepo, repoOp, repoState, type RepoOp, type RepoOpResult } from '~/lib/repo/client';
+import {
+  autoClone,
+  cloneReplacing,
+  loadRepo,
+  publishRepo,
+  repoOp,
+  repoState,
+  type RepoOp,
+  type RepoOpResult,
+} from '~/lib/repo/client';
+import { page } from '~/lib/runtime-adapter/choice';
 import { currentProject } from '~/lib/stores/project';
 import { useSession } from '~/lib/stores/session';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -27,8 +37,13 @@ const KNOWN = [
   'not-running',
 ];
 
-function errorText(r: Extract<RepoOpResult, { ok: false }>, base: string): string {
+function errorText(r: Extract<RepoOpResult, { ok: false }>, base: string, cloned = false): string {
   const { code, extra } = r;
+
+  // Once a work branch exists, emptying the workspace is not on offer: the runtime's own text names the files.
+  if (code === 'not-empty' && cloned) {
+    return t('repo.error.other', { error: r.error });
+  }
 
   if (code === 'auth') {
     // Only publish uses the personal token, and it always says so; everything else uses the service token.
@@ -62,12 +77,16 @@ export function RepoSection() {
   const [error, setError] = useState<string>();
   const [note, setNote] = useState<string>();
   const [form, setForm] = useState(false);
+
+  // 'offer': the code could not be taken into what the workspace holds; 'confirm': the holder is asked before it is emptied.
+  const [replace, setReplace] = useState<'offer' | 'confirm'>();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
 
   useEffect(() => {
     setError(undefined);
     setNote(undefined);
+    setReplace(undefined);
     void loadRepo();
   }, [project?.id]);
 
@@ -79,6 +98,7 @@ export function RepoSection() {
   const mine = auto?.id === project?.id ? auto : null;
   const cloning = mine?.running === true;
   const shown = error ?? (mine?.failure && errorText(mine.failure, view.baseBranch ?? ''));
+  const offerReplace = replace ?? (mine?.failure?.code === 'not-empty' ? 'offer' : undefined);
 
   /** Editor buffers go to the sandbox first (`save`); the tree reloads after a change that bypasses the file watcher. */
   const run = async (
@@ -90,6 +110,7 @@ export function RepoSection() {
     autoClone.set(null);
     setError(undefined);
     setNote(undefined);
+    setReplace(undefined);
 
     try {
       if (opts.save) {
@@ -99,7 +120,15 @@ export function RepoSection() {
       const result = await action();
 
       if (!result.ok) {
-        setError(errorText(result, view.baseBranch ?? ''));
+        setError(errorText(result, view.baseBranch ?? '', !!view.workBranch));
+
+        // Before any work branch, files or edits in the way of the code (a folder used first, a `git init` by hand).
+        setReplace(!view.workBranch && (result.code === 'not-empty' || result.code === 'dirty') ? 'offer' : undefined);
+
+        if (opts.tree) {
+          // A failed clone may still have changed the files.
+          workbenchStore.loadTree().catch(() => undefined);
+        }
 
         return false;
       }
@@ -122,6 +151,9 @@ export function RepoSection() {
 
   const op = (o: RepoOp, opts: Parameters<typeof run>[2] = {}) => run(o, () => repoOp(o), opts);
 
+  // The file tree only learns of new files: the page is loaded again so the deleted ones leave it.
+  const replaceAndReload = () => run('clone', cloneReplacing, { tree: true }).then((ok) => ok && page.reload());
+
   const send = (name: string, ttl: string, desc: string) =>
     run(name, () => publishRepo(ttl, desc), { save: true, done: t('repo.published') });
 
@@ -138,6 +170,24 @@ export function RepoSection() {
         <button className={`${BUTTON} mt-2`} disabled={!!busy || cloning} onClick={() => op('clone', { tree: true })}>
           {busy === 'clone' || cloning ? t('repo.cloning') : t('repo.clone')}
         </button>
+      )}
+      {git && !view.workBranch && held && offerReplace === 'offer' && (
+        <button className={`${BUTTON} ml-2 mt-2`} disabled={!!busy || cloning} onClick={() => setReplace('confirm')}>
+          {t('repo.clone.replace')}
+        </button>
+      )}
+      {git && !view.workBranch && held && offerReplace === 'confirm' && (
+        <div className="mt-2">
+          <p className="text-xs text-bolt-elements-textPrimary">{t('repo.clone.replace.confirm')}</p>
+          <div className="mt-1 flex gap-2">
+            <button className={BUTTON} disabled={!!busy} onClick={replaceAndReload}>
+              {t('repo.clone.replace.yes')}
+            </button>
+            <button className={BUTTON} disabled={!!busy} onClick={() => setReplace('offer')}>
+              {t('repo.clone.replace.no')}
+            </button>
+          </div>
+        </div>
       )}
       {!git && <p className="mt-2 text-xs text-bolt-elements-textSecondary">{t('repo.unavailable')}</p>}
       {git?.initialized && git.merging && (

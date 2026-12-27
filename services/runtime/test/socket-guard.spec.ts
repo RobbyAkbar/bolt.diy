@@ -75,6 +75,10 @@ describe('socket guard', () => {
     ['a host bind mount', { HostConfig: { ...sandbox.HostConfig, Binds: ['/:/host'] } }],
     ['a bind via Mounts', { HostConfig: { ...sandbox.HostConfig, Mounts: [{ Type: 'bind', Source: '/', Target: '/h' }] } }],
     ['another volume', { HostConfig: { ...sandbox.HostConfig, Mounts: [{ Type: 'volume', Source: 'caddy-data', Target: '/d' }] } }],
+    ["another sandbox's volume", { HostConfig: { ...sandbox.HostConfig, Mounts: [{ Type: 'volume', Source: 'bolt-sb-other-home', Target: '/home/project' }] } }],
+    ["another sandbox's volume beside its own", { HostConfig: { ...sandbox.HostConfig, Mounts: [sandbox.HostConfig.Mounts[0], { Type: 'volume', Source: 'bolt-sb-other-home', Target: '/x' }] } }],
+    ["another sandbox's network", { HostConfig: { ...sandbox.HostConfig, NetworkMode: 'bolt-sb-other' } }],
+    ["another sandbox's network via EndpointsConfig", { NetworkingConfig: { EndpointsConfig: { 'bolt-sb-other': {} } } }],
     ['a device', { HostConfig: { ...sandbox.HostConfig, Devices: [{ PathOnHost: '/dev/kvm' }] } }],
     ['added capabilities', { HostConfig: { ...sandbox.HostConfig, CapAdd: ['SYS_ADMIN'] } }],
     ['the host pid namespace', { HostConfig: { ...sandbox.HostConfig, PidMode: 'host' } }],
@@ -89,6 +93,21 @@ describe('socket guard', () => {
 
     expect(res.status).toBe(403);
     expect(seen).toHaveLength(0);
+  });
+
+  it('binds a name to the network and volume of its own id, whatever the id looks like', async () => {
+    const create = (name: string, volume: string, network: string) =>
+      call('POST', `/containers/create?name=${name}`, {
+        ...sandbox,
+        HostConfig: { ...sandbox.HostConfig, Mounts: [{ Type: 'volume', Source: volume, Target: '/home/project' }], NetworkMode: network },
+      });
+
+    expect((await create('bolt-sb-0123456789abcdef', 'bolt-sb-0123456789abcdef-home', 'bolt-sb-0123456789abcdef')).status).toBe(201);
+    expect((await create('bolt-sb-old-id', 'bolt-sb-old-id-home', 'bolt-sb-old-id')).status).toBe(201);
+    // A name that merely starts like another sandbox's does not get that sandbox's volume.
+    expect((await create('bolt-sb-abc-home', 'bolt-sb-abc-home', 'bolt-sb-abc-home')).status).toBe(403);
+    expect((await create('bolt-sb-abcd', 'bolt-sb-abc-home', 'bolt-sb-abcd')).status).toBe(403);
+    expect(seen).toHaveLength(2);
   });
 
   it('refuses containers not named like sandboxes, privileged execs and unknown endpoints', async () => {
