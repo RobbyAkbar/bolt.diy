@@ -149,9 +149,15 @@ async function steps(
 
   switch (request.op) {
     case 'clone': {
-      const entries = await ok('ls', sandbox(['ls', '-A', project]));
+      const occupied = async () =>
+        (await ok('ls', sandbox(['ls', '-A', project]))).out.split('\n').some((name) => name && name !== '.rakit');
 
-      if (entries.out.split('\n').some((name) => name && name !== '.rakit')) {
+      if (request.replace && (await occupied())) {
+        // By the helper: its tools are the image's own, and it holds no token here.
+        await ok('rm', h(['find', project, '-mindepth', '1', '-maxdepth', '1', '!', '-name', '.rakit', '-exec', 'rm', '-rf', '--', '{}', '+']));
+      }
+
+      if (await occupied()) {
         throw new GitRemoteError('not-empty', 'Folder proyek sudah berisi file, jadi repositori tidak bisa diambil ke dalamnya.');
       }
 

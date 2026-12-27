@@ -163,6 +163,35 @@ describe('runRemote clone', () => {
     expect(remove).toHaveBeenCalledTimes(1);
   });
 
+  const EMPTY = `H: find ${P} -mindepth 1 -maxdepth 1 ! -name .rakit -exec rm -rf -- {} +`;
+
+  it('replace empties the folder (all but .rakit) in the helper, without the token, then clones', async () => {
+    const { provider, calls, keys } = fake({
+      'S: rev-parse HEAD': { out: SHA },
+      [`S: ls -A ${P}`]: [{ out: '.rakit\nx.txt' }, { out: '.rakit' }],
+    });
+    expect(await runRemote(provider, 'id', { ...clone, replace: true })).toEqual({ op: 'clone', head: SHA });
+    expect(keys().slice(0, 4)).toEqual([`S: ls -A ${P}`, EMPTY, `S: ls -A ${P}`, CLONE]);
+    checkInvariants(calls, [CLONE]);
+  });
+
+  it('replace leaves an empty folder alone, and a folder it could not empty is still not-empty', async () => {
+    const empty = fake({ 'S: rev-parse HEAD': { out: SHA } });
+    await runRemote(empty.provider, 'id', { ...clone, replace: true });
+    expect(empty.keys()).not.toContain(EMPTY);
+
+    const stuck = fake({ [`S: ls -A ${P}`]: { out: 'x.txt' } });
+    await expect(runRemote(stuck.provider, 'id', { ...clone, replace: true })).rejects.toMatchObject({ code: 'not-empty' });
+    expect(stuck.keys()).toEqual([`S: ls -A ${P}`, EMPTY, `S: ls -A ${P}`]);
+  });
+
+  it('replace is a boolean, kept only when true', () => {
+    const body = { op: 'clone', remote, base: 'main' };
+    expect(parseGitRequest({ ...body, replace: true })).toEqual({ ...body, replace: true });
+    expect(parseGitRequest({ ...body, replace: false })).toEqual(body);
+    expect(() => parseGitRequest({ ...body, replace: 'yes' })).toThrow(GitRequestError);
+  });
+
   it.each([
     ['remote: HTTP Basic: Access denied\nfatal: Authentication failed for x', 'auth'],
     ["remote: You are not allowed\nfatal: unable to access 'http://h/r.git/': The requested URL returned error: 403", 'auth'],

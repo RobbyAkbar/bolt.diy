@@ -53,6 +53,13 @@ describe.skipIf(!hasGit)('git operations on a real repository', () => {
     expect((await status()).branch).toBe('rakit/demo/1');
   });
 
+  it('edits made right after the clone move onto the first work branch', async () => {
+    write('a.txt', 'edited\n');
+    expect(await run({ op: 'branch', name: 'rakit/demo/1', base: 'main' })).toMatchObject({ branch: 'rakit/demo/1' });
+    expect(readFileSync(join(dir, 'a.txt'), 'utf8')).toBe('edited\n');
+    expect(await status()).toMatchObject({ branch: 'rakit/demo/1', dirty: true });
+  });
+
   it('two commits fired together through gitLock both resolve without a duplicate', async () => {
     write('b.txt', 'b\n');
     const first = gitLock('id', () => commit('one'));

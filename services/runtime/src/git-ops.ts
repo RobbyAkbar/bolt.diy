@@ -12,7 +12,8 @@ export type GitRequest =
   | { op: 'merge'; base: string; author: GitAuthor; onConflict: 'abort' | 'keep' }
   | { op: 'merge-continue'; author: GitAuthor }
   | { op: 'merge-abort' }
-  | { op: 'clone'; remote: GitRemote; base: string }
+  /** `replace`: empty the project folder (all but `.rakit`) first. */
+  | { op: 'clone'; remote: GitRemote; base: string; replace?: true }
   | { op: 'fetch'; remote: GitRemote; base: string }
   | { op: 'push'; remote: GitRemote; base: string; branch: string };
 export type RemoteRequest = Extract<GitRequest, { op: 'clone' | 'fetch' | 'push' }>;
@@ -334,8 +335,16 @@ export function parseGitRequest(body: unknown): GitRequest {
         fail('base is invalid');
       }
 
-      if (b.op !== 'push') {
-        return { op: b.op as 'clone' | 'fetch', remote, base: b.base as string };
+      if (b.op === 'fetch') {
+        return { op: 'fetch', remote, base: b.base as string };
+      }
+
+      if (b.op === 'clone') {
+        if (b.replace !== undefined && typeof b.replace !== 'boolean') {
+          fail('replace must be a boolean');
+        }
+
+        return { op: 'clone', remote, base: b.base as string, ...(b.replace === true ? { replace: true as const } : {}) };
       }
 
       if (typeof b.branch !== 'string' || !WORK_BRANCH.test(b.branch) || b.branch === b.base) {
@@ -557,17 +566,24 @@ export async function runGit(
       }
 
       await refuseMerging();
-      // Checkout keeps untracked files (and refuses to overwrite them), so they move onto the new branch.
-      await refuseDirty('--untracked-files=no');
 
-      if ((await git(['rev-parse', '-q', '--verify', `refs/heads/${request.name}`])).code === 0) {
+      const exists = (await git(['rev-parse', '-q', '--verify', `refs/heads/${request.name}`])).code === 0;
+      const ref = exists ? undefined : await baseRef(request.base);
+
+      // Checkout keeps untracked files (and refuses to overwrite them), so they move onto the new branch. A new
+      // branch at the commit already checked out (edits made right after the clone) keeps tracked edits as well.
+      if (!ref || shaLine(await git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])) !== (await headOf())) {
+        await refuseDirty('--untracked-files=no');
+      }
+
+      if (!ref) {
         const r = await git(['checkout', request.name]);
 
         if (r.code !== 0) {
           throw failed('checkout', r);
         }
       } else {
-        const r = await git(['checkout', '-b', request.name, '--no-track', await baseRef(request.base)]);
+        const r = await git(['checkout', '-b', request.name, '--no-track', ref]);
 
         if (r.code !== 0) {
           throw failed('checkout', r);
