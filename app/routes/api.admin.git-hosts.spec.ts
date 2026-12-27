@@ -45,12 +45,16 @@ describe('admin git-hosts api', () => {
     expect((await send('POST', '/api/admin/git-hosts', body, asRole('developer'))).status).toBe(403);
   });
 
-  it.each([{ kind: 'github' }, { baseUrl: 'ftp://x' }, { baseUrl: 'https://u:p@x' }, { baseUrl: 'https://x/?a=1' }])(
-    'POST rejects %j → 400',
-    async (bad) => {
-      expect((await send('POST', '/api/admin/git-hosts', { ...body, ...bad })).status).toBe(400);
-    },
-  );
+  it.each([
+    { kind: 'github' },
+    { baseUrl: 'ftp://x' },
+    { baseUrl: 'https://u:p@x' },
+    { baseUrl: 'https://x/?a=1' },
+    { baseUrl: 'https://x/?' },
+    { baseUrl: 'https://x/#' },
+  ])('POST rejects %j → 400', async (bad) => {
+    expect((await send('POST', '/api/admin/git-hosts', { ...body, ...bad })).status).toBe(400);
+  });
 
   it('POST → 201 without token or ciphertext; list too; one audit row without the token', async () => {
     const res = await send('POST', '/api/admin/git-hosts', body);
