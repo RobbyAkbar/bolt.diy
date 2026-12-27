@@ -11,6 +11,7 @@ import {
   type RepoOp,
   type RepoOpResult,
 } from '~/lib/repo/client';
+import { page } from '~/lib/runtime-adapter/choice';
 import { currentProject } from '~/lib/stores/project';
 import { useSession } from '~/lib/stores/session';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -36,8 +37,13 @@ const KNOWN = [
   'not-running',
 ];
 
-function errorText(r: Extract<RepoOpResult, { ok: false }>, base: string): string {
+function errorText(r: Extract<RepoOpResult, { ok: false }>, base: string, cloned = false): string {
   const { code, extra } = r;
+
+  // Once a work branch exists, emptying the workspace is not on offer: the runtime's own text names the files.
+  if (code === 'not-empty' && cloned) {
+    return t('repo.error.other', { error: r.error });
+  }
 
   if (code === 'auth') {
     // Only publish uses the personal token, and it always says so; everything else uses the service token.
@@ -114,12 +120,10 @@ export function RepoSection() {
       const result = await action();
 
       if (!result.ok) {
-        setError(errorText(result, view.baseBranch ?? ''));
+        setError(errorText(result, view.baseBranch ?? '', !!view.workBranch));
 
-        // `no-base` before any work branch: the folder holds a repository that is not this one (a `git init` by hand).
-        setReplace(
-          result.code === 'not-empty' || (result.code === 'no-base' && !view.workBranch) ? 'offer' : undefined,
-        );
+        // Before any work branch, files or edits in the way of the code (a folder used first, a `git init` by hand).
+        setReplace(!view.workBranch && (result.code === 'not-empty' || result.code === 'dirty') ? 'offer' : undefined);
 
         if (opts.tree) {
           // A failed clone may still have changed the files.
@@ -147,6 +151,9 @@ export function RepoSection() {
 
   const op = (o: RepoOp, opts: Parameters<typeof run>[2] = {}) => run(o, () => repoOp(o), opts);
 
+  // The file tree only learns of new files: the page is loaded again so the deleted ones leave it.
+  const replaceAndReload = () => run('clone', cloneReplacing, { tree: true }).then((ok) => ok && page.reload());
+
   const send = (name: string, ttl: string, desc: string) =>
     run(name, () => publishRepo(ttl, desc), { save: true, done: t('repo.published') });
 
@@ -173,7 +180,7 @@ export function RepoSection() {
         <div className="mt-2">
           <p className="text-xs text-bolt-elements-textPrimary">{t('repo.clone.replace.confirm')}</p>
           <div className="mt-1 flex gap-2">
-            <button className={BUTTON} disabled={!!busy} onClick={() => run('clone', cloneReplacing, { tree: true })}>
+            <button className={BUTTON} disabled={!!busy} onClick={replaceAndReload}>
               {t('repo.clone.replace.yes')}
             </button>
             <button className={BUTTON} disabled={!!busy} onClick={() => setReplace('offer')}>

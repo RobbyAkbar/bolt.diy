@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RepoSection } from './RepoSection';
 import { t } from '~/lib/i18n';
 import { autoClone, repoState, type RepoView } from '~/lib/repo/client';
+import { page } from '~/lib/runtime-adapter/choice';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
 import { sessionStore, type Me } from '~/lib/stores/session';
 
@@ -25,6 +26,8 @@ vi.mock('~/lib/repo/client', async (importOriginal) => ({
   cloneReplacing: mocks.replace,
   publishRepo: mocks.publish,
 }));
+
+const reload = vi.spyOn(page, 'reload').mockImplementation(() => undefined);
 
 const make = (over: Partial<RepoView> = {}, git: Partial<NonNullable<RepoView['git']>> | null = {}): RepoView => ({
   connected: true,
@@ -241,27 +244,32 @@ describe('RepoSection', () => {
     fireEvent.click(screen.getByText(t('repo.clone.replace')));
     fireEvent.click(screen.getByText(t('repo.clone.replace.yes')));
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(mocks.loadTree).toHaveBeenCalled());
+
+    // Deleted files leave the tree only with a fresh page.
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
     expect(screen.queryByText(t('repo.clone.replace'))).toBeNull();
   });
 
-  it('a folder with a repository of its own (start answers no-base before any work branch) gets the same way out', async () => {
-    repoState.set(make({ workBranch: null }));
-    mocks.op.mockResolvedValue({ ok: false, code: 'no-base', error: 'x', extra: {} });
-    mocks.replace.mockResolvedValue({ ok: true });
-    render(<RepoSection />);
-    fireEvent.click(screen.getByText(t('repo.next')));
-    fireEvent.click(await screen.findByText(t('repo.clone.replace')));
-    fireEvent.click(screen.getByText(t('repo.clone.replace.yes')));
-    await waitFor(() => expect(mocks.replace).toHaveBeenCalledTimes(1));
-  });
+  it.each(['not-empty', 'dirty'])(
+    'before any work branch, a start refused as %s gets the same way out',
+    async (code) => {
+      repoState.set(make({ workBranch: null }));
+      mocks.op.mockResolvedValue({ ok: false, code, error: 'x', extra: {} });
+      mocks.replace.mockResolvedValue({ ok: true });
+      render(<RepoSection />);
+      fireEvent.click(screen.getByText(t('repo.next')));
+      fireEvent.click(await screen.findByText(t('repo.clone.replace')));
+      fireEvent.click(screen.getByText(t('repo.clone.replace.yes')));
+      await waitFor(() => expect(mocks.replace).toHaveBeenCalledTimes(1));
+    },
+  );
 
-  it('with a work branch, no-base never offers to empty the workspace', async () => {
+  it.each(['not-empty', 'dirty'])('with a work branch, %s never offers to empty the workspace', async (code) => {
     repoState.set(make({ pr: { id: '1', url: 'u', state: 'merged' } }));
-    mocks.op.mockResolvedValue({ ok: false, code: 'no-base', error: 'x', extra: {} });
+    mocks.op.mockResolvedValue({ ok: false, code, error: 'berkas x', extra: {} });
     render(<RepoSection />);
     fireEvent.click(screen.getByText(t('repo.next')));
-    await screen.findByRole('alert');
+    expect((await screen.findByRole('alert')).textContent).toBe(t('repo.error.other', { error: 'berkas x' }));
     expect(screen.queryByText(t('repo.clone.replace'))).toBeNull();
   });
 
