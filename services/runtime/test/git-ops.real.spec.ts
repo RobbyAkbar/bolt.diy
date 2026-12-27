@@ -77,6 +77,20 @@ describe.skipIf(!hasGit)('git operations on a real repository', () => {
     expect(readFileSync(join(dir, 'a.txt'), 'utf8')).toBe('edited\n');
   });
 
+  it('an untracked file the base has too is not-empty, and is left alone', async () => {
+    sh('checkout', '-q', '--detach');
+    write('b.txt', 'theirs\n');
+    sh('add', 'b.txt');
+    sh('-c', 'user.name=T', '-c', 'user.email=t@x', 'commit', '-qm', 'theirs');
+    sh('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    sh('checkout', '-q', '-');
+    write('b.txt', 'mine\n');
+
+    await expect(run({ op: 'branch', name: 'rakit/demo/1', base: 'main' })).rejects.toMatchObject({ code: 'not-empty' });
+    expect(readFileSync(join(dir, 'b.txt'), 'utf8')).toBe('mine\n');
+    expect((await status()).branch).not.toBe('rakit/demo/1');
+  });
+
   it('tracked edits on a commit the base does not contain are still dirty', async () => {
     write('a.txt', 'mine\n');
     await commit('mine');

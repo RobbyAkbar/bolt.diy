@@ -46,7 +46,7 @@ export class GitRequestError extends Error {}
 /** The repository is not in a state for this operation (HTTP 409 `{ error, code }`). */
 export class GitStateError extends Error {
   constructor(
-    readonly code: 'merging' | 'busy' | 'dirty' | 'no-base' | 'unresolved',
+    readonly code: 'merging' | 'busy' | 'dirty' | 'no-base' | 'unresolved' | 'not-empty',
     message: string,
   ) {
     super(message);
@@ -594,7 +594,12 @@ export async function runGit(
           start = head;
         }
 
-        const r = await git(['checkout', '-b', request.name, '--no-track', start]);
+        const r = await git(['checkout', '-b', request.name, '--no-track', start], { LC_ALL: 'C' });
+
+        // Untracked files the base has too: the folder held files of its own before the code came.
+        if (r.code !== 0 && /would be overwritten by checkout/.test(r.out)) {
+          throw new GitStateError('not-empty', 'Ada berkas di workspace yang akan tertimpa kode dari Git. Hapus atau pindahkan dulu.');
+        }
 
         if (r.code !== 0) {
           throw failed('checkout', r);
