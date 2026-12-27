@@ -1,3 +1,4 @@
+import { APICallError } from 'ai';
 import { createStaticHandler } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loader as modelsPageLoader } from './admin.models';
@@ -336,5 +337,23 @@ describe('admin llm api', () => {
     expect(JSON.parse(text).ok).toBe(false);
     expect(text).not.toContain('sk-org');
     void model;
+  });
+
+  it('a failed test connection tells the admin the provider status and message, with the key masked', async () => {
+    const { spy } = mockProvider('OpenAILike');
+
+    spy.mockImplementation(() => {
+      throw new APICallError({
+        message: 'The chatCompletion operation does not work with this model (key sk-org-local-000000000001).',
+        url: 'https://llm.corp.example/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+      });
+    });
+
+    const { error } = (await (await send('POST', '/api/admin/llm/providers/OpenAILike', { model: 'x' })).json()) as any;
+
+    expect(error).toContain('(HTTP 400: The chatCompletion operation does not work with this model (key ***).)');
+    expect(error).not.toContain('sk-org');
   });
 });

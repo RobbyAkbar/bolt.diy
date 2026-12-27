@@ -1,7 +1,7 @@
 import { generateText } from 'ai';
 import type { ActionFunctionArgs } from 'react-router';
 import { z } from 'zod';
-import { toSafeStreamErrorMessage } from '~/lib/.server/api/errors';
+import { toAdminProviderErrorDetail, toSafeStreamErrorMessage } from '~/lib/.server/api/errors';
 import { audit } from '~/lib/.server/org/audit';
 import { withUser } from '~/lib/.server/org/auth';
 import { deleteOrgProviderKey, putOrgProvider, readOrgKeys, setOrgProviderKey } from '~/lib/.server/org/llm-store';
@@ -81,7 +81,10 @@ export async function action(args: ActionFunctionArgs) {
 
         return Response.json({ ok: true });
       } catch (error) {
-        return Response.json({ ok: false, error: toSafeStreamErrorMessage(error) });
+        // Without the provider's own status and message an admin cannot tell a refused model from a wrong URL.
+        const detail = toAdminProviderErrorDetail(error, keys[name]);
+
+        return Response.json({ ok: false, error: `${toSafeStreamErrorMessage(error)}${detail && ` (${detail})`}` });
       }
     }
 
