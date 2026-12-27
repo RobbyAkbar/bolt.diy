@@ -60,7 +60,7 @@ describe('guard with the real dockerode client', () => {
           Privileged: false,
           SecurityOpt: ['no-new-privileges'],
           Init: true,
-          Mounts: [{ Type: 'volume', Source: 'bolt-sb-abc', Target: '/home/project' }],
+          Mounts: [{ Type: 'volume', Source: 'bolt-sb-abc-home', Target: '/home/project' }],
           NetworkMode: 'bolt-sb-abc',
         },
       });

@@ -293,28 +293,27 @@ function checkContainer(body: any, url: URL, policy: GuardPolicy): string | unde
     return problem;
   }
 
-  if (!SANDBOX_NAME.test(host.NetworkMode ?? '')) {
-    return 'network must be bolt-sb-*';
+  /*
+   * Every sandbox container gets the network and the volume of its own id, the names the provider derives
+   * (`bolt-sb-<id>`, `bolt-sb-<id>-home`); a git helper (`bolt-sb-<id>-git`) gets those of its sandbox, and
+   * exactly that volume. So no name can join another sandbox's network or mount its files.
+   */
+  const name = url.searchParams.get('name') ?? '';
+  const helperOf = HELPER_NAME.exec(name)?.[1];
+  const own = helperOf ? `bolt-sb-${helperOf}` : name;
+  const mounts: any[] = host.Mounts ?? [];
+
+  if (host.NetworkMode !== own) {
+    return `network must be ${own}`;
   }
 
-  // A sandbox's git helper: its own network and exactly its project volume, nothing else.
-  const helperOf = HELPER_NAME.exec(url.searchParams.get('name') ?? '')?.[1];
-
-  if (helperOf) {
-    const mounts: any[] = host.Mounts ?? [];
-
-    if (host.NetworkMode !== `bolt-sb-${helperOf}`) {
-      return `network must be bolt-sb-${helperOf}`;
-    }
-
-    if (mounts.length !== 1 || mounts[0]?.Source !== `bolt-sb-${helperOf}-home`) {
-      return `a git helper mounts exactly bolt-sb-${helperOf}-home`;
-    }
+  if (helperOf && mounts.length !== 1) {
+    return `a git helper mounts exactly ${own}-home`;
   }
 
   return (
-    (host.Mounts ?? []).map((m: any) => mountProblem(m, (source) => SANDBOX_NAME.test(source))).find(Boolean) ??
-    endpointsProblem(body, [host.NetworkMode])
+    mounts.map((m: any) => mountProblem(m, (source) => source === `${own}-home`)).find(Boolean) ??
+    endpointsProblem(body, [own])
   );
 }
 
