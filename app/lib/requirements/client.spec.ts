@@ -190,6 +190,19 @@ describe('runRequirementsTool', () => {
     expect(mocks.saveFileContent).toHaveBeenCalledWith(FULL_PATH, serializeRequirements(input.document));
   });
 
+  it('tells the model which built items it tried to change, because they stay as stored', async () => {
+    mocks.files.get.mockReturnValue(
+      filesWith(serializeRequirements(doc([item('K-1', 'dibangun'), item('K-2', 'usulan')]))),
+    );
+
+    const changed = doc([item('K-1', 'dibangun', { title: 'Lihat semua' }), item('K-2', 'usulan', { title: 'Baru' })]);
+    const output = await runRequirementsTool({ document: changed, done: false });
+
+    expect(output).toMatchObject({ saved: true, locked: ['K-1'] });
+    expect(output.note).toContain('K-1 already built or accepted');
+    expect(mocks.saveFileContent.mock.calls[0][1]).toContain('"title": "Butir K-1"');
+  });
+
   it('returns a tool error and writes nothing when sending is blocked (no lease)', async () => {
     mocks.sendBlock.mockReturnValue('project.readonly.send');
 
