@@ -5,6 +5,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
+    "pretest": "npm run build",
     "test": "vitest --run",
     "typecheck": "tsc --noEmit"
   },

@@ -176,11 +176,20 @@ export abstract class BaseProvider implements ProviderInfo {
 
 type OptionalApiKey = string | undefined;
 
+export function isResponsesOnlyModel(modelId: string): boolean {
+  /*
+   * OpenAI Codex models are Responses-API-only (not supported in /v1/chat/completions).
+   * Examples: gpt-5.3-codex, gpt-5.1-codex-mini, codex-mini-latest
+   */
+  return modelId.includes('codex') || modelId.startsWith('codex-');
+}
+
 export function getOpenAILikeModel(baseURL: string, apiKey: OptionalApiKey, model: string) {
   const openai = createOpenAI({
     baseURL,
     apiKey,
   });
 
-  return openai.chat(model);
+  // A codex deployment behind a compatible endpoint (Azure) refuses Chat Completions just like OpenAI's own.
+  return isResponsesOnlyModel(model) ? openai.responses(model) : openai.chat(model);
 }

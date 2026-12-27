@@ -11,6 +11,7 @@ import {
   REQUIREMENTS_PATH,
   agreeAll,
   checkLimits,
+  lockedItemsKept,
   markBuilt,
   mergeModelUpdate,
   parseRequirements,
@@ -71,7 +72,7 @@ export function readRequirements(files: FileMap): { doc: Requirements | null; er
 export function applyModelUpdate(
   files: FileMap,
   input: unknown,
-): { ok: true; content: string; doc: Requirements } | { ok: false; error: string } {
+): { ok: true; content: string; doc: Requirements; locked: string[] } | { ok: false; error: string } {
   const parsed = requirementsToolDefinition.inputSchema.safeParse(input);
 
   if (!parsed.success) {
@@ -101,7 +102,12 @@ export function applyModelUpdate(
     };
   }
 
-  return { ok: true, content: serializeRequirements(doc), doc };
+  return {
+    ok: true,
+    content: serializeRequirements(doc),
+    doc,
+    locked: lockedItemsKept(current.doc, parsed.data.document),
+  };
 }
 
 export async function writeRequirements(content: string): Promise<void> {
@@ -132,7 +138,17 @@ export async function runRequirementsTool(input: unknown): Promise<Record<string
     };
   }
 
-  return { saved: true, items: result.doc.items.length, done: (input as { done: boolean }).done };
+  return {
+    saved: true,
+    items: result.doc.items.length,
+    done: (input as { done: boolean }).done,
+
+    // Without this the model only sees "saved" and tells the user a change was made that was not.
+    ...(result.locked.length > 0 && {
+      locked: result.locked,
+      note: `${result.locked.join(', ')} already built or accepted, so kept exactly as stored: your change there was NOT saved. Tell the user; only they can change it, in the Requirements panel.`,
+    }),
+  };
 }
 
 /** Ids a passing `agent_complete` reports; [] for a blocked or failed one. */

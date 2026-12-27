@@ -50,6 +50,13 @@ describe('buildRequirementsPrompt', () => {
     expect(buildRequirementsPrompt(undefined, true)).toContain(sentence);
   });
 
+  it('tells a build turn, which has no requirements tool, never to report a requirements change as done', () => {
+    const sentence = 'You have no tool that changes these requirements in this mode.';
+    expect(buildRequirementsPrompt(doc(), false)).toContain(sentence);
+    expect(buildRequirementsPrompt(doc(), false)).toContain('never say or report that it was done');
+    expect(buildRequirementsPrompt(doc(), false, true)).not.toContain(sentence);
+  });
+
   it('is empty without a document and without an edit', () => {
     expect(buildRequirementsPrompt(undefined, false)).toBe('');
   });

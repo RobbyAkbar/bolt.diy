@@ -27,7 +27,7 @@ import { modelControls, useLlmPolicy } from '~/lib/stores/llmPolicy';
 import { useMCPStore, type ConnectorId } from '~/lib/stores/mcp';
 import { netlifyConnection } from '~/lib/stores/netlify';
 import { useCompanyGit } from '~/lib/stores/session';
-import { LOCAL_PROVIDERS } from '~/lib/stores/settings';
+import { providerTakesApiKey } from '~/lib/stores/settings';
 import {
   checkSupabaseServerCredential,
   supabaseConnection,
@@ -242,7 +242,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               {controls.apiKeys &&
                 (props.providerList || []).length > 0 &&
                 props.provider &&
-                !LOCAL_PROVIDERS.includes(props.provider.name) && (
+                providerTakesApiKey(props.provider.name) && (
                   <APIKeyManager
                     provider={props.provider}
                     apiKey={props.apiKeys[props.provider.name] || ''}

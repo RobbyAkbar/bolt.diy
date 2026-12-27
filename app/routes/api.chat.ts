@@ -125,7 +125,11 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   const contextPrompt = [
     buildRulesPrompt(await loadOrgRules(context as unknown as UsageContext), body.projectContext),
     writesProject
-      ? buildRequirementsPrompt(body.projectContext?.requirements, body.projectContext?.requirementsEdited === true)
+      ? buildRequirementsPrompt(
+          body.projectContext?.requirements,
+          body.projectContext?.requirementsEdited === true,
+          chatMode === 'interview',
+        )
       : '',
   ]
     .filter(Boolean)
