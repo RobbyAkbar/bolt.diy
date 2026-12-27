@@ -5,7 +5,7 @@ import { initUserSettings, recordPendingChange, scheduleSettingsSave, userSettin
 import { DEFAULT_TAB_CONFIG } from '~/components/@settings/core/constants';
 import type { TabVisibilityConfig, TabWindowConfig, UserTabConfig } from '~/components/@settings/core/types';
 import type { IProviderConfig, IProviderSetting } from '~/types/model';
-import { PROVIDER_LIST } from '~/utils/constants';
+import { PROVIDER_LIST, providerBaseUrlEnvKeys } from '~/utils/constants';
 
 export interface Shortcut {
   key: string;
@@ -26,6 +26,10 @@ export interface Shortcuts {
 
 export const URL_CONFIGURABLE_PROVIDERS = ['Ollama', 'LMStudio', 'OpenAILike', 'Anthropic'];
 export const LOCAL_PROVIDERS = ['OpenAILike', 'LMStudio', 'Ollama'];
+
+/** A local provider that takes a key (OpenAILike) needs the chat box's key row too; Ollama and LMStudio take none. */
+export const providerTakesApiKey = (name: string) =>
+  !LOCAL_PROVIDERS.includes(name) || !!providerBaseUrlEnvKeys[name]?.apiTokenKey;
 
 export type ProviderSetting = Record<string, IProviderConfig>;
 
