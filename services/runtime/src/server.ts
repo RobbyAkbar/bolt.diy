@@ -19,7 +19,10 @@ import { parsePreviewHost, signToken, verifyToken, type PreviewClaims } from './
 import type { SandboxProvider } from './provider.js';
 import { createSandboxOps, type SandboxOps } from './sandbox-ops.js';
 
-type Manager = Pick<SandboxManager, 'openById' | 'has' | 'info' | 'touch' | 'stopById' | 'assign' | 'settle'>;
+type Manager = Pick<
+  SandboxManager,
+  'openById' | 'has' | 'info' | 'evicted' | 'touch' | 'stopById' | 'assign' | 'settle'
+>;
 
 export interface ServerOptions {
   proxySecret: string;
@@ -629,6 +632,11 @@ export function createServer(
     const rest = match[2] ?? '';
     const required = need(rest);
     await grantFor(user, match[1], required);
+
+    // Said with a code of its own, after the access check: a page that only saw a failed call would open the sandbox again.
+    if (manager.evicted(match[1])) {
+      throw new HttpError(409, 'Workspace stopped: its user opened another workspace', 'evicted');
+    }
 
     return { user, id: match[1], rest };
   };

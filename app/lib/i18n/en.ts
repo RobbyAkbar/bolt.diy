@@ -360,6 +360,8 @@ export const en: Record<string, string> = {
     "Git status cannot be read yet: this project's workspace is not running. If you opened another project in another tab, this workspace was stopped first. Reload this page to run it again.",
   'repo.error.not-running':
     "This project's workspace is not running (idle for long, or you opened another project in another tab: only a limited number of workspaces run per user). Reload this page, then try again.",
+  'runtime.evicted':
+    "This project's workspace was stopped because you opened another project (the number of running workspaces per user is limited). Reload this page to run it again; the other workspace will be stopped.",
   'repo.error.unavailable':
     'The workspace service did not answer. Try again in a moment; if it keeps happening, contact an admin.',
 };
