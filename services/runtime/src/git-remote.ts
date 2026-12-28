@@ -58,11 +58,11 @@ function remoteFailure(what: string, r: Run, remote: GitRemote) {
   }
 
   if (/! \[rejected\]|\[remote rejected\]|non-fast-forward|protected branch/.test(out)) {
-    return new GitRemoteError('rejected', 'Server Git menolak push: cabang di server sudah berubah atau dilindungi.');
+    return new GitRemoteError('rejected', 'Server Git menolak push: branch di server sudah berubah atau dilindungi.');
   }
 
   if (/couldn't find remote ref|not found in upstream/.test(out)) {
-    return new GitRemoteError('no-base', 'Cabang dasar tidak ada di server Git');
+    return new GitRemoteError('no-base', 'Branch induk tidak ada di server Git');
   }
 
   return failed(what, { code: r.code, out });

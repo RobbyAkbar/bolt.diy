@@ -395,7 +395,7 @@ export async function runGit(
     const ref = `refs/remotes/origin/${base}`;
 
     if ((await git(['rev-parse', '-q', '--verify', ref])).code !== 0) {
-      throw new GitStateError('no-base', 'Cabang dasar belum diambil dari server');
+      throw new GitStateError('no-base', 'Branch induk belum diambil dari server');
     }
 
     return ref;
@@ -562,7 +562,7 @@ export async function runGit(
 
     case 'branch': {
       if (!(await initialized())) {
-        throw new GitStateError('no-base', 'Cabang dasar belum diambil dari server');
+        throw new GitStateError('no-base', 'Branch induk belum diambil dari server');
       }
 
       await refuseMerging();

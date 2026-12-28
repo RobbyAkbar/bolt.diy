@@ -46,7 +46,7 @@ describe('runtime server', () => {
   const authorize = vi.fn(grantOf as (q: any, need?: any) => Promise<Grant>);
   const manager = {
     openById: vi.fn(async (_owner: string, _id: string) => ({ id: 'sb1', workdir: '/home/project', fresh: false })),
-    info: vi.fn(),
+    info: vi.fn((id: string) => (id === 'sb1' || id === HEX ? { id, owner: 'u', chatId: id, running: true } : undefined)),
     has: vi.fn((id: string) => id === 'sb1' || id === HEX),
     touch: vi.fn(),
     stopById: vi.fn(async () => undefined),
@@ -174,6 +174,15 @@ describe('runtime server', () => {
 
     it('answers 409 for a sandbox that is not running', async () => {
       expect((await post({ 'x-rakit-internal': INTERNAL }, { op: 'status' }, 'f'.repeat(16))).status).toBe(409);
+    });
+
+    it('answers 409, not a server error, for a sandbox that exists but was stopped', async () => {
+      manager.info.mockReturnValueOnce({ id: HEX, owner: 'u', chatId: HEX, running: false });
+
+      const res = await post({ 'x-rakit-internal': INTERNAL });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: 'Sandbox is not running' });
+      expect(provider.exec).not.toHaveBeenCalled();
     });
 
     it('answers 409 with the code for a git state error', async () => {
