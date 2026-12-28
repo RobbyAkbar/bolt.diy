@@ -145,6 +145,15 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 7,
+    name: 'git_token_refused',
+
+    // When the git host last refused the user's own token; a new token or a send that works clears it.
+    up: async (db) => {
+      await addColumnIfMissing(db, 'user_secrets', 'refused_at', 'TEXT');
+    },
+  },
 ];
 
 async function apply(db: D1Database, migrations: Migration[]): Promise<void> {

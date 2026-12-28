@@ -251,6 +251,11 @@ async function steps(
       // The remote's own base, not the sandbox's claim about it.
       await withToken('fetch', ['-C', relay, 'fetch', '--no-tags', remote.url, `+refs/heads/${base}:refs/truth/base`]);
 
+      // Nothing here that the base lacks: a merge request from it would be empty.
+      if ((await ok('rev-list', hgit(['-C', relay, 'rev-list', '--count', `refs/truth/base..${head}`]))).out.trim() === '0') {
+        throw new GitStateError('nothing', 'Tidak ada perubahan di luar branch induk, jadi tidak ada yang dikirim');
+      }
+
       const report = `${scratch}/leaks.json`;
       const scan = await h([
         'gitleaks', 'git', '--no-banner', '--redact', '--ignore-gitleaks-allow', '--exit-code', '3', '--report-format', 'json',

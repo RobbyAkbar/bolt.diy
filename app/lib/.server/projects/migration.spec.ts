@@ -149,7 +149,7 @@ describe('migrateProjects', () => {
       (await d.prepare('SELECT version FROM schema_migrations ORDER BY version').all<any>()).results.map(
         (r) => r.version,
       ),
-    ).toEqual([1, 2, 3, 4, 6]);
+    ).toEqual([1, 2, 3, 4, 6, 7]);
   });
 
   it('two chats with the same runtimeKey (one sandbox) become two threads of one project', async () => {

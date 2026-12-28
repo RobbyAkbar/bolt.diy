@@ -186,6 +186,18 @@ describe('migration 2 (org)', () => {
   });
 });
 
+describe('migration 7 (git token refused)', () => {
+  it('adds user_secrets.refused_at; a second run is a no-op', async () => {
+    const db = createTestD1();
+    await migrate(db);
+    await migrate(createSameDb(db));
+    expect(await versions(db)).toContain(7);
+
+    const cols = (await db.prepare('PRAGMA table_info(user_secrets)').all<{ name: string }>()).results;
+    expect(cols.filter((c) => c.name === 'refused_at')).toHaveLength(1);
+  });
+});
+
 describe('migration 6 (git)', () => {
   it('creates git tables and project columns; a second run is a no-op', async () => {
     const db = createTestD1();

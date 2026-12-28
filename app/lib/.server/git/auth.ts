@@ -6,6 +6,23 @@ import type { UsageContext } from '~/lib/.server/usage/identity';
 export type GitAuth = { token: string; source: 'user' | 'service' };
 
 /**
+ * The host refused the user's own token, or took it again. Kept so the Repo page can say the stored token no longer
+ * works; saving a new one clears it too. Never throws: the send's own answer matters more.
+ */
+export async function noteUserToken(env: OrgEnv, hostId: string, refused: boolean): Promise<void> {
+  try {
+    await env.db
+      .prepare(
+        `UPDATE user_secrets SET refused_at = ? WHERE user_id = ? AND name = ?${refused ? '' : ' AND refused_at IS NOT NULL'}`,
+      )
+      .bind(refused ? new Date().toISOString() : null, env.userId, gitSecretName(hostId))
+      .run();
+  } catch (error) {
+    console.error('[git] token mark failed:', error instanceof Error ? error.message : 'unknown error');
+  }
+}
+
+/**
  * 'read' (clone, fetch, host reads): always the service token.
  * 'write' (push, merge request): the user's own token when the host allows user tokens, the user's role is not
  * `business` and one is stored and readable; otherwise the service token.
