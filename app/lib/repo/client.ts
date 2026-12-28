@@ -1,7 +1,9 @@
 /** Browser side of the repository API (`/api/projects/<id>/repo`). */
 import { atom } from 'nanostores';
 import { request } from '~/components/repos/api';
+import type { AgentTaskResult } from '~/lib/agent-tasks/client';
 import type { ChatMode } from '~/lib/common/chat-mode';
+import { t } from '~/lib/i18n';
 import { loadSavePoints } from '~/lib/savepoints/client';
 import { currentProject, sendBlock } from '~/lib/stores/project';
 
@@ -29,7 +31,17 @@ export type RepoOp = 'clone' | 'start' | 'sync' | 'merge-continue' | 'merge-abor
 export type RepoOpResult =
   { ok: true; adopted?: true } | { ok: false; code: string; error: string; extra: Record<string, unknown> };
 
+export type PipelineView = {
+  state: 'running' | 'passed' | 'failed' | 'stopped' | 'unknown';
+  url: string | null;
+  failedJobs: string[];
+};
+export type CiLog = { jobs: { name: string; stage: string; tail: string }[]; error: string | null };
+
 export const repoState = atom<RepoView | null>(null);
+
+/** The pipeline last read for a project; kept across other ops, dropped when a send succeeds or the project changes. */
+export const pipelineState = atom<{ projectId: string; pipeline: PipelineView | null } | null>(null);
 
 /** The automatic first clone of a project (see `afterLoad`): running, or how it failed. */
 export const autoClone = atom<{ id: string; running: boolean; failure?: Extract<RepoOpResult, { ok: false }> } | null>(
@@ -57,6 +69,14 @@ export async function loadRepo(): Promise<void> {
   // Never show another project's view, not even while this one loads or if it fails.
   if (loadedFor !== id) {
     repoState.set(null);
+  }
+
+  const last = pipelineState.get();
+
+  if (last && last.projectId !== id) {
+    // So that its open request is read again when it is opened again.
+    prRefreshed.delete(last.projectId);
+    pipelineState.set(null);
   }
 
   const { ok, body } = await request('GET', url(id));
@@ -133,7 +153,9 @@ function afterLoad(id: string, view: RepoView) {
   }
 }
 
-async function post(body: { op: string } & Record<string, unknown>): Promise<RepoOpResult> {
+type PostResult = Extract<RepoOpResult, { ok: false }> | { ok: true; adopted?: true; ciLog?: CiLog };
+
+async function post(body: { op: string } & Record<string, unknown>): Promise<PostResult> {
   const id = currentProject.get()?.id;
 
   if (!id) {
@@ -163,6 +185,10 @@ async function post(body: { op: string } & Record<string, unknown>): Promise<Rep
     return { ok: false, code: typeof code === 'string' ? code : 'other', error: String(error), extra };
   }
 
+  if (body.op === 'publish' && pipelineState.get()?.projectId === id) {
+    pipelineState.set(null);
+  }
+
   const open = currentProject.get();
 
   // The op succeeded, but its view belongs to a project that is no longer open.
@@ -170,8 +196,12 @@ async function post(body: { op: string } & Record<string, unknown>): Promise<Rep
     return { ok: true };
   }
 
-  // `adopted` is about this send, not part of the view.
-  const { adopted, ...view } = res.body;
+  // `adopted`, `pipeline` and `ciLog` are about this op, not part of the view.
+  const { adopted, pipeline, ciLog, ...view } = res.body;
+
+  if (pipeline !== undefined) {
+    pipelineState.set({ projectId: id, pipeline });
+  }
 
   repoState.set(view);
   loadedFor = id;
@@ -183,7 +213,7 @@ async function post(body: { op: string } & Record<string, unknown>): Promise<Rep
 
   await loadSavePoints().catch((e) => console.warn('Reloading save points failed', e));
 
-  return adopted === true ? { ok: true, adopted } : { ok: true };
+  return { ok: true, ...(adopted === true && { adopted }), ...(ciLog && { ciLog }) };
 }
 
 export const repoOp = (op: RepoOp) => post({ op });
@@ -192,3 +222,30 @@ export const repoOp = (op: RepoOp) => post({ op });
 export const cloneReplacing = () => post({ op: 'clone', replace: true });
 
 export const publishRepo = (title: string, description: string) => post({ op: 'publish', title, description });
+
+export async function fetchCiLog(): Promise<{ ok: true; log: CiLog } | Extract<RepoOpResult, { ok: false }>> {
+  const id = currentProject.get()?.id;
+  const result = await post({ op: 'ci-log' });
+
+  if (!result.ok) {
+    return result;
+  }
+
+  // A log must never reach another project's chat.
+  if (!result.ciLog || currentProject.get()?.id !== id) {
+    return { ok: false, code: 'other', error: 'The project changed', extra: {} };
+  }
+
+  return { ok: true, log: result.ciLog };
+}
+
+/** An agent task as an op result, so `run()` in RepoSection shows it like any other. */
+export function taskResult(r: AgentTaskResult): RepoOpResult {
+  if (r.sent) {
+    return { ok: true };
+  }
+
+  const error = r.reason === 'blocked' ? t(r.blockKey) : r.reason;
+
+  return { ok: false, code: `task-${r.reason}`, error, extra: {} };
+}

@@ -1,6 +1,7 @@
 import { noteUserToken, resolveGitAuth } from './auth';
+import { describeSave } from './commit-message';
 import { hostClient } from './hosts';
-import { GitHostError } from './hosts/types';
+import { GitHostError, type HostPipeline } from './hosts/types';
 import { getGitHost } from './store';
 import { isBaseBranch, WORK_BRANCH } from './validate';
 import { audit } from '~/lib/.server/org/audit';
@@ -160,12 +161,14 @@ export async function repoView(env: ProjectEnv, context: UsageContext): Promise<
   };
 }
 
-async function savePoint(env: ProjectEnv, context: UsageContext, message: string) {
+async function savePoint(env: ProjectEnv, context: UsageContext, request: Request, fallback: string) {
+  const message = await describeSave(env, context, request, fallback);
+
   // Nothing to commit answers { committed: false }: success.
   await git(env, context, { op: 'commit', message, author: gitAuthor(env.user) });
 }
 
-export async function startCycle(env: ProjectEnv, context: UsageContext): Promise<void> {
+export async function startCycle(env: ProjectEnv, context: UsageContext, request: Request): Promise<void> {
   const project = connected(env.project);
 
   if (project.prState === 'open') {
@@ -182,7 +185,7 @@ export async function startCycle(env: ProjectEnv, context: UsageContext): Promis
 
   // No work branch yet means a fresh clone: a save point would only commit untracked files onto the local base.
   if (project.workBranch) {
-    await savePoint(env, context, 'Titik simpan sebelum siklus baru');
+    await savePoint(env, context, request, 'Titik simpan sebelum siklus baru');
   }
 
   await git(env, context, { op: 'fetch', remote, base: project.baseBranch });
@@ -191,7 +194,12 @@ export async function startCycle(env: ProjectEnv, context: UsageContext): Promis
 }
 
 /** `replace` empties the workspace first: only for a project whose code was never taken, so no work branch is lost. */
-export async function cloneRepo(env: ProjectEnv, context: UsageContext, replace = false): Promise<void> {
+export async function cloneRepo(
+  env: ProjectEnv,
+  context: UsageContext,
+  request: Request,
+  replace = false,
+): Promise<void> {
   const project = connected(env.project);
 
   if (replace && project.workBranch) {
@@ -201,18 +209,19 @@ export async function cloneRepo(env: ProjectEnv, context: UsageContext, replace 
   const remote = await remoteOf(env, context);
 
   await git(env, context, { op: 'clone', remote, base: project.baseBranch, ...(replace ? { replace: true } : {}) });
-  await startCycle(env, context);
+  await startCycle(env, context, request);
 }
 
 export async function syncBase(
   env: ProjectEnv,
   context: UsageContext,
+  request: Request,
   onConflict: 'keep' | 'abort',
 ): Promise<{ merged: boolean; conflicts: string[] }> {
   const project = connected(env.project);
   const remote = await remoteOf(env, context);
 
-  await savePoint(env, context, 'Titik simpan sebelum memperbarui dari induk');
+  await savePoint(env, context, request, 'Titik simpan sebelum memperbarui dari induk');
   await git(env, context, { op: 'fetch', remote, base: project.baseBranch });
 
   const out = await git<{ merged: boolean; conflicts: string[] }>(env, context, {
@@ -356,7 +365,7 @@ export async function publish(
     throw e;
   };
 
-  await savePoint(env, context, 'Titik simpan sebelum dikirim');
+  await savePoint(env, context, request, 'Titik simpan sebelum dikirim');
   await git(env, context, { op: 'fetch', remote: readRemote, base: project.baseBranch }).catch(readRefused);
 
   const merged = await git<{ merged: boolean; conflicts: string[] }>(env, context, {
@@ -467,11 +476,15 @@ export async function publish(
   }
 }
 
-export async function refreshPr(env: ProjectEnv, context: UsageContext): Promise<void> {
+export type PipelineView = { state: HostPipeline['state'] | 'unknown'; url: string | null; failedJobs: string[] };
+export type CiLog = { jobs: { name: string; stage: string; tail: string }[]; error: string | null };
+
+/** null = no open request, or the host has no pipeline for it. */
+export async function refreshPr(env: ProjectEnv, context: UsageContext): Promise<PipelineView | null> {
   const project = connected(env.project);
 
   if (!project.prId) {
-    return;
+    return null;
   }
 
   const { client, source } = await authedRemote(env, context, 'read');
@@ -480,7 +493,60 @@ export async function refreshPr(env: ProjectEnv, context: UsageContext): Promise
     throw hostFailure(e, source);
   });
 
-  if (pr) {
-    await updateProjectGit(env.db, project.id, { prState: pr.state });
+  if (!pr) {
+    return null;
+  }
+
+  await updateProjectGit(env.db, project.id, { prState: pr.state });
+
+  if (pr.state !== 'open') {
+    return null;
+  }
+
+  try {
+    const pipeline = await client.getPipelineStatus(project.repoPath, project.prId);
+
+    return pipeline && { state: pipeline.state, url: pipeline.url, failedJobs: pipeline.failedJobs.map((j) => j.name) };
+  } catch (e) {
+    // The request state is already saved: an answer of an unexpected shape must not fail the refresh either.
+    console.error(`[git] pipeline read failed ${e instanceof GitHostError ? e.code : 'error'}`);
+
+    return { state: 'unknown', url: null, failedJobs: [] };
+  }
+}
+
+export async function ciLog(env: ProjectEnv, context: UsageContext): Promise<CiLog> {
+  const project = connected(env.project);
+  const { prId } = project;
+
+  if (!prId || project.prState !== 'open') {
+    throw new RepoFlowError(409, 'no-pr', 'No open merge request');
+  }
+
+  const { client, source } = await authedRemote(env, context, 'read');
+
+  try {
+    const pipeline = await client.getPipelineStatus(project.repoPath, prId);
+
+    if (pipeline?.state !== 'failed') {
+      throw new RepoFlowError(409, 'ci-not-failed', 'The newest pipeline did not fail');
+    }
+
+    const jobs = await Promise.all(
+      pipeline.failedJobs.slice(0, 3).map(async ({ id, name, stage }) => {
+        const log = await client.getJobLog(project.repoPath, id, 200);
+
+        return { name, stage, tail: (log ?? '').slice(-16_000) };
+      }),
+    );
+
+    // E.g. a child pipeline failed: there would be nothing to hand to the agent.
+    if (!jobs.length && !pipeline.error) {
+      throw new RepoFlowError(409, 'ci-no-log', 'The failed pipeline has no job log to read');
+    }
+
+    return { jobs, error: pipeline.error };
+  } catch (e) {
+    throw hostFailure(e, source);
   }
 }

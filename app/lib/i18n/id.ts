@@ -330,6 +330,9 @@ export const id: Record<string, string> = {
     'Perubahan Anda bertabrakan dengan induk di berkas berikut. Perbaiki berkasnya, lalu selesaikan penggabungan.',
   'repo.merge.continue': 'Selesaikan penggabungan',
   'repo.merge.abort': 'Batalkan penggabungan',
+  'repo.merge.ai': 'Minta RakIT menyelesaikan konflik',
+  'repo.merge.ai.sent':
+    'RakIT sedang mencoba menyelesaikan konflik. Periksa hasilnya, lalu tekan "Selesaikan penggabungan".',
   'repo.merging.save': 'Selesaikan atau batalkan penggabungan dulu sebelum menyimpan versi.',
   'repo.error.unresolved': 'Masih ada tanda konflik di: {files}',
   'repo.error.conflict': 'Bertabrakan dengan induk. Tekan "Perbarui dari induk" untuk menyelesaikannya.',
@@ -364,6 +367,33 @@ export const id: Record<string, string> = {
   'repo.error.pr-exists': 'Permintaan gabung untuk branch ini sudah ada di host Git.',
   'repo.error.no-token': 'Token host Git belum bisa dibaca. Hubungi admin.',
   'repo.error.other': 'Gagal: {error}.',
+  'repo.ci.running': 'Pipeline berjalan',
+  'repo.ci.passed': 'Pipeline lulus',
+  'repo.ci.failed': 'Pipeline gagal',
+  'repo.ci.stopped': 'Pipeline dibatalkan atau dilewati',
+  'repo.ci.unknown': 'Status pipeline tidak terbaca',
+  'repo.ci.failedJobs': 'Job gagal: {list}',
+  'repo.ci.fix': 'Perbaiki dari log CI',
+  'repo.ci.fix.sent': 'Log CI dikirim ke RakIT. Setelah perbaikannya selesai, simpan versi lalu kirim lagi.',
+  'repo.ci.fix.tierLow': 'Model yang dipakai tidak cukup kuat untuk perbaikan otomatis. Buka log di host Git.',
+  'repo.learn': 'Kenali repo',
+  'repo.learn.hint':
+    'Repo ini belum punya berkas .rakit/. RakIT bisa mempelajari repo ini dan menuliskannya untuk Anda periksa.',
+  'repo.learn.sent':
+    'RakIT sedang mempelajari repo. Periksa berkas .rakit/, jalankan aplikasinya, lalu kirim sebagai permintaan gabung pertama.',
+  'repo.learn.scaffold': 'Buat kerangka .rakit',
+  'repo.learn.scaffold.hint':
+    'Model yang dipakai tidak cukup kuat untuk mengenali repo sendiri. Buat kerangka kosong, lalu isi dengan bantuan chat.',
+  'repo.learn.scaffolded':
+    'Kerangka .rakit/ dibuat. Isi dengan bantuan chat, lalu kirim sebagai permintaan gabung pertama.',
+  'repo.error.no-pr': 'Belum ada permintaan gabung yang terbuka.',
+  'repo.error.ci-not-failed': 'Pipeline terbaru tidak gagal. Tekan Segarkan.',
+  'repo.error.ci-no-log': 'Pipeline gagal, tetapi tidak ada log job yang bisa dibaca. Buka pipeline di host Git.',
+  'repo.error.task-busy': 'RakIT masih mengerjakan jawaban sebelumnya. Tunggu selesai, lalu coba lagi.',
+  'repo.error.task-unavailable': 'Percakapan belum siap. Muat ulang halaman, lalu coba lagi.',
+  'repo.error.task-tier-low': 'Model yang dipakai tidak cukup kuat untuk tugas ini.',
+  'repo.error.task-draft':
+    'Masih ada pesan atau lampiran yang belum terkirim di kolom chat. Kirim atau kosongkan dulu, lalu coba lagi.',
   'repo.unavailable':
     'Status Git belum bisa dibaca: workspace proyek ini sedang tidak berjalan. Bila Anda membuka proyek lain di tab lain, workspace ini dihentikan dulu. Muat ulang halaman ini untuk menjalankannya lagi.',
   'repo.error.not-running':

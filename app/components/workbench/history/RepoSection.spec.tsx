@@ -16,9 +16,11 @@ const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
 }));
 
-vi.mock('~/lib/stores/workbench', () => ({
-  workbenchStore: { saveAllFiles: mocks.saveAll, loadTree: mocks.loadTree },
-}));
+vi.mock('~/lib/stores/workbench', async () => {
+  const { map } = await import('nanostores');
+
+  return { workbenchStore: { files: map({}), saveAllFiles: mocks.saveAll, loadTree: mocks.loadTree } };
+});
 vi.mock('~/lib/repo/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/lib/repo/client')>()),
   loadRepo: mocks.load,
@@ -144,6 +146,23 @@ describe('RepoSection', () => {
     render(<RepoSection />);
     fireEvent.click(screen.getByText(t('repo.sync')));
     expect((await screen.findByRole('alert')).textContent).toBe(t('repo.error.unavailable'));
+  });
+
+  it('merging: the agent is offered to the holder only', () => {
+    repoState.set(make({}, { merging: true, conflicts: ['src/a.ts'] }));
+    render(<RepoSection />);
+    screen.getByRole('button', { name: t('repo.merge.ai') });
+    cleanup();
+    as('developer', false);
+    render(<RepoSection />);
+    expect(screen.queryByRole('button', { name: t('repo.merge.ai') })).toBeNull();
+  });
+
+  it('merging with no conflicted file left: nothing to hand to the agent', () => {
+    repoState.set(make({}, { merging: true, conflicts: [] }));
+    render(<RepoSection />);
+    screen.getByRole('button', { name: t('repo.merge.continue') });
+    expect(screen.queryByRole('button', { name: t('repo.merge.ai') })).toBeNull();
   });
 
   it('merging: conflict text, files, both merge buttons and no publish/sync', () => {

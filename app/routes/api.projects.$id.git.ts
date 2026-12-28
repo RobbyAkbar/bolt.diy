@@ -1,4 +1,5 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
+import { describeSave } from '~/lib/.server/git/commit-message';
 import { gitAuthor } from '~/lib/.server/git/workflow';
 import { readJson } from '~/lib/.server/history/http';
 import { audit } from '~/lib/.server/org/audit';
@@ -106,7 +107,15 @@ export async function action(args: ActionFunctionArgs) {
 
     if (op === 'commit') {
       const typed = typeof body.message === 'string' ? body.message.replace(/\s+/g, ' ').trim() : '';
-      const message = typed || (body.reason === 'agent' ? 'Titik simpan otomatis' : 'Titik simpan');
+
+      const message =
+        typed ||
+        (await describeSave(
+          env,
+          args.context as UsageContext,
+          args.request,
+          body.reason === 'agent' ? 'Titik simpan otomatis' : 'Titik simpan',
+        ));
       req = { op, message: message.slice(0, 200).trim(), author };
     } else {
       req = { op, sha: body.sha, author };
