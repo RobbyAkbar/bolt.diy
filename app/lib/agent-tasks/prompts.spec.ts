@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ciFixPrompt, conflictPrompt, DATA_NOTE, fenced } from './prompts';
+import { ciFixPrompt, conflictPrompt, DATA_NOTE, fenced, learnRepoPrompt } from './prompts';
 
 describe('fenced', () => {
   it('uses a fence longer than the longest backtick run', () => {
@@ -55,5 +55,17 @@ describe('conflictPrompt', () => {
 
   it('outgrows the backticks in a file name', () => {
     expect(conflictPrompt(['a```b.ts'], 'main')).toContain('````\nBranch induk: main\na```b.ts\n````');
+  });
+});
+
+describe('learnRepoPrompt', () => {
+  it('names the four files and shows the gates shape', () => {
+    const text = learnRepoPrompt();
+
+    for (const name of ['overview.md', 'run.json', 'gates.json', 'rules.md']) {
+      expect(text).toContain(`.rakit/${name}`);
+    }
+
+    expect(text).toContain('"timeoutSec"');
   });
 });

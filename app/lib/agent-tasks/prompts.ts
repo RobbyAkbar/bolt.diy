@@ -32,3 +32,22 @@ export function conflictPrompt(files: string[], base: string): string {
     'Batasan: jangan mengubah berkas lain. Jangan jalankan perintah git; pengguna sendiri yang menyelesaikan penggabungannya. Akhiri dengan satu baris per berkas berisi apa yang diputuskan.',
   ].join('\n\n');
 }
+
+const GATES_EXAMPLE = `{ "version": 1, "gates": [
+  { "id": "build", "name": "Aplikasi bisa dibangun", "kind": "build", "command": "npm run build", "required": true, "timeoutSec": 600 },
+  { "id": "test",  "name": "Tes otomatis",           "kind": "test",  "command": "npm test",      "required": true, "timeoutSec": 900 },
+  { "id": "lint",  "name": "Gaya kode",              "kind": "lint",  "command": "npm run lint",  "required": false } ] }`;
+
+export function learnRepoPrompt(): string {
+  return [
+    'Kenali repository di workspace ini, lalu tulis empat berkas di bawah. Jangan mengubah berkas lain.',
+    'Kalau salah satu berkas .rakit/ sudah ada, baca dulu lalu sempurnakan; jangan diganti begitu saja.',
+    '1. `.rakit/overview.md`: arsitektur, modul, dan cara menjalankannya, paling banyak sekitar 300 baris. Tulis hanya yang terlihat dari kodenya; dugaan ditandai sebagai dugaan.',
+    '2. `.rakit/run.json`: bentuknya seperti dijelaskan instruksi runtime. Setelah ditulis, jalankan dengan `project_run` dan perbaiki sampai setiap proses berjalan.',
+    '3. `.rakit/gates.json`: bentuknya seperti contoh berikut.',
+    fenced(GATES_EXAMPLE),
+    'Perintah pada contoh itu hanya contoh: setiap `command` harus benar-benar ada di repository ini. Gerbang build, test, dan lint hanya ditulis kalau repository ini memilikinya; gerbang build dan test memakai `required: true`.',
+    '4. `.rakit/rules.md`: rancangan konvensi yang terlihat di kode (bahasa, susunan folder, penamaan, tes), paling besar 16 KB.',
+    'Akhiri dengan daftar hal yang tidak bisa dipastikan.',
+  ].join('\n\n');
+}

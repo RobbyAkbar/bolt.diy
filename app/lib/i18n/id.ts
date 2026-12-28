@@ -376,6 +376,16 @@ export const id: Record<string, string> = {
   'repo.ci.fix': 'Perbaiki dari log CI',
   'repo.ci.fix.sent': 'Log CI dikirim ke RakIT. Setelah perbaikannya selesai, simpan versi lalu kirim lagi.',
   'repo.ci.fix.tierLow': 'Model yang dipakai tidak cukup kuat untuk perbaikan otomatis. Buka log di host Git.',
+  'repo.learn': 'Kenali repo',
+  'repo.learn.hint':
+    'Repo ini belum punya berkas .rakit/. RakIT bisa mempelajari repo ini dan menuliskannya untuk Anda periksa.',
+  'repo.learn.sent':
+    'RakIT sedang mempelajari repo. Periksa berkas .rakit/, jalankan aplikasinya, lalu kirim sebagai permintaan gabung pertama.',
+  'repo.learn.scaffold': 'Buat kerangka .rakit',
+  'repo.learn.scaffold.hint':
+    'Model yang dipakai tidak cukup kuat untuk mengenali repo sendiri. Buat kerangka kosong, lalu isi dengan bantuan chat.',
+  'repo.learn.scaffolded':
+    'Kerangka .rakit/ dibuat. Isi dengan bantuan chat, lalu kirim sebagai permintaan gabung pertama.',
   'repo.error.no-pr': 'Belum ada permintaan gabung yang terbuka.',
   'repo.error.ci-not-failed': 'Pipeline terbaru tidak gagal. Tekan Segarkan.',
   'repo.error.task-busy': 'RakIT masih mengerjakan jawaban sebelumnya. Tunggu selesai, lalu coba lagi.',

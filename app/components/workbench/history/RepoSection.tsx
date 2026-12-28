@@ -1,6 +1,6 @@
 import { useStore } from '@nanostores/react';
 import { useEffect, useState } from 'react';
-import { PipelineLine, ResolveWithAi } from './RepoAi';
+import { LearnRepo, PipelineLine, ResolveWithAi } from './RepoAi';
 import { t } from '~/lib/i18n';
 import {
   autoClone,
@@ -275,6 +275,7 @@ export function RepoSection() {
           )}
         </div>
       )}
+      {git?.initialized && !git.merging && held && view.workBranch && <LearnRepo busy={!!busy} run={run} />}
       {form && !pr && !git?.merging && held && (
         <form
           className="mt-2 flex flex-col gap-2"

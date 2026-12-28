@@ -16,9 +16,11 @@ const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
 }));
 
-vi.mock('~/lib/stores/workbench', () => ({
-  workbenchStore: { saveAllFiles: mocks.saveAll, loadTree: mocks.loadTree },
-}));
+vi.mock('~/lib/stores/workbench', async () => {
+  const { map } = await import('nanostores');
+
+  return { workbenchStore: { files: map({}), saveAllFiles: mocks.saveAll, loadTree: mocks.loadTree } };
+});
 vi.mock('~/lib/repo/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/lib/repo/client')>()),
   loadRepo: mocks.load,

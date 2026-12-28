@@ -1,18 +1,29 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PipelineLine, ResolveWithAi, type Run } from './RepoAi';
+import { LearnRepo, PipelineLine, ResolveWithAi, type Run } from './RepoAi';
 import { RepoSection } from './RepoSection';
 import { chatTier } from '~/lib/agent-tasks/client';
 import { t } from '~/lib/i18n';
 import { pipelineState, repoState, type PipelineView, type RepoOpResult, type RepoView } from '~/lib/repo/client';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
 import { sessionStore, type Me } from '~/lib/stores/session';
+import { workbenchStore } from '~/lib/stores/workbench';
+import { WORK_DIR } from '~/utils/constants';
 
-const mocks = vi.hoisted(() => ({ ciLog: vi.fn(), task: vi.fn() }));
+const mocks = vi.hoisted(() => ({ ciLog: vi.fn(), task: vi.fn(), scaffold: vi.fn() }));
 
-vi.mock('~/lib/stores/workbench', () => ({
-  workbenchStore: { saveAllFiles: vi.fn(async () => undefined), loadTree: vi.fn(async () => true) },
-}));
+vi.mock('~/lib/stores/workbench', async () => {
+  const { map } = await import('nanostores');
+
+  return {
+    workbenchStore: {
+      files: map({}),
+      saveAllFiles: vi.fn(async () => undefined),
+      loadTree: vi.fn(async () => true),
+    },
+  };
+});
+vi.mock('~/lib/agent-tasks/rakit-scaffold', () => ({ scaffoldRakit: mocks.scaffold }));
 vi.mock('~/lib/repo/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/lib/repo/client')>()),
   loadRepo: vi.fn(async () => undefined),
@@ -37,6 +48,8 @@ beforeEach(() => {
   mocks.ciLog.mockResolvedValue({ ok: true, log });
   mocks.task.mockReturnValue({ sent: true });
   currentProject.set({ id: 'p1', held: true } as unknown as OpenProject);
+  mocks.scaffold.mockResolvedValue([]);
+  workbenchStore.files.set({});
   pipelineState.set(null);
   chatTier.set('A');
 });
@@ -162,5 +175,82 @@ describe('ResolveWithAi in the Repository section', () => {
     render(<RepoSection />);
     fireEvent.click(screen.getByRole('button', { name: t('repo.merge.ai') }));
     await screen.findByText(t('repo.merge.ai.sent'));
+  });
+});
+
+const addOverview = () =>
+  workbenchStore.files.setKey(`${WORK_DIR}/.rakit/overview.md`, { type: 'file', content: '', isBinary: false });
+
+describe('LearnRepo', () => {
+  const show = () => render(<LearnRepo busy={false} run={run} />);
+  const button = (key: 'repo.learn' | 'repo.learn.scaffold') => screen.queryByRole('button', { name: t(key) });
+
+  it.each(['A', null] as const)('tier %s: the button hands the repository to the agent', async (tier) => {
+    chatTier.set(tier);
+    show();
+    screen.getByText(t('repo.learn.hint'));
+    expect(button('repo.learn.scaffold')).toBeNull();
+    fireEvent.click(button('repo.learn')!);
+    await waitFor(() => expect(mocks.task).toHaveBeenCalledWith(expect.stringContaining('.rakit/gates.json'), 'A'));
+    expect(run).toHaveBeenCalledWith('learn', expect.any(Function), { done: t('repo.learn.sent') });
+  });
+
+  it('below tier A: a blank frame instead of the agent', async () => {
+    chatTier.set('B');
+    show();
+    screen.getByText(t('repo.learn.scaffold.hint'));
+    expect(button('repo.learn')).toBeNull();
+    fireEvent.click(button('repo.learn.scaffold')!);
+    await expect(run.mock.results[0].value).resolves.toBe(true);
+    expect(mocks.scaffold).toHaveBeenCalled();
+    expect(mocks.task).not.toHaveBeenCalled();
+    expect(run).toHaveBeenCalledWith('scaffold', expect.any(Function), {
+      tree: true,
+      done: t('repo.learn.scaffolded'),
+    });
+  });
+
+  it('nothing once the overview exists, also when it appears later', () => {
+    const { container } = show();
+    act(() => addOverview());
+    expect(container).toBeEmptyDOMElement();
+    cleanup();
+    expect(show().container).toBeEmptyDOMElement();
+  });
+});
+
+describe('LearnRepo in the Repository section', () => {
+  const section = (held = true, workBranch: string | null = 'rakit/app/1', merging = false) => {
+    sessionStore.set({ status: 'ready', me: { role: 'developer' } as Me });
+    currentProject.set({ id: 'p1', held } as unknown as OpenProject);
+    repoState.set({
+      connected: true,
+      workBranch,
+      pr: null,
+      git: { initialized: true, branch: 'rakit/app/1', merging, conflicts: [] },
+    } as unknown as RepoView);
+
+    return render(<RepoSection />);
+  };
+
+  it('only for a held workspace with a work branch and no open merge', () => {
+    const hidden: Parameters<typeof section>[] = [[false], [true, null], [true, 'rakit/app/1', true]];
+
+    for (const args of hidden) {
+      section(...args);
+      expect(screen.queryByText(t('repo.learn.hint'))).toBeNull();
+      cleanup();
+    }
+
+    section();
+    screen.getByText(t('repo.learn.hint'));
+  });
+
+  it('a frame that cannot be written is shown as an error', async () => {
+    chatTier.set('B');
+    mocks.scaffold.mockRejectedValue(new Error('disk full'));
+    section();
+    fireEvent.click(screen.getByRole('button', { name: t('repo.learn.scaffold') }));
+    expect((await screen.findByRole('alert')).textContent).toBe(t('repo.error.other', { error: 'disk full' }));
   });
 });

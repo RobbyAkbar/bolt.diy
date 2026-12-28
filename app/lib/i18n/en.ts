@@ -372,6 +372,15 @@ export const en: Record<string, string> = {
   'repo.ci.fix': 'Fix from the CI log',
   'repo.ci.fix.sent': 'CI log sent to RakIT. When the fix is done, save a version, then send again.',
   'repo.ci.fix.tierLow': 'The model in use is not strong enough for an automatic fix. Open the log on the Git host.',
+  'repo.learn': 'Get to know the repo',
+  'repo.learn.hint': 'This repo has no .rakit/ files yet. RakIT can study the repo and write them for you to check.',
+  'repo.learn.sent':
+    'RakIT is studying the repo. Check the .rakit/ files, run the app, then send it as the first merge request.',
+  'repo.learn.scaffold': 'Create a .rakit frame',
+  'repo.learn.scaffold.hint':
+    'The model in use is not strong enough to learn the repo by itself. Create a blank frame, then fill it in with help from the chat.',
+  'repo.learn.scaffolded':
+    '.rakit/ frame created. Fill it in with help from the chat, then send it as the first merge request.',
   'repo.error.no-pr': 'There is no open merge request yet.',
   'repo.error.ci-not-failed': 'The newest pipeline did not fail. Press Refresh.',
   'repo.error.task-busy': 'RakIT is still working on the previous answer. Wait until it finishes, then try again.',
