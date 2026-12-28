@@ -13,6 +13,12 @@ export const agentPlanSchema = z
       .min(1)
       .max(8),
     requiresPreview: z.boolean(),
+    nothingToRun: z
+      .boolean()
+      .optional()
+      .describe(
+        'true only when the task changes nothing that can be executed or checked in this project: documentation or notes only, or a repository with no runnable program and no checks. Never true for a change to application code.',
+      ),
     requirements: z
       .array(z.string().regex(/^K-\d{1,3}$/))
       .max(20)
@@ -64,12 +70,18 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
           }
         }
 
-        return { plan: { ...plan, requiresPreview: requiresPreview || plan.requiresPreview } };
+        const { nothingToRun, ...rest } = plan;
+        const preview = requiresPreview || plan.requiresPreview;
+
+        // A task that needs a preview has something to run, whatever the model claimed.
+        return {
+          plan: { ...rest, requiresPreview: preview, ...(nothingToRun && !preview ? { nothingToRun: true } : {}) },
+        };
       },
     }),
     agent_complete: tool({
       description:
-        'Finish the current task only after running it and passing relevant checks after the latest edit. Report every planned criterion by its exact ID. The server attaches evidence from successful project tool calls automatically; do not provide process IDs, command names, or guessed evidence IDs. Use outcome blocked with a concrete reason if completion is impossible.',
+        'Finish the current task only after running it and passing relevant checks after the latest edit (a plan recorded with nothingToRun needs neither). Report every planned criterion by its exact ID. The server attaches evidence from successful project tool calls automatically; do not provide process IDs, command names, or guessed evidence IDs. Use outcome blocked with a concrete reason if completion is impossible.',
       inputSchema: z.object({
         outcome: z.enum(['complete', 'blocked']),
         summary: z.string().min(1).max(1000),

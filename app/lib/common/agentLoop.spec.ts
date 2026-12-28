@@ -3,6 +3,7 @@ import {
   getAgentCompletionProblems,
   getAgentLoopInstructions,
   getAgentLoopProgress,
+  isAgentPlan,
   isServerAgentTool,
   MAX_AGENT_STEPS,
   type AgentPlan,
@@ -343,5 +344,130 @@ describe('agent build loop', () => {
     );
     expect(progress.status).toBe('pending');
     expect(getAgentCompletionProblems(progress)).toContain('Wait for pending project tool results before completing.');
+  });
+});
+
+describe('a plan with nothing to run', () => {
+  const quiet = result('agent_plan', { plan: { ...plan, requiresPreview: false, nothingToRun: true } });
+
+  it('completes after the edit without a run or a check, and is told so', () => {
+    const working = getAgentLoopProgress([user, response(quiet, edited)], true);
+
+    expect(working.status).toBe('pending');
+    expect(getAgentCompletionProblems(working)).toEqual([]);
+
+    const next = getAgentLoopInstructions(working, true);
+    expect(next).toContain('NEXT REQUIRED ACTION: Call agent_complete alone');
+    expect(next).not.toContain('Run the changed app now');
+    expect(next).not.toContain('Run the app/program');
+    expect(next).toContain('nothing to run');
+
+    expect(getAgentLoopProgress([user, response(quiet, edited, complete)], true).status).toBe('ready');
+  });
+
+  it('still repairs a failed project action before completing', () => {
+    const failedWrite = result('project_write_file', { isError: true }, 'bad');
+    const progress = getAgentLoopProgress([user, response(quiet, edited, failedWrite, complete)], true);
+
+    expect(progress.needsRepair).toBe(true);
+    expect(progress.status).toBe('pending');
+    expect(getAgentCompletionProblems(progress)).toEqual([
+      'Repair the latest failed project tool action before completing.',
+    ]);
+
+    const repaired = result('project_write_file', { written: true }, 'good');
+    expect(getAgentLoopProgress([user, response(quiet, edited, failedWrite, repaired, complete)], true).status).toBe(
+      'ready',
+    );
+  });
+
+  it('lets a failed read, an empty search or a failed command pass without asking for a run', () => {
+    const missing = result('project_read_file', { isError: true }, 'missing');
+    const noMatches = result('project_search_content', { exitCode: 1 }, 'search');
+
+    const noTool = result(
+      'project_run_command',
+      { processId: 'lint', purpose: 'test', status: 'exited', exitCode: 127 },
+      'lint',
+    );
+
+    for (const failure of [missing, noMatches, noTool]) {
+      const progress = getAgentLoopProgress([user, response(quiet, edited, failure)], true);
+      const next = getAgentLoopInstructions(progress, true);
+
+      expect(getAgentCompletionProblems(progress)).toEqual([]);
+      expect(next).toContain('NEXT REQUIRED ACTION: Call agent_complete alone');
+      expect(next).not.toContain('start the app with project_run');
+      expect(getAgentLoopProgress([user, response(quiet, edited, failure, complete)], true).status).toBe('ready');
+    }
+  });
+
+  it('falls back to the full gate once a check has failed', () => {
+    const failedTest = result(
+      'project_run_command',
+      { processId: 'check-1', purpose: 'test', status: 'exited', exitCode: 1, isError: true },
+      'failed-test',
+    );
+
+    const again = result('project_patch_file', { patched: true, changed: true }, 'edit-2');
+    const flagLater = [user, response(planned, edited, failedTest, again, quiet)];
+
+    for (const messages of [[user, response(quiet, edited, failedTest)], flagLater]) {
+      const progress = getAgentLoopProgress(messages, true);
+
+      expect(progress.nothingToRun).toBe(false);
+      expect(getAgentCompletionProblems(progress)).toContain(
+        'Run the app or requested program and inspect the result.',
+      );
+      expect(getAgentLoopProgress([...messages, response(complete)], true).status).toBe('pending');
+    }
+
+    const verified = [user, response(quiet, edited, failedTest, again, run, { ...test, toolCallId: 'test-2' })];
+    expect(getAgentCompletionProblems(getAgentLoopProgress(verified, true))).toEqual([]);
+    expect(getAgentLoopProgress([...verified, response(complete)], true).status).toBe('ready');
+  });
+
+  it('follows the latest plan, and goes back to pending after a later edit', () => {
+    const dropped = getAgentLoopProgress([user, response(quiet, edited, planned)], true);
+    expect(dropped.nothingToRun).toBe(false);
+    expect(getAgentCompletionProblems(dropped)).not.toEqual([]);
+
+    const adopted = getAgentLoopProgress([user, response(planned, edited, quiet)], true);
+    expect(getAgentCompletionProblems(adopted)).toEqual([]);
+
+    const later = result('project_patch_file', { patched: true, changed: true }, 'edit-3');
+    expect(getAgentLoopProgress([user, response(quiet, edited, complete, later)], true).status).toBe('pending');
+  });
+
+  it('says in the final summary that nothing was run', () => {
+    const done = getAgentLoopProgress([user, response(quiet, edited, complete)], true);
+
+    expect(getAgentLoopInstructions(done, true)).toContain('nothing was run or checked');
+    expect(getAgentLoopInstructions(getAgentLoopProgress([...verifiedMessages, response(complete)], true))).toContain(
+      'passing checks',
+    );
+  });
+
+  it('does not ask for an invented check', () => {
+    const working = getAgentLoopProgress([user, response(quiet, edited)], true);
+
+    expect(getAgentLoopInstructions(working, true)).not.toContain('smoke check');
+    expect(getAgentLoopInstructions(getAgentLoopProgress([user, response(planned, edited)], true), true)).toContain(
+      'smoke check',
+    );
+  });
+
+  it('is ignored when the plan requires a preview', () => {
+    const both = result('agent_plan', { plan: { ...plan, requiresPreview: true, nothingToRun: true } });
+    const progress = getAgentLoopProgress([user, response(both, edited, complete)], true);
+
+    expect(progress.status).toBe('pending');
+    expect(getAgentCompletionProblems(progress)).toContain('Run the app or requested program and inspect the result.');
+  });
+
+  it('is a boolean when present', () => {
+    expect(isAgentPlan({ ...plan, nothingToRun: true })).toBe(true);
+    expect(isAgentPlan(plan)).toBe(true);
+    expect(isAgentPlan({ ...plan, nothingToRun: 'yes' })).toBe(false);
   });
 });
