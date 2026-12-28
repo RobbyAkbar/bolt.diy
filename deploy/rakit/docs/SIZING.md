@@ -21,6 +21,17 @@ Example for the defaults with five deployed apps, three of them with PostgreSQL:
 3 CPU / 4.5 GB, five apps 2.5 CPU / 2.5 GB, three databases 1.5 CPU / 0.8 GB; about 9 CPU and 12 GB at the ceiling.
 Round up for the operating system and file cache.
 
+## The `dotnet` toolchain
+
+A package built with `dotnet` needs more than the figures above:
+
+- **Sandbox memory:** the quality gates of a generated .NET project peaked at about 1.3 GB within a 1.5 GB limit, with
+  neither PostgreSQL nor the preview running, and failed with a 1.25 GB limit. The default `RAKIT_SANDBOX_MEMORY_MB`
+  therefore leaves little room: raise it if those run at the same time as the gates (that case has not been measured).
+- **Disk:** the offline package feed is about 370 MB, and it is carried both in the sandbox image and in a feed image
+  for app builds, next to the .NET SDK and ASP.NET base images. The size of the sandbox image with `dotnet` has not
+  been measured yet.
+
 ## GPU
 
 None is needed. A GPU matters only if you run a local language model yourself; RakIT does not run one. Models are

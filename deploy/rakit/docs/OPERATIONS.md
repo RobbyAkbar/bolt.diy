@@ -146,6 +146,9 @@ deploy images together; a git checkout rebuilds only what you tell it to. After 
 1. Build the app and runtime images: `docker compose --profile production build app-prod runtime`.
 2. **If `services/runtime/image/` changed, rebuild the sandbox image** in the daemon the sandboxes run on (tag the old
    one first, to go back): `DOCKER_HOST=unix://<sandbox socket> docker build -t bolt-sandbox:latest services/runtime/image`.
+   With the `dotnet` toolchain (`--build-arg "TOOLCHAINS=node python dotnet"`) the build also needs
+   `--build-context dotnet=docker-image://mcr.microsoft.com/dotnet/sdk:10.0 --build-context feeds=<feed directory>`;
+   without `feeds` the image has no offline package feed and no project template.
    A Kata daemon has no network to build with: build in the rootless `bolt-sandbox` daemon and copy it over,
    `docker -H unix://<rootless socket> save bolt-sandbox:latest | docker -H unix:///run/bolt-vm-docker/docker.sock load`
    (what `services/runtime/host/kata/setup-kata-host.sh` does on its first run).

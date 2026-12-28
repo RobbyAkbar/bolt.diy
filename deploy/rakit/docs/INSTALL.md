@@ -7,6 +7,18 @@ package. Read [NETWORK.md](NETWORK.md) for DNS and ports and [SIZING.md](SIZING.
 Names used below are examples: `rakit.example.com` (the app), `apps.rakit.example.com` (deployed apps),
 `10.20.5.7` (a server of yours), `http://10.0.0.9:3128` (a proxy).
 
+## Build options (vendor side)
+
+The package is built from the source repository with
+`bash deploy/rakit/build-package.sh <x.y.z> [--toolchains node,python,...] [--feed <dir>] [--out <dir>]`; a customer
+who received the archive can skip this.
+
+| Option | Meaning |
+| --- | --- |
+| `--toolchains` | Toolchains in the sandbox image: `node`, `python` (the default), `dotnet`, `java`, `go`, `php` |
+| `--feed <dir>` | Required with `dotnet`, refused without it: the offline .NET feed (`VERSION`, one template package in `templates/`, packages in `nuget/`). The package then carries the feed, the .NET SDK and ASP.NET base images and a `FEEDS` file |
+| `--out <dir>` | Where the archive is written (default `dist/`) |
+
 ## 1. Requirements
 
 The package is **linux/amd64 only**. `rakit preflight` checks everything in this list and prints one `PASS` or
