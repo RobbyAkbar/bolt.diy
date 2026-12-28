@@ -38,6 +38,9 @@ type Options = {
   WebSocket?: typeof WebSocket;
   visibility?: () => DocumentVisibilityState;
 
+  /** Calls back once, the next time the page is shown. */
+  onVisible?: (cb: () => void) => void;
+
   /** Where previews post their errors (the bolt window); see the runtime service's error reporter. */
   messages?: Pick<EventTarget, 'addEventListener'>;
   onPreviewError?: (error: PreviewError) => void;
@@ -80,6 +83,22 @@ export function createRemoteRuntime(options: Options): Runtime {
 
   const visibility =
     options.visibility ?? (() => (typeof document === 'undefined' ? 'hidden' : document.visibilityState));
+
+  const onVisible =
+    options.onVisible ??
+    ((cb: () => void) => {
+      if (typeof document === 'undefined') {
+        return;
+      }
+
+      const listener = () => {
+        if (document.visibilityState === 'visible') {
+          document.removeEventListener('visibilitychange', listener);
+          cb();
+        }
+      };
+      document.addEventListener('visibilitychange', listener);
+    });
 
   const messages = options.messages ?? (typeof window === 'undefined' ? undefined : window);
   messages?.addEventListener('message', (event) => {
@@ -221,6 +240,19 @@ export function createRemoteRuntime(options: Options): Runtime {
 
   function scheduleReopen() {
     setTimeout(() => {
+      /*
+       * Opening a sandbox stops the user's other ones over the per-user limit (1 by default). A page nobody looks at
+       * therefore waits: taking its sandbox back would stop the workspace in use, whose page would take it back in turn.
+       */
+      if (visibility() !== 'visible') {
+        onVisible(() => {
+          reconnectDelay = 1000;
+          scheduleReopen();
+        });
+
+        return;
+      }
+
       sandbox = undefined;
       open().catch(scheduleReopen);
     }, reconnectDelay);

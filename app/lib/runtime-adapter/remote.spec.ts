@@ -49,6 +49,7 @@ function setup({
   openStatus = 200,
   failNextFs = 0,
   visibility = () => 'visible' as DocumentVisibilityState,
+  onVisible = undefined as ((cb: () => void) => void) | undefined,
 } = {}) {
   let fsFailures = failNextFs;
 
@@ -118,6 +119,7 @@ function setup({
     fetch: fetchMock as typeof fetch,
     WebSocket: FakeSocket as unknown as typeof WebSocket,
     visibility,
+    onVisible,
   });
   const setSandboxId = (id: string) => {
     currentSandboxId = id;
@@ -382,6 +384,31 @@ describe('createRemoteRuntime', () => {
 
       expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(2);
       expect(FakeSocket.all.filter((s) => s.url.endsWith('/events'))).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a hidden page does not re-open its sandbox until it is shown again', async () => {
+    vi.useFakeTimers();
+
+    try {
+      let state: DocumentVisibilityState = 'visible';
+      let shown: (() => void) | undefined;
+
+      const { runtime, fetchMock } = setup({ visibility: () => state, onVisible: (cb) => (shown = cb) });
+      await runtime.fs.readdir('.');
+
+      // Its sandbox was stopped (the user opened another workspace) while the page is in the background.
+      state = 'hidden';
+      FakeSocket.all[0].close();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(1);
+
+      state = 'visible';
+      shown!();
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(2);
     } finally {
       vi.useRealTimers();
     }
