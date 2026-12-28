@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { action, loader } from './api.projects.$id.git';
+import { describeSave } from '~/lib/.server/git/commit-message';
 import { acquireLease } from '~/lib/.server/projects/leases';
 import { createProject, setMember, type Project } from '~/lib/.server/projects/store';
 import { projectsKit } from '~/lib/.server/projects/test-kit';
@@ -10,7 +11,10 @@ vi.mock('~/lib/.server/runtime/client', async (orig) => ({
   callRuntime: vi.fn(),
 }));
 
+vi.mock('~/lib/.server/git/commit-message', () => ({ describeSave: vi.fn() }));
+
 const runtime = vi.mocked(callRuntime);
+const describeMock = vi.mocked(describeSave);
 
 let db: D1Database;
 let call: Awaited<ReturnType<typeof projectsKit>>['call'];
@@ -19,6 +23,8 @@ let git: string;
 let citraId: string;
 
 beforeEach(async () => {
+  describeMock.mockReset();
+  describeMock.mockResolvedValue('Tambah formulir cuti');
   runtime.mockReset();
   runtime.mockResolvedValue({ commits: [], committed: true, head: 'abc1234' } as never);
 
@@ -64,19 +70,27 @@ describe('/api/projects/:id/git', () => {
     expect(runtime).not.toHaveBeenCalled();
   });
 
-  it('lease holder commits with default, agent and trimmed messages and the user as author', async () => {
+  it('lease holder commits with the described subject or the typed message, and the user as author', async () => {
+    const fallbackGiven = () => describeMock.mock.calls.at(-1)![3];
+
     expect((await call('budi', 'POST', git, { op: 'commit' })).status).toBe(200);
+    expect(fallbackGiven()).toBe('Titik simpan');
     expect(sent()).toEqual({
       op: 'commit',
-      message: 'Titik simpan',
+      message: 'Tambah formulir cuti',
       author: { name: 'budi', email: 'budi@rakit.invalid' },
     });
 
     await call('budi', 'POST', git, { op: 'commit', reason: 'agent' });
-    expect(sent().message).toBe('Titik simpan otomatis');
+    expect(fallbackGiven()).toBe('Titik simpan otomatis');
+    expect(sent().message).toBe('Tambah formulir cuti');
 
+    describeMock.mockClear();
+    await call('budi', 'POST', git, { op: 'commit', message: 'punya saya' });
+    expect(sent().message).toBe('punya saya');
     await call('budi', 'POST', git, { op: 'commit', message: '  Versi demo  ' });
     expect(sent().message).toBe('Versi demo');
+    expect(describeMock).not.toHaveBeenCalled();
     expect((runtime.mock.calls.at(-1) as any)[3]).toBe(100_000);
   });
 

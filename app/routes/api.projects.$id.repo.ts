@@ -80,11 +80,11 @@ export async function action(args: ActionFunctionArgs) {
       let extra = {};
 
       if (op === 'clone') {
-        await cloneRepo(env, context, input?.replace === true);
+        await cloneRepo(env, context, args.request, input?.replace === true);
       } else if (op === 'start') {
-        await startCycle(env, context);
+        await startCycle(env, context, args.request);
       } else if (op === 'sync') {
-        await syncBase(env, context, 'keep');
+        await syncBase(env, context, args.request, 'keep');
       } else if (op === 'publish') {
         ({ adopted = false } = await publish(env, context, args.request, {
           title: title.trim(),

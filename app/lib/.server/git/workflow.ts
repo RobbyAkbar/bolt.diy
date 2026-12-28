@@ -1,4 +1,5 @@
 import { noteUserToken, resolveGitAuth } from './auth';
+import { describeSave } from './commit-message';
 import { hostClient } from './hosts';
 import { GitHostError, type HostPipeline } from './hosts/types';
 import { getGitHost } from './store';
@@ -160,12 +161,14 @@ export async function repoView(env: ProjectEnv, context: UsageContext): Promise<
   };
 }
 
-async function savePoint(env: ProjectEnv, context: UsageContext, message: string) {
+async function savePoint(env: ProjectEnv, context: UsageContext, request: Request, fallback: string) {
+  const message = await describeSave(env, context, request, fallback);
+
   // Nothing to commit answers { committed: false }: success.
   await git(env, context, { op: 'commit', message, author: gitAuthor(env.user) });
 }
 
-export async function startCycle(env: ProjectEnv, context: UsageContext): Promise<void> {
+export async function startCycle(env: ProjectEnv, context: UsageContext, request: Request): Promise<void> {
   const project = connected(env.project);
 
   if (project.prState === 'open') {
@@ -182,7 +185,7 @@ export async function startCycle(env: ProjectEnv, context: UsageContext): Promis
 
   // No work branch yet means a fresh clone: a save point would only commit untracked files onto the local base.
   if (project.workBranch) {
-    await savePoint(env, context, 'Titik simpan sebelum siklus baru');
+    await savePoint(env, context, request, 'Titik simpan sebelum siklus baru');
   }
 
   await git(env, context, { op: 'fetch', remote, base: project.baseBranch });
@@ -191,7 +194,12 @@ export async function startCycle(env: ProjectEnv, context: UsageContext): Promis
 }
 
 /** `replace` empties the workspace first: only for a project whose code was never taken, so no work branch is lost. */
-export async function cloneRepo(env: ProjectEnv, context: UsageContext, replace = false): Promise<void> {
+export async function cloneRepo(
+  env: ProjectEnv,
+  context: UsageContext,
+  request: Request,
+  replace = false,
+): Promise<void> {
   const project = connected(env.project);
 
   if (replace && project.workBranch) {
@@ -201,18 +209,19 @@ export async function cloneRepo(env: ProjectEnv, context: UsageContext, replace 
   const remote = await remoteOf(env, context);
 
   await git(env, context, { op: 'clone', remote, base: project.baseBranch, ...(replace ? { replace: true } : {}) });
-  await startCycle(env, context);
+  await startCycle(env, context, request);
 }
 
 export async function syncBase(
   env: ProjectEnv,
   context: UsageContext,
+  request: Request,
   onConflict: 'keep' | 'abort',
 ): Promise<{ merged: boolean; conflicts: string[] }> {
   const project = connected(env.project);
   const remote = await remoteOf(env, context);
 
-  await savePoint(env, context, 'Titik simpan sebelum memperbarui dari induk');
+  await savePoint(env, context, request, 'Titik simpan sebelum memperbarui dari induk');
   await git(env, context, { op: 'fetch', remote, base: project.baseBranch });
 
   const out = await git<{ merged: boolean; conflicts: string[] }>(env, context, {
@@ -356,7 +365,7 @@ export async function publish(
     throw e;
   };
 
-  await savePoint(env, context, 'Titik simpan sebelum dikirim');
+  await savePoint(env, context, request, 'Titik simpan sebelum dikirim');
   await git(env, context, { op: 'fetch', remote: readRemote, base: project.baseBranch }).catch(readRefused);
 
   const merged = await git<{ merged: boolean; conflicts: string[] }>(env, context, {

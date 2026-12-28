@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { action, loader } from './api.projects.$id.repo';
+import { describeSave } from '~/lib/.server/git/commit-message';
 import { GitHostError } from '~/lib/.server/git/hosts/types';
 import { createGitHost } from '~/lib/.server/git/store';
 import { acquireLease } from '~/lib/.server/projects/leases';
@@ -30,7 +31,10 @@ const hostApi = vi.hoisted(() => ({
   getJobLog: vi.fn(),
 }));
 
+vi.mock('~/lib/.server/git/commit-message', () => ({ describeSave: vi.fn() }));
+
 const runtime = vi.mocked(callRuntime);
+const describeMock = vi.mocked(describeSave);
 const TOKEN = 'svc-token-000000';
 
 let kit: Awaited<ReturnType<typeof projectsKit>>;
@@ -46,6 +50,8 @@ beforeEach(async () => {
   hostApi.getJobLog.mockReset();
   hostApi.getPullRequest.mockReset();
   hostApi.getPullRequest.mockResolvedValue({ id: '7', url: 'https://git.corp/mr/7', state: 'merged', title: 't' });
+  describeMock.mockReset();
+  describeMock.mockResolvedValue('Tambah formulir cuti');
   runtime.mockReset();
   runtime.mockImplementation(async (_c, _p, body: any) => {
     return {
@@ -141,6 +147,27 @@ describe('/api/projects/:id/repo', () => {
     const refused = await call('dev-eko', 'POST', repo, { op: 'sync' });
     expect(refused.status).toBe(409);
     expect(await refused.json()).toEqual({ error: 'Merge in progress', code: 'merging' });
+  });
+
+  it('start, sync and publish commit the described subject, each with its template as the fallback', async () => {
+    const saved = async (op: string, extra = {}) => {
+      runtime.mockClear();
+      describeMock.mockClear();
+      expect((await call('dev-eko', 'POST', repo, { op, ...extra })).status).toBe(200);
+
+      const commit = runtime.mock.calls.map((c) => c[2] as any).find((r) => r.op === 'commit');
+
+      return [describeMock.mock.calls[0][3], commit.message];
+    };
+
+    await call('dev-eko', 'POST', repo, { op: 'clone' });
+
+    expect(await saved('start')).toEqual(['Titik simpan sebelum siklus baru', 'Tambah formulir cuti']);
+    expect(await saved('sync')).toEqual(['Titik simpan sebelum memperbarui dari induk', 'Tambah formulir cuti']);
+    expect(await saved('publish', { title: 'Judul' })).toEqual([
+      'Titik simpan sebelum dikirim',
+      'Tambah formulir cuti',
+    ]);
   });
 });
 
