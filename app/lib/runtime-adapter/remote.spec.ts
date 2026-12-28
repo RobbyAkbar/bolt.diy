@@ -492,7 +492,7 @@ describe('createRemoteRuntime', () => {
     const { runtime, fetchMock } = setup({ failNextFs: 2, visibility: () => state });
 
     // What the autosave poll of a background tab does every 30 s: it must not stop the workspace the user is in.
-    await expect(runtime.fs.readdir('.')).rejects.toThrow('Internal error');
+    await expect(runtime.fs.readdir('.')).rejects.toBeInstanceOf(RuntimeUnavailableError);
     expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(1);
 
     state = 'visible';

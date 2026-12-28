@@ -166,7 +166,9 @@ export function createRemoteRuntime(options: Options): Runtime {
 
     if (!res.ok) {
       const { error, code } = await errorBody(res);
-      throw fsError(error, code);
+
+      // A server error is the sandbox not answering, not something about the path: callers must not read it as "no such file".
+      throw res.status >= 500 ? new RuntimeUnavailableError(error) : fsError(error, code);
     }
 
     return res;

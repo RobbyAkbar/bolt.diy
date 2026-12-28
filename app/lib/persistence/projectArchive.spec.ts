@@ -7,6 +7,7 @@ import {
   gitStateHash,
   restoreGitArchive,
 } from './projectArchive';
+import { RuntimeUnavailableError } from '~/lib/runtime-adapter/remote';
 import type { RuntimeDirent, RuntimeFs } from '~/lib/runtime-adapter/types';
 import type { FileMap } from '~/lib/stores/files';
 
@@ -158,6 +159,16 @@ describe('projectArchive', () => {
     expect(skipped).toEqual([`${WORKDIR}/big.bin`, `${WORKDIR}/c20.bin`]);
     expect((files[`${WORKDIR}/c19.bin`] as { content: string }).content).not.toBe('');
     expect((files[`${WORKDIR}/c20.bin`] as { content: string }).content).toBe('');
+  });
+
+  it('a sandbox that does not answer is an error, not missing files: nothing is skipped and no hash is made up', async () => {
+    const down = () => Promise.reject(new RuntimeUnavailableError('Internal error'));
+    const fs = { readFile: down, readdir: down } as unknown as RuntimeFs;
+
+    await expect(fillBinaryContents({ [`${WORKDIR}/logo.png`]: binary() }, fs, WORKDIR)).rejects.toBeInstanceOf(
+      RuntimeUnavailableError,
+    );
+    await expect(gitStateHash(fs, WORKDIR)).rejects.toBeInstanceOf(RuntimeUnavailableError);
   });
 
   it('captureGitArchive returns null without .git', async () => {

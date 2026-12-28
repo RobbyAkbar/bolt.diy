@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { RuntimeUnavailableError } from '~/lib/runtime-adapter/remote';
 import type { RuntimeFs } from '~/lib/runtime-adapter/types';
 import type { FileMap } from '~/lib/stores/files';
 
@@ -13,11 +14,22 @@ function toFsPath(filePath: string, workdir: string) {
   return filePath.startsWith(`${workdir}/`) ? filePath.slice(workdir.length + 1) : filePath.replace(/^\/+/, '');
 }
 
+/*
+ * A sandbox that does not answer (stopped while its page is in the background) is not an empty one: read as "missing",
+ * it would save a snapshot without its binary files and see the git state as changed.
+ */
+const notMissing = (error: unknown) => {
+  if (error instanceof RuntimeUnavailableError) {
+    throw error;
+  }
+};
+
 // Lists the parent instead of probing the path: runtimes differ on whether readdir of a missing dir throws.
 async function hasDir(fs: RuntimeFs, parent: string, name: string) {
   try {
     return (await fs.readdir(parent, { withFileTypes: true })).some((e) => e.name === name && e.isDirectory());
-  } catch {
+  } catch (error) {
+    notMissing(error);
     return false;
   }
 }
@@ -25,7 +37,8 @@ async function hasDir(fs: RuntimeFs, parent: string, name: string) {
 async function readOptional(fs: RuntimeFs, path: string) {
   try {
     return await fs.readFile(path);
-  } catch {
+  } catch (error) {
+    notMissing(error);
     return undefined;
   }
 }
@@ -67,7 +80,8 @@ export async function fillBinaryContents(
 
     try {
       bytes = await fs.readFile(toFsPath(filePath, workdir));
-    } catch {
+    } catch (error) {
+      notMissing(error);
       skipped.push(filePath);
       continue;
     }
