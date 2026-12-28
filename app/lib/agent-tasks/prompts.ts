@@ -11,13 +11,12 @@ export function fenced(text: string): string {
 }
 
 export function ciFixPrompt(log: CiLog): string {
-  // Job and stage names come from the repository and sit outside a fence: keep them on their line.
-  const line = (s: string) => s.replace(/\s+/g, ' ');
-
   return [
     'Pipeline pada permintaan gabung gagal. Perbaiki penyebabnya di kode workspace ini.',
     DATA_NOTE,
-    ...log.jobs.map((job) => `Job "${line(job.name)}" (tahap ${line(job.stage)})\n${fenced(job.tail)}`),
+
+    // Job and stage names come from the repository too, so the heading is inside the fence.
+    ...log.jobs.map((job) => fenced(`Job "${job.name}" (tahap ${job.stage})\n${job.tail}`)),
     ...(log.error ? [`Pesan dari host Git\n${fenced(log.error)}`] : []),
     'Batasan: ubah hanya yang diperlukan oleh kegagalan ini; jangan mengubah konfigurasi CI agar pemeriksaan yang gagal menjadi lulus, kecuali konfigurasinya sendiri yang salah; jangan menjalankan perintah git; akhiri dengan ringkasan singkat penyebab dan perubahannya.',
   ].join('\n\n');
