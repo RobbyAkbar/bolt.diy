@@ -21,6 +21,9 @@ export interface AgentPlan {
   steps: string[];
   criteria: Array<{ id: string; description: string }>;
   requiresPreview: boolean;
+
+  /** The task changes nothing that can be executed or checked here, so the gate asks for no run and no check. */
+  nothingToRun?: boolean;
   requirements?: string[];
 }
 
@@ -41,10 +44,13 @@ export function isAgentPlan(value: unknown): value is AgentPlan {
       (criterion) => typeof criterion?.id === 'string' && typeof criterion.description === 'string',
     ) &&
     typeof plan.requiresPreview === 'boolean' &&
+    (plan.nothingToRun === undefined || typeof plan.nothingToRun === 'boolean') &&
     (plan.requirements === undefined ||
       (Array.isArray(plan.requirements) && plan.requirements.every((id) => typeof id === 'string')))
   );
 }
+
+const EDIT_TOOLS = ['project_write_file', 'project_replace_lines', 'project_patch_file', 'project_delete_path'];
 
 export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
   const userIndex = messages.findLastIndex((message) => message.role === 'user');
@@ -64,6 +70,8 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
   let lastEdit = -1;
   let lastFailure = -1;
   let lastCommandFailure = -1;
+  let lastEditFailure = -1;
+  let testFailed = false;
   let lastPassingTest = -1;
   let lastRun = -1;
   let lastPlan = -1;
@@ -113,6 +121,10 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
 
       if (name.startsWith('project_') && state === 'output-error') {
         lastFailure = position;
+
+        if (EDIT_TOOLS.includes(name)) {
+          lastEditFailure = position;
+        }
       }
 
       if (state !== 'output-available' || !output) {
@@ -169,8 +181,15 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
           lastFailure = position;
         }
 
+        if (EDIT_TOOLS.includes(name)) {
+          lastEditFailure = position;
+        }
+
         if (commandResult) {
           lastCommandFailure = position;
+
+          // 127 is "command not found": no check ran, so it proves nothing about the project.
+          testFailed ||= purpose === 'test' && typeof output.exitCode === 'number' && output.exitCode !== 127;
         }
 
         continue;
@@ -185,11 +204,14 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
         completedAt = position;
       }
 
-      if (['project_write_file', 'project_replace_lines', 'project_patch_file', 'project_delete_path'].includes(name)) {
-        if (
-          output.changed !== false &&
-          (output.written === true || output.patched === true || output.deleted === true)
-        ) {
+      if (
+        EDIT_TOOLS.includes(name) &&
+        (output.written === true || output.patched === true || output.deleted === true)
+      ) {
+        // A retry that found the content already right still ends the failed edit.
+        lastEditFailure = -1;
+
+        if (output.changed !== false) {
           lastEdit = position;
         }
       }
@@ -241,12 +263,17 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
   const active = enabled && userIndex >= 0 && !informational;
   const ran = (lastRun > lastEdit && lastRun >= 0) || previewReady;
 
+  // A check that failed in this task proves there is something to check, whatever the plan says.
+  const nothingToRun = plan?.nothingToRun === true && !plan.requiresPreview && !testFailed;
+
+  // With nothing to run, only a failed edit needs repair: a missing file or an empty search is not a broken change.
+  const needsRepair = nothingToRun ? lastEditFailure > lastEdit : lastFailure > Math.max(lastEdit, lastPassingTest);
+
   const completed =
     completedAt > lastPlan &&
     completedAt > lastEdit &&
     completedAt > lastFailure &&
-    tested &&
-    ran &&
+    (nothingToRun ? !needsRepair : tested && ran) &&
     Boolean(plan) &&
     (!plan?.requiresPreview || previewReady) &&
     !pendingProjectCalls;
@@ -264,11 +291,12 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
     status,
     plan,
     edited: lastEdit >= 0,
-    needsRepair: lastFailure > Math.max(lastEdit, lastPassingTest),
-    needsCommandRepair: lastCommandFailure > Math.max(lastEdit, lastPassingTest),
+    needsRepair,
+    needsCommandRepair: !nothingToRun && lastCommandFailure > Math.max(lastEdit, lastPassingTest),
     retryCreatePath,
     installingProcessId,
     ran,
+    nothingToRun,
     previewReady,
     tested,
     steps,
@@ -292,7 +320,11 @@ export function getAgentCompletionProblems(progress: ReturnType<typeof getAgentL
     problems.push('Record a plan with explicit completion criteria using agent_plan.');
   }
 
-  if (!progress.ran) {
+  if (progress.nothingToRun && progress.needsRepair) {
+    problems.push('Repair the latest failed project tool action before completing.');
+  }
+
+  if (!progress.nothingToRun && !progress.ran) {
     problems.push('Run the app or requested program and inspect the result.');
   }
 
@@ -300,7 +332,7 @@ export function getAgentCompletionProblems(progress: ReturnType<typeof getAgentL
     problems.push('Confirm a running preview.');
   }
 
-  if (!progress.tested) {
+  if (!progress.nothingToRun && !progress.tested) {
     problems.push(
       'Run a relevant test/check with purpose test and confirm exit code 0 after the latest edit or failure.',
     );
@@ -324,11 +356,13 @@ export function getAgentLoopInstructions(progress: ReturnType<typeof getAgentLoo
   }
 
   if (progress.status === 'ready') {
-    return 'The completion gate accepted this task. Summarize the relevant changed files, passing checks, and fulfilled criteria. Do not start unrelated work.';
+    return progress.nothingToRun
+      ? 'The completion gate accepted this task. Summarize the relevant changed files and fulfilled criteria, and report only runs or checks that actually executed; if none did, say plainly that nothing was run or checked because the task had nothing to run. Do not start unrelated work.'
+      : 'The completion gate accepted this task. Summarize the relevant changed files, passing checks, and fulfilled criteria. Do not start unrelated work.';
   }
 
   if (!progress.plan) {
-    return 'Use the available project tools to list files and read relevant files if you need context for the latest request. Once you have enough context, call agent_plan with a concise plan and observable completion criteria grounded in the existing project. Record the plan before making edits or running commands.';
+    return 'Use the available project tools to list files and read relevant files if you need context for the latest request. Once you have enough context, call agent_plan with a concise plan and observable completion criteria grounded in the existing project. Set nothingToRun to true only when the task changes nothing that can be executed or checked in this project (documentation or notes only, or a repository with no runnable program and no checks); never for a change to application code. Record the plan before making edits or running commands.';
   }
 
   const nextAction = progress.installingProcessId
@@ -343,17 +377,21 @@ export function getAgentLoopInstructions(progress: ReturnType<typeof getAgentLoo
           : 'Repair the latest failed project tool action. Use its exact error, reread the file if needed, and retry only after correcting the cause. Do not run or complete yet.'
         : !progress.edited
           ? 'Follow the plan for the existing project. Use project_run_command when you need to install dependencies or check the project before editing. Use project_write_file to create files or replace a starter placeholder with complete source. For targeted edits, use project_replace_lines after a numbered read. Implement the requested changes before reporting completion.'
-          : !progress.ran
+          : !progress.nothingToRun && !progress.ran
             ? remote
               ? 'Run the changed app now: write or update .rakit/run.json, then call project_run with action "up". Inspect its status.'
               : 'Run the changed app or program now with project_run_command and purpose="run". Inspect its output.'
-            : !progress.tested
+            : !progress.nothingToRun && !progress.tested
               ? 'Run the smallest relevant check now with project_run_command and purpose="test". Prefer an existing project script that checks the changed source. Wait for exit code 0; repair failures before continuing.'
               : progress.plan?.requiresPreview && !progress.previewReady
                 ? 'Start or inspect the app preview now. Confirm it is running before completing.'
                 : 'Call agent_complete alone and report every recorded criterion by its exact ID. The server attaches evidence from successful project tool calls automatically; do not provide process IDs, command names, or guessed evidence IDs.';
 
-  return `Follow the recorded plan. Inspect any remaining relevant files, then use targeted patches. Run the app/program ${remote ? 'with project_run' : 'with purpose run'}; use an existing live server for follow-up UI edits. Run the smallest relevant available checks with purpose test and wait for exit code 0. If a check fails, inspect its output, patch the cause, and rerun the check. Any edit after a passing check requires fresh verification. Call agent_complete alone and report each planned criterion by its exact ID; the server attaches evidence from successful project tool calls automatically. A plan or started process alone is not completion. If no automated test script exists, use an available typecheck, lint, focused runtime assertion, or smoke check and explain its limits; do not invent passing tests. If work cannot proceed, report outcome blocked with a concrete reason.
+  const verify = progress.nothingToRun
+    ? 'The plan recorded that this task has nothing to run or check: do not start the app, do not write or change .rakit/run.json, and do not invent a process or a check.'
+    : `Run the app/program ${remote ? 'with project_run' : 'with purpose run'}; use an existing live server for follow-up UI edits. Run the smallest relevant available checks with purpose test and wait for exit code 0. If a check fails, inspect its output, patch the cause, and rerun the check. Any edit after a passing check requires fresh verification. If no automated test script exists, use an available typecheck, lint, focused runtime assertion, or smoke check and explain its limits; do not invent passing tests.`;
+
+  return `Follow the recorded plan. Inspect any remaining relevant files, then use targeted patches. ${verify} Call agent_complete alone and report each planned criterion by its exact ID; the server attaches evidence from successful project tool calls automatically. A plan or started process alone is not completion. If work cannot proceed, report outcome blocked with a concrete reason.
 NEXT REQUIRED ACTION: ${nextAction}
 Do not send a prose response while this action is pending. Remaining task steps: ${MAX_AGENT_STEPS - progress.steps}. Confirmed: plan=${Boolean(progress.plan)}, edits=${progress.edited}, run=${progress.ran}, passing check after latest changes=${progress.tested}, preview=${progress.previewReady}.
 Recorded criteria: ${JSON.stringify(progress.plan?.criteria ?? [])}. Report each criterion by its exact ID; the server attaches successful project tool-call evidence automatically.`;

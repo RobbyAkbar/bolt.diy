@@ -53,6 +53,65 @@ const completion = {
 const executeOptions = { toolCallId: 'complete', messages: [], context: {} };
 
 describe('agent plan and completion tools', () => {
+  it('keeps nothingToRun only when no preview is required', async () => {
+    const quiet = { ...plan, requiresPreview: false, nothingToRun: true };
+
+    expect(
+      await createAgentLoopTools([user], true, false).tools.agent_plan.execute!(quiet, executeOptions),
+    ).toMatchObject({ plan: { nothingToRun: true, requiresPreview: false } });
+
+    const starter = await createAgentLoopTools([user], true, true).tools.agent_plan.execute!(quiet, executeOptions);
+    expect(starter).toMatchObject({ plan: { requiresPreview: true } });
+    expect(starter).not.toHaveProperty('plan.nothingToRun');
+
+    expect(
+      await createAgentLoopTools([user], true, false).tools.agent_plan.execute!(
+        { ...quiet, requiresPreview: true },
+        executeOptions,
+      ),
+    ).not.toHaveProperty('plan.nothingToRun');
+  });
+
+  it('steers a nothing-to-run plan on the remote runtime to completion, not to project_run', () => {
+    const messages: AnyMessage[] = [
+      user,
+      {
+        role: 'assistant',
+        parts: [
+          part('agent_plan', { plan: { ...plan, requiresPreview: false, nothingToRun: true } }),
+          part('project_patch_file', { patched: true }, 'edit'),
+          part('project_search_content', { exitCode: 1 }, 'search'),
+        ],
+      },
+    ];
+    const step = createAgentLoopTools(messages, true, false, ['project_run', 'project_patch_file']).prepareStep({
+      steps: [],
+      initialInstructions: 'base',
+    });
+
+    expect(step.toolChoice).toBe('required');
+    expect(step.instructions).toContain('NEXT REQUIRED ACTION: Call agent_complete alone');
+    expect(step.instructions).not.toContain('Run the changed app now');
+    expect(step.instructions).not.toContain('start the app with project_run');
+  });
+
+  it('accepts completion after an edit alone when the plan has nothing to run', async () => {
+    const messages: AnyMessage[] = [
+      user,
+      {
+        role: 'assistant',
+        parts: [
+          part('agent_plan', { plan: { ...plan, requiresPreview: false, nothingToRun: true } }),
+          part('project_patch_file', { patched: true }, 'edit'),
+        ],
+      },
+    ];
+
+    expect(
+      await createAgentLoopTools(messages, true, false).tools.agent_complete.execute!(completion, executeOptions),
+    ).toMatchObject({ completed: true });
+  });
+
   it('requires the plan tool first and enforces preview criteria for starter builds', async () => {
     const loop = createAgentLoopTools([user], true, true);
     expect(loop.prepareStep({ steps: [] })).toEqual({
