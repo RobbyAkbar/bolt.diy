@@ -280,6 +280,10 @@ export const en: Record<string, string> = {
   'repos.add.search': 'Search repositories',
   'repos.add.base': 'Base branch',
   'repos.add.audience': 'For whom',
+  'repos.add.error.empty':
+    'This repository is still empty on the Git host. Add at least one commit, then register it again.',
+  'repos.add.error.no-branch':
+    'Base branch "{branch}" does not exist on the Git host. Check the name, or create the branch on the host first.',
   'repos.audience.developer': 'Developer',
   'repos.audience.business': 'Business',
   'repos.audience.all': 'Everyone',

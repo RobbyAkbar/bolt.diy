@@ -109,6 +109,10 @@ export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fet
       return res && toRepo(await json<GlProject>(res));
     },
 
+    async hasBranch(path, branch) {
+      return (await request(`${project(path)}/repository/branches/${encodeURIComponent(branch)}`)) !== null;
+    },
+
     async listNamespaces() {
       type Row = { full_path: string; name: string; kind?: HostNamespace['kind'] };
 

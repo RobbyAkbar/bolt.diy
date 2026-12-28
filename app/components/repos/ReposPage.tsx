@@ -118,7 +118,11 @@ export function ReposPage() {
     });
 
     if (!res.ok) {
-      setFailure(t('admin.error', { error: res.body.error }));
+      setFailure(
+        res.body.code === 'empty' || res.body.code === 'no-branch'
+          ? t(`repos.add.error.${res.body.code}`, { branch: base })
+          : t('admin.error', { error: res.body.error }),
+      );
       return;
     }
 

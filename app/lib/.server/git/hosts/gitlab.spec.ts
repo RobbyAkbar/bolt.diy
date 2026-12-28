@@ -51,6 +51,14 @@ describe('gitlab host client', () => {
     expect(await client(reply(404)).getRepo('g/r')).toBeNull();
   });
 
+  it('hasBranch asks for the one branch, name encoded; 404 is false', async () => {
+    const f = reply(200, { name: 'rilis/2' });
+
+    expect(await client(f).hasBranch('g/r', 'rilis/2')).toBe(true);
+    expect(call(f)[0]).toBe(`${BASE}/api/v4/projects/g%2Fr/repository/branches/rilis%2F2`);
+    expect(await client(reply(404)).hasBranch('g/r', 'x')).toBe(false);
+  });
+
   it('listNamespaces joins the namespaces with the groups the token works in, each once', async () => {
     // A group access token (Developer): `/namespaces` is empty, its group shows only under `/groups`.
     const f = vi.fn(async (url: string) =>

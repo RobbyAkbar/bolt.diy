@@ -283,6 +283,10 @@ export const id: Record<string, string> = {
   'repos.add.search': 'Cari repo',
   'repos.add.base': 'Branch induk',
   'repos.add.audience': 'Untuk siapa',
+  'repos.add.error.empty':
+    'Repo ini masih kosong di host Git. Isi dulu dengan setidaknya satu commit, lalu daftarkan lagi.',
+  'repos.add.error.no-branch':
+    'Branch induk "{branch}" tidak ada di host Git. Periksa namanya, atau buat branch itu di host dulu.',
   'repos.audience.developer': 'Developer',
   'repos.audience.business': 'Bisnis',
   'repos.audience.all': 'Semua',
