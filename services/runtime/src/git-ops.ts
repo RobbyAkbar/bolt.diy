@@ -4,6 +4,7 @@ export type GitAuthor = { name: string; email: string };
 export type GitRemote = { url: string; authHeader: string };
 export type GitRequest =
   | { op: 'status' }
+  | { op: 'changes' }
   | { op: 'log'; limit?: number }
   | { op: 'show'; sha: string }
   | { op: 'commit'; message: string; author: GitAuthor }
@@ -30,6 +31,7 @@ export type GitResult =
     }
   | { op: 'log'; commits: GitCommit[] }
   | { op: 'show'; files: { path: string; status: string }[]; truncated: boolean }
+  | { op: 'changes'; files: { status: string; path: string }[]; truncated: boolean; stat: string; patch: string }
   | { op: 'commit'; committed: boolean; head: string | null }
   | { op: 'restore'; restored: boolean; head: string }
   | { op: 'branch'; branch: string; head: string }
@@ -97,6 +99,7 @@ export async function gitLock<T>(id: string, fn: () => Promise<T>, waitMs = 60_0
 const WORKDIR = '/home/project';
 const MAX_OUTPUT = 1024 * 1024;
 const MAX_FILES = 500;
+const MAX_PATCH = 65_536;
 /** Wall-clock budget of one runGit call, all of its commands together. */
 export const GIT_DEADLINE_MS = 90_000;
 const GIT = ['git', '-c', 'core.hooksPath=/dev/null', '-c', `safe.directory=${WORKDIR}`];
@@ -115,6 +118,13 @@ const DEFAULT_EXCLUDES = [
   '.rakit/cache/',
 ];
 const SECRET_EXCLUDES = ['# rakit secrets', '.env', '.env.*', '!.env.example'];
+// The same names as pathspecs (a file, or everything under a directory, at any depth): tracked files are not ignored.
+const SECRET_PATHSPECS = SECRET_EXCLUDES.filter((p) => !/^[#!]/.test(p)).flatMap((p) =>
+  [`**/${p}`, `**/${p}/**`].map((glob) => `:(exclude,glob)${glob}`),
+);
+// Relative to the project folder, where every git command runs.
+const SCRATCH_INDEX = '.git/rakit-changes-index';
+const DROP_SCRATCH = `rm -f ${SCRATCH_INDEX} ${SCRATCH_INDEX}.lock`;
 // Appends a list once, keyed by its first line; a repository made before the marker existed gets it on its next commit.
 const ensureExcludes = (marker: string) =>
   `mkdir -p .git/info && { grep -qxF '${marker}' .git/info/exclude 2>/dev/null || cat >> .git/info/exclude; }`;
@@ -199,6 +209,23 @@ const shaOf = (value: unknown) => {
   return SHA.test(sha) ? sha : fail('sha is invalid');
 };
 
+/** `--name-status` lines; a rename's last column is its new path. */
+const nameStatus = (out: string) => {
+  const files = out
+    .split('\n')
+    // stderr is merged into the output: only `<status>\t<path>` lines are files.
+    .filter((line) => /^[A-Z]+[0-9]*\t/.test(line))
+    .map((line) => {
+      const parts = line.split('\t');
+
+      return { status: parts[0], path: parts.at(-1)! };
+    });
+
+  return { files: files.slice(0, MAX_FILES), truncated: files.length > MAX_FILES };
+};
+
+const TOO_BIG = `git output is larger than ${MAX_OUTPUT} bytes`;
+
 /** Runs one command; a non-zero exit is a result, output beyond 1 MiB or the deadline is an error. */
 export async function execUntil(
   open: (argv: string[], opts: ExecOptions) => Promise<ExecSession>,
@@ -241,7 +268,7 @@ export async function execUntil(
     size += chunk.length;
 
     if (size > MAX_OUTPUT) {
-      overflow(new Error(`git output is larger than ${MAX_OUTPUT} bytes`));
+      overflow(new Error(TOO_BIG));
       stop();
     } else {
       chunks.push(chunk);
@@ -269,7 +296,7 @@ export async function execUntil(
   }
 
   if (size > MAX_OUTPUT) {
-    throw new Error(`git output is larger than ${MAX_OUTPUT} bytes`);
+    throw new Error(TOO_BIG);
   }
 
   return { code, out: Buffer.concat(chunks).toString('utf8').trim() };
@@ -281,6 +308,8 @@ export function parseGitRequest(body: unknown): GitRequest {
   switch (b.op) {
     case 'status':
       return { op: 'status' };
+    case 'changes':
+      return { op: 'changes' };
     case 'log': {
       if (b.limit !== undefined && !(Number.isInteger(b.limit) && (b.limit as number) >= 1 && (b.limit as number) <= 100)) {
         fail('limit must be 1..100');
@@ -407,7 +436,7 @@ export async function runGit(
   };
   const initialized = async () => (await git(['rev-parse', '--git-dir'])).code === 0;
   const headOf = async () => shaLine(await git(['rev-parse', '--verify', '--quiet', 'HEAD']));
-  const staged = async () => {
+  const staged = async (env?: Record<string, string>) => {
     // Without the exclude lists the commit would take in node_modules (or .env) for good.
     for (const list of [DEFAULT_EXCLUDES, SECRET_EXCLUDES]) {
       const exclude = await exec(['sh', '-c', ensureExcludes(list[0])], `\n${list.join('\n')}\n`);
@@ -418,7 +447,7 @@ export async function runGit(
     }
 
     // The advice is forced on so a sandbox config cannot silence the embedded-repository warning.
-    const add = await git(['-c', 'advice.addEmbeddedRepo=true', 'add', '-A']);
+    const add = await git(['-c', 'advice.addEmbeddedRepo=true', 'add', '-A'], env);
     const nested =
       add.code === 0
         ? /adding embedded git repository: (.+)/.exec(add.out)?.[1].replace(/\/+$/, '')
@@ -429,11 +458,11 @@ export async function runGit(
     }
 
     if (nested !== undefined) {
-      await git(['reset', '-q']);
+      await git(['reset', '-q'], env);
       throw nestedRepo(nested);
     }
 
-    const diff = await git(['diff', '--cached', '--quiet']);
+    const diff = await git(['diff', '--cached', '--quiet'], env);
 
     if (diff.code > 1) {
       throw failed('diff', diff);
@@ -498,16 +527,59 @@ export async function runGit(
         throw failed('show', r);
       }
 
-      const files = r.out
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => {
-          const parts = line.split('\t');
+      return { op: 'show', ...nameStatus(r.out) };
+    }
 
-          return { status: parts[0], path: parts.at(-1)! };
+    case 'changes': {
+      const nothing = { op: 'changes' as const, files: [], truncated: false, stat: '', patch: '' };
+
+      // Staging during a merge would mark its conflicts resolved.
+      if (!(await initialized()) || (await merging())) {
+        return nothing;
+      }
+
+      // Staged on a copy of the index: a summary must not change what later operations see. -p keeps git's racy check.
+      const env = { GIT_INDEX_FILE: SCRATCH_INDEX };
+
+      try {
+        const copy = await exec([
+          'sh', '-c', `${DROP_SCRATCH} && { [ ! -e .git/index ] || cp -p .git/index ${SCRATCH_INDEX}; }`,
+        ]);
+
+        if (copy.code !== 0) {
+          throw failed('index copy', copy);
+        }
+
+        if (!(await staged(env))) {
+          return nothing;
+        }
+
+        const diff = async (...args: string[]) => {
+          const r = await git(['-c', 'core.quotePath=false', 'diff', '--cached', '--no-renames', ...args], env);
+
+          if (r.code !== 0) {
+            throw failed('diff', r);
+          }
+
+          return r.out;
+        };
+        const files = nameStatus(await diff('--name-status'));
+        const stat = (await diff('--shortstat')).split('\n')[0];
+        const unified = ['--no-color', '--no-ext-diff', '--no-textconv', '--unified=1'];
+        const patch = await diff(...unified, '--', '.', ...SECRET_PATHSPECS).catch((error) => {
+          // A patch too large to read is left out; the file list still describes the save point.
+          if (error.message !== TOO_BIG) {
+            throw error;
+          }
+
+          return '';
         });
 
-      return { op: 'show', files: files.slice(0, MAX_FILES), truncated: files.length > MAX_FILES };
+        return { op: 'changes', ...files, stat, patch: patch.slice(0, MAX_PATCH) };
+      } finally {
+        // Best effort: it must not hide the real error, and the next call overwrites a leftover.
+        await exec(['sh', '-c', DROP_SCRATCH]).catch(() => undefined);
+      }
     }
 
     case 'commit': {

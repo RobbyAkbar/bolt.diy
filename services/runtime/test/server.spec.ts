@@ -224,6 +224,83 @@ describe('runtime server', () => {
       expect(await res.json()).toEqual({ error: 'Penggabungan belum selesai', code: 'merging' });
     });
 
+    it('changes waits for an in-flight commit', async () => {
+      let release!: (code: number) => void;
+      const held = new Promise<number>((r) => (release = r));
+      provider.exec
+        // The commit's MERGE_HEAD lookup stays open; then the changes request finds no repository.
+        .mockImplementationOnce(async () => ({ ...fakeSession(), onData: vi.fn(), exit: held }))
+        .mockImplementationOnce(async () => ({ ...fakeSession(), onData: vi.fn(), exit: Promise.resolve(128) }));
+
+      const commit = post({ 'x-rakit-internal': INTERNAL }, { op: 'commit', message: 'm', author: { name: 'A', email: 'a@b' } });
+      await vi.waitFor(() => expect(provider.exec).toHaveBeenCalledTimes(1));
+
+      const changes = post({ 'x-rakit-internal': INTERNAL }, { op: 'changes' });
+      await vi.waitFor(() => expect(manager.touch).toHaveBeenCalledTimes(2));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(provider.exec).toHaveBeenCalledTimes(1);
+
+      release(0);
+      expect((await commit).status).toBe(409);
+      expect(await (await changes).json()).toEqual({ op: 'changes', files: [], truncated: false, stat: '', patch: '' });
+    });
+
+    it('a changes whose exec never exits is ended at 6 s, and the queued commit then runs', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+
+      try {
+        provider.exec
+          .mockImplementationOnce(async () => ({ ...fakeSession(), onData: vi.fn() }))
+          // The commit's MERGE_HEAD lookup succeeds: it is refused as merging, which shows it ran.
+          .mockImplementationOnce(async () => ({ ...fakeSession(), onData: vi.fn(), exit: Promise.resolve(0) }));
+
+        let status: number | undefined;
+
+        const changes = post({ 'x-rakit-internal': INTERNAL }, { op: 'changes' }).then((r) => (status = r.status));
+        await vi.waitFor(() => expect(provider.exec).toHaveBeenCalledTimes(1));
+
+        const commit = post({ 'x-rakit-internal': INTERNAL }, { op: 'commit', message: 'm', author: { name: 'A', email: 'a@b' } });
+        await vi.waitFor(() => expect(manager.touch).toHaveBeenCalledTimes(2));
+
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(status).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(1_000);
+        await changes;
+        expect(status).toBe(500);
+        expect(await (await commit).json()).toEqual({ error: 'Penggabungan belum selesai', code: 'merging' });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a changes that waits 3 s for the git lock is refused busy without running', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+      let release!: (code: number) => void;
+
+      try {
+        const held = new Promise<number>((r) => (release = r));
+        provider.exec.mockImplementationOnce(async () => ({ ...fakeSession(), onData: vi.fn(), exit: held }));
+
+        const commit = post({ 'x-rakit-internal': INTERNAL }, { op: 'commit', message: 'm', author: { name: 'A', email: 'a@b' } });
+        await vi.waitFor(() => expect(provider.exec).toHaveBeenCalledTimes(1));
+
+        const changes = post({ 'x-rakit-internal': INTERNAL }, { op: 'changes' });
+        await vi.waitFor(() => expect(manager.touch).toHaveBeenCalledTimes(2));
+        await vi.advanceTimersByTimeAsync(3_000);
+
+        const res = await changes;
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ error: 'Git sedang dipakai proses lain', code: 'busy' });
+        expect(provider.exec).toHaveBeenCalledTimes(1);
+
+        release(0);
+        expect((await commit).status).toBe(409);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('answers 400 for a bad request', async () => {
       expect((await post({ 'x-rakit-internal': INTERNAL }, { op: 'nope' })).status).toBe(400);
     });

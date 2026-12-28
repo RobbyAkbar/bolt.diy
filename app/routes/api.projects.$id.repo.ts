@@ -1,5 +1,6 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import {
+  ciLog,
   cloneRepo,
   mergeStep,
   publish,
@@ -15,7 +16,7 @@ import { requireWorkspaceLease, withProject } from '~/lib/.server/projects/acces
 import { getProject } from '~/lib/.server/projects/store';
 import type { UsageContext } from '~/lib/.server/usage/identity';
 
-const OPS = ['clone', 'start', 'sync', 'merge-continue', 'merge-abort', 'publish', 'refresh-pr'] as const;
+const OPS = ['clone', 'start', 'sync', 'merge-continue', 'merge-abort', 'publish', 'refresh-pr', 'ci-log'] as const;
 
 const fail = (e: RepoFlowError) => Response.json({ error: e.message, code: e.code, ...e.extra }, { status: e.status });
 
@@ -76,20 +77,23 @@ export async function action(args: ActionFunctionArgs) {
 
     try {
       let adopted = false;
+      let extra = {};
 
       if (op === 'clone') {
-        await cloneRepo(env, context, input?.replace === true);
+        await cloneRepo(env, context, args.request, input?.replace === true);
       } else if (op === 'start') {
-        await startCycle(env, context);
+        await startCycle(env, context, args.request);
       } else if (op === 'sync') {
-        await syncBase(env, context, 'keep');
+        await syncBase(env, context, args.request, 'keep');
       } else if (op === 'publish') {
         ({ adopted = false } = await publish(env, context, args.request, {
           title: title.trim(),
           description: description as string,
         }));
       } else if (op === 'refresh-pr') {
-        await refreshPr(env, context);
+        extra = { pipeline: await refreshPr(env, context) };
+      } else if (op === 'ci-log') {
+        extra = { ciLog: await ciLog(env, context) };
       } else {
         await mergeStep(env, context, op);
       }
@@ -120,7 +124,7 @@ export async function action(args: ActionFunctionArgs) {
       const view = await repoView({ ...env, project: fresh }, context);
 
       // The title and description sent with this request were not used: the page says so.
-      return Response.json(adopted ? { ...view, adopted } : view);
+      return Response.json({ ...view, ...extra, ...(adopted ? { adopted } : {}) });
     } catch (e) {
       if (e instanceof RepoFlowError) {
         return fail(e);

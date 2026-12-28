@@ -326,6 +326,8 @@ export const en: Record<string, string> = {
   'repo.conflict': 'Your changes conflict with the base in the following files. Fix the files, then finish the merge.',
   'repo.merge.continue': 'Finish merge',
   'repo.merge.abort': 'Cancel merge',
+  'repo.merge.ai': 'Ask RakIT to resolve the conflict',
+  'repo.merge.ai.sent': 'RakIT is trying to resolve the conflict. Check the result, then press "Finish merge".',
   'repo.merging.save': 'Finish or cancel the merge before saving a version.',
   'repo.error.unresolved': 'Conflict markers remain in: {files}',
   'repo.error.conflict': 'Conflicts with the base. Press "Update from base" to resolve it.',
@@ -361,6 +363,32 @@ export const en: Record<string, string> = {
   'repo.error.pr-exists': 'A merge request for this branch already exists on the Git host.',
   'repo.error.no-token': 'The Git host token cannot be read yet. Contact an admin.',
   'repo.error.other': 'Failed: {error}.',
+  'repo.ci.running': 'Pipeline running',
+  'repo.ci.passed': 'Pipeline passed',
+  'repo.ci.failed': 'Pipeline failed',
+  'repo.ci.stopped': 'Pipeline cancelled or skipped',
+  'repo.ci.unknown': 'Pipeline status cannot be read',
+  'repo.ci.failedJobs': 'Failed jobs: {list}',
+  'repo.ci.fix': 'Fix from the CI log',
+  'repo.ci.fix.sent': 'CI log sent to RakIT. When the fix is done, save a version, then send again.',
+  'repo.ci.fix.tierLow': 'The model in use is not strong enough for an automatic fix. Open the log on the Git host.',
+  'repo.learn': 'Get to know the repo',
+  'repo.learn.hint': 'This repo has no .rakit/ files yet. RakIT can study the repo and write them for you to check.',
+  'repo.learn.sent':
+    'RakIT is studying the repo. Check the .rakit/ files, run the app, then send it as the first merge request.',
+  'repo.learn.scaffold': 'Create a .rakit frame',
+  'repo.learn.scaffold.hint':
+    'The model in use is not strong enough to learn the repo by itself. Create a blank frame, then fill it in with help from the chat.',
+  'repo.learn.scaffolded':
+    '.rakit/ frame created. Fill it in with help from the chat, then send it as the first merge request.',
+  'repo.error.no-pr': 'There is no open merge request yet.',
+  'repo.error.ci-not-failed': 'The newest pipeline did not fail. Press Refresh.',
+  'repo.error.ci-no-log': 'The pipeline failed, but there is no job log to read. Open the pipeline on the Git host.',
+  'repo.error.task-busy': 'RakIT is still working on the previous answer. Wait until it finishes, then try again.',
+  'repo.error.task-unavailable': 'The chat is not ready yet. Reload the page, then try again.',
+  'repo.error.task-tier-low': 'The model in use is not strong enough for this task.',
+  'repo.error.task-draft':
+    'The chat box still holds an unsent message or attachment. Send or clear it first, then try again.',
   'repo.unavailable':
     "Git status cannot be read yet: this project's workspace is not running. If you opened another project in another tab, this workspace was stopped first. Reload this page to run it again.",
   'repo.error.not-running':
