@@ -1,5 +1,6 @@
 import { useStore } from '@nanostores/react';
 import { useEffect, useState } from 'react';
+import { PipelineLine } from './RepoAi';
 import { t } from '~/lib/i18n';
 import {
   autoClone,
@@ -16,8 +17,9 @@ import { currentProject } from '~/lib/stores/project';
 import { useSession } from '~/lib/stores/session';
 import { workbenchStore } from '~/lib/stores/workbench';
 
-const BUTTON =
+export const BUTTON =
   'rounded border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-2 py-1 text-sm text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3 disabled:opacity-50';
+
 const FIELD =
   'w-full rounded border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-2 py-1 text-sm text-bolt-elements-textPrimary';
 
@@ -40,6 +42,12 @@ const KNOWN = [
   'not-running',
   'unavailable',
   'nothing',
+  'no-pr',
+  'ci-not-failed',
+  'task-busy',
+  'task-unavailable',
+  'task-tier-low',
+  'task-draft',
 ];
 
 function errorText(r: Extract<RepoOpResult, { ok: false }>, base: string, cloned = false): string {
@@ -48,6 +56,11 @@ function errorText(r: Extract<RepoOpResult, { ok: false }>, base: string, cloned
   // Once a work branch exists, emptying the workspace is not on offer: the runtime's own text names the files.
   if (code === 'not-empty' && cloned) {
     return t('repo.error.other', { error: r.error });
+  }
+
+  // The chat's own block text, already translated.
+  if (code === 'task-blocked') {
+    return r.error;
   }
 
   if (code === 'auth') {
@@ -230,6 +243,7 @@ export function RepoSection() {
           </button>
         </p>
       )}
+      {pr && <PipelineLine held={held} busy={!!busy} run={run} />}
       {git?.initialized && !git.merging && held && (
         <div className="mt-2 flex flex-wrap gap-2">
           {(pr && pr.state !== 'open') || !view.workBranch ? (

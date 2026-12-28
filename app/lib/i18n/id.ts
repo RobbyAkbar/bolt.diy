@@ -364,6 +364,22 @@ export const id: Record<string, string> = {
   'repo.error.pr-exists': 'Permintaan gabung untuk branch ini sudah ada di host Git.',
   'repo.error.no-token': 'Token host Git belum bisa dibaca. Hubungi admin.',
   'repo.error.other': 'Gagal: {error}.',
+  'repo.ci.running': 'Pipeline berjalan',
+  'repo.ci.passed': 'Pipeline lulus',
+  'repo.ci.failed': 'Pipeline gagal',
+  'repo.ci.stopped': 'Pipeline dibatalkan atau dilewati',
+  'repo.ci.unknown': 'Status pipeline tidak terbaca',
+  'repo.ci.failedJobs': 'Job gagal: {list}',
+  'repo.ci.fix': 'Perbaiki dari log CI',
+  'repo.ci.fix.sent': 'Log CI dikirim ke RakIT. Setelah perbaikannya selesai, simpan versi lalu kirim lagi.',
+  'repo.ci.fix.tierLow': 'Model yang dipakai tidak cukup kuat untuk perbaikan otomatis. Buka log di host Git.',
+  'repo.error.no-pr': 'Belum ada permintaan gabung yang terbuka.',
+  'repo.error.ci-not-failed': 'Pipeline terbaru tidak gagal. Tekan Segarkan.',
+  'repo.error.task-busy': 'RakIT masih mengerjakan jawaban sebelumnya. Tunggu selesai, lalu coba lagi.',
+  'repo.error.task-unavailable': 'Percakapan belum siap. Muat ulang halaman, lalu coba lagi.',
+  'repo.error.task-tier-low': 'Model yang dipakai tidak cukup kuat untuk tugas ini.',
+  'repo.error.task-draft':
+    'Masih ada pesan atau lampiran yang belum terkirim di kolom chat. Kirim atau kosongkan dulu, lalu coba lagi.',
   'repo.unavailable':
     'Status Git belum bisa dibaca: workspace proyek ini sedang tidak berjalan. Bila Anda membuka proyek lain di tab lain, workspace ini dihentikan dulu. Muat ulang halaman ini untuk menjalankannya lagi.',
   'repo.error.not-running':

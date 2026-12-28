@@ -361,6 +361,22 @@ export const en: Record<string, string> = {
   'repo.error.pr-exists': 'A merge request for this branch already exists on the Git host.',
   'repo.error.no-token': 'The Git host token cannot be read yet. Contact an admin.',
   'repo.error.other': 'Failed: {error}.',
+  'repo.ci.running': 'Pipeline running',
+  'repo.ci.passed': 'Pipeline passed',
+  'repo.ci.failed': 'Pipeline failed',
+  'repo.ci.stopped': 'Pipeline cancelled or skipped',
+  'repo.ci.unknown': 'Pipeline status cannot be read',
+  'repo.ci.failedJobs': 'Failed jobs: {list}',
+  'repo.ci.fix': 'Fix from the CI log',
+  'repo.ci.fix.sent': 'CI log sent to RakIT. When the fix is done, save a version, then send again.',
+  'repo.ci.fix.tierLow': 'The model in use is not strong enough for an automatic fix. Open the log on the Git host.',
+  'repo.error.no-pr': 'There is no open merge request yet.',
+  'repo.error.ci-not-failed': 'The newest pipeline did not fail. Press Refresh.',
+  'repo.error.task-busy': 'RakIT is still working on the previous answer. Wait until it finishes, then try again.',
+  'repo.error.task-unavailable': 'The chat is not ready yet. Reload the page, then try again.',
+  'repo.error.task-tier-low': 'The model in use is not strong enough for this task.',
+  'repo.error.task-draft':
+    'The chat box still holds an unsent message or attachment. Send or clear it first, then try again.',
   'repo.unavailable':
     "Git status cannot be read yet: this project's workspace is not running. If you opened another project in another tab, this workspace was stopped first. Reload this page to run it again.",
   'repo.error.not-running':
