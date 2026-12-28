@@ -5,7 +5,7 @@ export type Tier = 'A' | 'B' | 'C';
 
 export type AgentTaskResult =
   | { sent: true }
-  | { sent: false; reason: 'tier-low' | 'busy' | 'unavailable' }
+  | { sent: false; reason: 'tier-low' | 'busy' | 'unavailable' | 'draft' }
   | { sent: false; reason: 'blocked'; blockKey: string };
 
 /** Set by useAgentTasks while a chat is mounted. */

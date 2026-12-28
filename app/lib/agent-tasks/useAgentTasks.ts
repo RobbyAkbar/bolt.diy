@@ -8,6 +8,9 @@ interface Options {
   isLoading: boolean;
   tier: Tier | null;
 
+  /** False while the composer holds anything that `send` would send along or clear. */
+  composerEmpty: boolean;
+
   /** Switches the chat mode and the agent, as the mode buttons do. */
   setModes: (chatMode: ChatMode, agentMode: boolean) => void;
   send: (text: string) => void;
@@ -26,6 +29,10 @@ export function useAgentTasks(options: Options) {
     agentTaskRunner.set((text) => {
       if (latest.current.isLoading || held.current !== null) {
         return { sent: false, reason: 'busy' };
+      }
+
+      if (!latest.current.composerEmpty) {
+        return { sent: false, reason: 'draft' };
       }
 
       const blockKey = sendBlock('build');

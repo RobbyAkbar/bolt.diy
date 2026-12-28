@@ -11,15 +11,18 @@ vi.mock('~/lib/stores/project', () => ({ sendBlock: mocks.sendBlock }));
 const { agentTaskRunner, chatTier } = await import('./client');
 const { useAgentTasks } = await import('./useAgentTasks');
 
-type Props = { chatMode: ChatMode; isLoading: boolean };
+type Props = { chatMode: ChatMode; isLoading: boolean; composerEmpty?: boolean; tier?: 'A' | 'B' | 'C' };
 
 function setup(initial: Props) {
   const setModes = vi.fn();
   const send = vi.fn();
 
-  const hook = renderHook((props: Props) => useAgentTasks({ ...props, tier: 'B', setModes, send }), {
-    initialProps: initial,
-  });
+  const hook = renderHook(
+    (props: Props) => useAgentTasks({ composerEmpty: true, tier: 'B', ...props, setModes, send }),
+    {
+      initialProps: initial,
+    },
+  );
 
   const run = (text: string) => {
     let result;
@@ -106,6 +109,22 @@ describe('useAgentTasks', () => {
     rerender({ chatMode: 'build', isLoading: false });
 
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('refuses while the composer holds a draft and never sends that task later', () => {
+    const { rerender, setModes, send, run } = setup({ chatMode: 'discuss', isLoading: false, composerEmpty: false });
+
+    expect(run('x')).toEqual({ sent: false, reason: 'draft' });
+    rerender({ chatMode: 'build', isLoading: false, composerEmpty: true });
+    expect(setModes).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('follows a change of tier', () => {
+    const { rerender } = setup({ chatMode: 'build', isLoading: false });
+
+    rerender({ chatMode: 'build', isLoading: false, tier: 'C' });
+    expect(chatTier.get()).toBe('C');
   });
 
   it('publishes the tier and clears both atoms on unmount', () => {
