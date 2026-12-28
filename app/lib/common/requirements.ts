@@ -87,6 +87,15 @@ export function mergeModelUpdate(current: Requirements | null, proposed: Require
   return { ...proposed, items: [...fromModel, ...kept] };
 }
 
+/** Ids of built or accepted items the model changed or dropped: mergeModelUpdate keeps each exactly as stored. */
+export function lockedItemsKept(current: Requirements | null, proposed: Requirements): string[] {
+  const sent = new Map(proposed.items.map((i) => [i.id, i]));
+
+  return (current?.items ?? [])
+    .filter((was) => ['dibangun', 'diterima'].includes(was.status) && !sameFields(was, sent.get(was.id), ALL_FIELDS))
+    .map((was) => was.id);
+}
+
 function mapStatus(doc: Requirements, from: RequirementStatus, to: RequirementStatus, ids?: string[]) {
   let changed = false;
 

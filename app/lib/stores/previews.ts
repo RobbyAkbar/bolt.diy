@@ -33,6 +33,20 @@ export function applyPreferredPort(
   return applied === preferredPort ? { applied } : { index, applied: preferredPort };
 }
 
+/**
+ * The address to load for a preview. A remote preview link works for a minute after it is minted, so every
+ * navigation asks the runtime for a new one; a runtime that mints none (WebContainer) keeps the stored address.
+ */
+export async function previewLink(
+  runtime: Promise<Pick<Runtime, 'previewUrl'>>,
+  preview: { baseUrl: string; port: number },
+  path = '/',
+) {
+  const url = await runtime.then((rt) => rt.previewUrl?.(preview.port) ?? preview.baseUrl).catch(() => preview.baseUrl);
+
+  return path === '/' ? url : url + path;
+}
+
 // Create a broadcast channel for preview updates
 const PREVIEW_CHANNEL = 'preview-updates';
 

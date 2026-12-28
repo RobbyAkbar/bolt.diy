@@ -1,6 +1,7 @@
 import type { Requirements } from '~/lib/common/requirements';
 
-export function buildRequirementsPrompt(doc: Requirements | undefined, edited: boolean): string {
+/** `interview`: the turn has requirements_update. Any other turn has no way to change the requirements. */
+export function buildRequirementsPrompt(doc: Requirements | undefined, edited: boolean, interview = false): string {
   if (!doc && !edited) {
     return '';
   }
@@ -21,6 +22,12 @@ export function buildRequirementsPrompt(doc: Requirements | undefined, edited: b
   }
 
   lines.push('Never create or edit .rakit/requirements.json yourself; RakIT updates it.');
+
+  if (!interview) {
+    lines.push(
+      'You have no tool that changes these requirements in this mode. When the user asks to add, change or remove one, never say or report that it was done: tell them to edit it in the Requirements panel or to switch to Wawancara mode, and if that was all they asked, close the task as blocked, not complete.',
+    );
+  }
 
   lines.push('</project_requirements>');
 

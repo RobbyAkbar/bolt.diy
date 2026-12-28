@@ -170,6 +170,18 @@ function getStreamErrorType(error: unknown, fallback: string) {
   return className && /^[a-zA-Z][a-zA-Z0-9_]{0,60}$/.test(className) ? className : fallback;
 }
 
+/**
+ * For an admin testing a provider they configured themselves: the provider's HTTP status and its own short
+ * message, which toSafeStreamErrorMessage withholds from ordinary users. `secret` (the stored key) is masked.
+ */
+export function toAdminProviderErrorDetail(error: unknown, secret?: string): string {
+  const status = getStreamErrorStatus(error);
+  const message = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim();
+  const text = (secret ? message.replaceAll(secret, '***') : message).slice(0, 300);
+
+  return [status === undefined ? '' : `HTTP ${status}`, text].filter(Boolean).join(': ');
+}
+
 /** Converts a streaming provider error to a client-safe hint without forwarding diagnostics. */
 export function toSafeStreamErrorMessage(error: unknown): string {
   if (InvalidToolInputError.isInstance(error) && error.toolName === 'agent_plan') {

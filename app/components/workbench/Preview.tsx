@@ -8,7 +8,7 @@ import { ScreenshotSelector } from './ScreenshotSelector';
 import { IconButton } from '~/components/ui/IconButton';
 import { ExpoQrModal } from '~/components/workbench/ExpoQrModal';
 import { runtime } from '~/lib/runtime-adapter';
-import { applyPreferredPort } from '~/lib/stores/previews';
+import { applyPreferredPort, previewLink } from '~/lib/stores/previews';
 import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
 import { workbenchStore } from '~/lib/stores/workbench';
 
@@ -70,6 +70,9 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
   const activePreview = previews[activePreviewIndex];
   const [displayPath, setDisplayPath] = useState('/');
   const [iframeUrl, setIframeUrl] = useState<string | undefined>();
+
+  // The path last sent to the frame, so Reload returns to it.
+  const framePath = useRef('/');
   const [isIframeLoading, setIsIframeLoading] = useState(false);
 
   useEffect(() => setIsIframeLoading(!!iframeUrl), [iframeUrl]);
@@ -113,16 +116,13 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
       return undefined;
     }
 
-    const { baseUrl, port } = activePreview;
     setDisplayPath('/');
+    framePath.current = '/';
 
     let current = true;
 
-    // A remote preview link works for a minute after it is minted, and this pane may open much later: ask for a new one.
-    runtime
-      .then((rt) => rt.previewUrl?.(port) ?? baseUrl)
-      .catch(() => baseUrl)
-      .then((url) => current && setIframeUrl(url));
+    // This pane may open long after the port did, when the link from that moment no longer works.
+    previewLink(runtime, activePreview).then((url) => current && setIframeUrl(url));
 
     return () => {
       current = false;
@@ -156,9 +156,19 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
     }
   }, [previews, preferredPort]);
 
-  const reloadPreview = () => {
-    if (iframeRef.current) {
-      iframeRef.current.src = iframeRef.current.src;
+  const reloadPreview = async () => {
+    const frame = iframeRef.current;
+
+    if (frame && activePreview) {
+      frame.src = await previewLink(runtime, activePreview, framePath.current);
+    }
+  };
+
+  // Opened at once, because a window opened after the wait would be blocked as a popup; then sent to a new link.
+  const openPreviewWindow = (features?: string) => {
+    if (activePreview) {
+      const opened = window.open('', '_blank', features);
+      void previewLink(runtime, activePreview).then((url) => opened?.location.replace(url));
     }
   };
 
@@ -585,16 +595,12 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
         }
       } else {
         // Remote runtime previews are ordinary HTTPS sites.
-        window.open(activePreview.baseUrl, '_blank', `width=${size.width},height=${size.height}`);
+        openPreviewWindow(`width=${size.width},height=${size.height}`);
       }
     }
   };
 
-  const openInNewTab = () => {
-    if (activePreview?.baseUrl) {
-      window.open(activePreview?.baseUrl, '_blank');
-    }
-  };
+  const openInNewTab = () => openPreviewWindow();
 
   // Function to get the correct frame padding based on orientation
   const getFramePadding = useCallback(() => {
@@ -906,8 +912,8 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
                   targetPath = '/' + targetPath;
                 }
 
-                const fullUrl = activePreview.baseUrl + targetPath;
-                setIframeUrl(fullUrl);
+                framePath.current = targetPath;
+                void previewLink(runtime, activePreview, targetPath).then(setIframeUrl);
                 setDisplayPath(targetPath);
 
                 if (inputRef.current) {
