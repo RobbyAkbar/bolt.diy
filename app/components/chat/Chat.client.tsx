@@ -9,6 +9,8 @@ import { toast } from 'react-toastify';
 import { BaseChat } from './BaseChat';
 import { shouldContinueAfterToolResults } from './toolActivity';
 import type { ElementInfo } from '~/components/workbench/Inspector';
+import { tierOf } from '~/lib/agent-tasks/client';
+import { useAgentTasks } from '~/lib/agent-tasks/useAgentTasks';
 import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/apiKeys';
 import { removeSecureCookie, setSecureCookie } from '~/lib/api/secure-cookies';
 import type { ChatMode } from '~/lib/common/chat-mode';
@@ -1318,15 +1320,31 @@ export const ChatImpl = memo(
       saveSelection(newProvider.name, model);
     };
 
+    const setModes = (mode: ChatMode, agent: boolean) => {
+      setChatMode(mode);
+      setAgentMode(agent);
+      setSecureCookie('agentMode', String(agent), { expires: 30 });
+    };
+
     useRequirementsCard({
       chatMode,
       isLoading,
       textareaRef,
-      setModes: (mode, agent) => {
-        setChatMode(mode);
-        setAgentMode(agent);
-        setSecureCookie('agentMode', String(agent), { expires: 30 });
-      },
+      setModes,
+      send: (text) => void sendMessage({} as React.UIEvent, text),
+    });
+
+    useAgentTasks({
+      chatMode,
+      isLoading,
+      tier: tierOf(llmPolicy, { provider: provider.name, model }),
+      composerEmpty:
+        !input.trim() &&
+        uploadedFiles.length === 0 &&
+        imageDataList.length === 0 &&
+        !selectedElement &&
+        terminalContexts.length === 0,
+      setModes,
       send: (text) => void sendMessage({} as React.UIEvent, text),
     });
 

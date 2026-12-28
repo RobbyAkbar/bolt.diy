@@ -2,13 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   autoClone,
   cloneReplacing,
+  fetchCiLog,
   freshSendBlock,
   loadRepo,
+  pipelineState,
   publishRepo,
   repoOp,
   repoState,
+  taskResult,
   type RepoView,
 } from './client';
+import { t } from '~/lib/i18n';
 import { runtimeKind } from '~/lib/runtime-adapter/choice';
 import { savePoints } from '~/lib/savepoints/client';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
@@ -24,6 +28,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
   repoState.set(null);
+  pipelineState.set(null);
   savePoints.set(null);
   runtimeKind.set('remote');
   currentProject.set({ id: 'p1', held: true } as unknown as OpenProject);
@@ -246,5 +251,79 @@ describe('repo client', () => {
     settle(new Response(JSON.stringify(view)));
     expect(await pending).toEqual({ ok: true });
     expect(repoState.get()).toBeNull();
+  });
+
+  describe('pipeline and CI log', () => {
+    const pipeline = { state: 'failed', url: 'https://git.corp/p/9', failedJobs: ['test'] };
+    const ciLog = { jobs: [{ name: 'test', stage: 'test', tail: 'boom' }], error: null };
+    const answer = (body: unknown) => fetchMock.mockImplementation(() => json(body));
+
+    it('refresh-pr keeps the pipeline for the project, out of the view; other ops keep it, a send drops it', async () => {
+      answer({ ...view, pipeline });
+      await repoOp('refresh-pr');
+      expect(repoState.get()).toEqual(view);
+      expect(pipelineState.get()).toEqual({ projectId: 'p1', pipeline });
+
+      answer(view);
+      await repoOp('sync');
+      expect(pipelineState.get()).toEqual({ projectId: 'p1', pipeline });
+      await publishRepo('T', 'D');
+      expect(pipelineState.get()).toBeNull();
+    });
+
+    it('another project drops it, and its open request is read again on return', async () => {
+      const open = { ...view, pr: { id: '7', url: 'u', state: 'open' } };
+      const posts = () => fetchMock.mock.calls.filter((c) => c[1]?.method === 'POST');
+      fetchMock.mockImplementation((url: string, init: RequestInit) =>
+        url.includes('/git?') ? json({ commits: [] }) : json(init.method === 'POST' ? { ...open, pipeline } : open),
+      );
+      currentProject.set({ id: 'ci1', held: false } as unknown as OpenProject);
+      await loadRepo();
+      await vi.waitFor(() => expect(pipelineState.get()).toEqual({ projectId: 'ci1', pipeline }));
+
+      currentProject.set({ id: 'ci2', held: false } as unknown as OpenProject);
+      fetchMock.mockReturnValueOnce(json(view));
+      await loadRepo();
+      expect(pipelineState.get()).toBeNull();
+
+      currentProject.set({ id: 'ci1', held: false } as unknown as OpenProject);
+      await loadRepo();
+      await vi.waitFor(() => expect(posts()).toHaveLength(2));
+      await vi.waitFor(() => expect(pipelineState.get()).toEqual({ projectId: 'ci1', pipeline }));
+    });
+
+    it('fetchCiLog returns the log, which stays out of the view', async () => {
+      answer({ ...view, ciLog });
+      expect(await fetchCiLog()).toEqual({ ok: true, log: ciLog });
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ op: 'ci-log' });
+      expect(repoState.get()).toEqual(view);
+    });
+
+    it('fetchCiLog passes a refusal on', async () => {
+      answer(view);
+      fetchMock.mockReturnValueOnce(json({ error: 'The newest pipeline did not fail', code: 'ci-not-failed' }, 409));
+      expect(await fetchCiLog()).toMatchObject({ ok: false, code: 'ci-not-failed' });
+    });
+
+    it('fetchCiLog gives no log once another project is open', async () => {
+      let settle!: (r: Response) => void;
+      fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => (settle = resolve)));
+
+      const pending = fetchCiLog();
+      currentProject.set({ id: 'p2', held: true } as unknown as OpenProject);
+      settle(new Response(JSON.stringify({ ...view, ciLog })));
+      expect(await pending).toMatchObject({ ok: false, code: 'other' });
+    });
+
+    it('taskResult turns an agent task into an op result', () => {
+      expect(taskResult({ sent: true })).toEqual({ ok: true });
+      expect(taskResult({ sent: false, reason: 'blocked', blockKey: 'project.readonly.send' })).toEqual({
+        ok: false,
+        code: 'task-blocked',
+        error: t('project.readonly.send'),
+        extra: {},
+      });
+      expect(taskResult({ sent: false, reason: 'draft' })).toMatchObject({ ok: false, code: 'task-draft' });
+    });
   });
 });
