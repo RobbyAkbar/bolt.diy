@@ -11,6 +11,7 @@ import {
   runtimeKind,
   setRuntimeChoice,
 } from '~/lib/runtime-adapter/choice';
+import { currentProject } from '~/lib/stores/project';
 import { useSession } from '~/lib/stores/session';
 
 /** Switches the current project (or the next new chat) between WebContainer and the Remote Linux runtime. */
@@ -20,6 +21,7 @@ export function RuntimeToggle() {
   const missing = useStore(remoteRuntimeMissing);
   const blocked = useStore(runtimeBlocked);
   const { me } = useSession();
+  const repoProject = !!useStore(currentProject)?.repoPath;
 
   useEffect(() => {
     void checkRemoteRuntime();
@@ -62,6 +64,11 @@ export function RuntimeToggle() {
   }
 
   const remote = kind === 'remote';
+
+  // A repository project's code exists only in its sandbox: there is no WebContainer to switch to.
+  if (remote && repoProject) {
+    return null;
+  }
 
   const switchRuntime = async () => {
     const chatUrlId = /^\/chat\/([^/]+)/.exec(window.location.pathname)?.[1];
