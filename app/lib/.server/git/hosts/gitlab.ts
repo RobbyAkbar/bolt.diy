@@ -54,16 +54,27 @@ const toPullRequest = (m: GlMergeRequest): HostPullRequest => ({
   title: m.title,
 });
 
+/** Host text without terminal escapes and control characters; line breaks stay. */
+const plain = (text: string) =>
+  text
+    .replace(/\r\n?/g, '\n')
+    .replace(/\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)/g, '')
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/[\x00-\x08\x0b-\x1f]/g, '')
+
+    // a section marker takes its line break with it, or it would leave an empty line behind
+    .replace(/section_(start|end):\d+:\S*\n?/g, '');
+
 export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fetch): GitHostClient {
   const root = baseUrl.replace(/\/+$/, '');
   const project = (path: string) => `/projects/${encodeURIComponent(path)}`;
 
   // Messages carry the HTTP status only: never the token, never the response body.
-  async function send(path: string, init: RequestInit = {}): Promise<Response> {
+  async function send(path: string, init: RequestInit = {}, api = '/api/v4'): Promise<Response> {
     let res: Response;
 
     try {
-      res = await doFetch(`${root}/api/v4${path}`, {
+      res = await doFetch(`${root}${api}${path}`, {
         ...init,
         headers: { 'PRIVATE-TOKEN': token, ...init.headers },
         redirect: 'manual',
@@ -134,6 +145,36 @@ export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fet
     }
 
     return new Blob(chunks).slice(-MAX_LOG_BYTES).text();
+  }
+
+  /**
+   * The messages of a pipeline that never got jobs (an invalid CI file). GitLab leaves `yaml_errors` empty in REST,
+   * so they are read from GraphQL. Null on any failure: the status is worth more than its explanation.
+   */
+  async function configErrors(path: string, pipelineId: number): Promise<string | null> {
+    type Answer = { data?: { project?: { pipeline?: { errorMessages?: { nodes?: Array<{ content?: unknown }> } } } } };
+
+    try {
+      const res = await send(
+        '/graphql',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            query:
+              'query($path: ID!, $id: CiPipelineID!) { project(fullPath: $path) { pipeline(id: $id) { errorMessages { nodes { content } } } } }',
+            variables: { path, id: `gid://gitlab/Ci::Pipeline/${pipelineId}` },
+          }),
+        },
+        '/api',
+      );
+
+      const nodes = res.ok ? (await json<Answer>(res)).data?.project?.pipeline?.errorMessages?.nodes : undefined;
+
+      return (nodes ?? []).flatMap((n) => (typeof n.content === 'string' && n.content ? [n.content] : [])).join('\n');
+    } catch {
+      return null;
+    }
   }
 
   return {
@@ -263,6 +304,9 @@ export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fet
         jobs = await json<GlJob[]>(await request(url, undefined, false));
       }
 
+      // An invalid CI file fails the pipeline before any job exists.
+      const error = head.yaml_errors || (state === 'failed' && !jobs.length ? await configErrors(path, head.id) : null);
+
       return {
         id: String(head.id),
         url: head.web_url,
@@ -270,7 +314,7 @@ export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fet
         failedJobs: jobs
           .filter((j) => !j.allow_failure)
           .map((j) => ({ id: String(j.id), name: j.name, stage: j.stage })),
-        error: head.yaml_errors?.slice(0, 2000) || null,
+        error: (error && plain(error).slice(0, 2000)) || null,
       };
     },
 
@@ -281,14 +325,7 @@ export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fet
         return null;
       }
 
-      // a section marker takes its line break with it, or it would leave an empty line behind
-      const lines = (await tail(res))
-        .replace(/\r\n?/g, '\n')
-        .replace(/\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)/g, '')
-        .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
-        .replace(/[\x00-\x08\x0b-\x1f]/g, '')
-        .replace(/section_(start|end):\d+:\S*\n?/g, '')
-        .split('\n');
+      const lines = plain(await tail(res)).split('\n');
 
       while (lines.at(-1) === '') {
         lines.pop();
