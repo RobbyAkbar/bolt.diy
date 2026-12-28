@@ -202,7 +202,7 @@ the file invalid: the command stops with exit code 2 and one line naming the lin
 | `RAKIT_EGRESS_INTERNET` | no | `on`, `off`, `proxy:http(s)://host:port` | `on` |
 | `RAKIT_NPM_REGISTRY` | no | `http(s)://` URL without spaces, for example `https://npm.corp.example` | empty |
 | `RAKIT_PIP_INDEX_URL` | no | same | empty |
-| `RAKIT_NUGET_SOURCE` | no | same | empty |
+| `RAKIT_NUGET_SOURCE` | no | same, without `@` (no user name or password; write an `@` in the path as `%40`) | empty |
 | `RAKIT_MAVEN_MIRROR` | no | same | empty |
 | `RAKIT_DOCKER_MIRROR` | no | same | empty |
 | `RAKIT_CA_FILE` | no | absolute path of one PEM **certificate** file (no private key) | empty |

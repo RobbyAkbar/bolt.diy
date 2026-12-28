@@ -93,6 +93,17 @@ describe('rakit_config', () => {
     expect(r.stderr).toContain(mentions);
   });
 
+  it.each(['https://u:s3cret@nuget.corp.example/v3', 'https://u:pa/s3cret@nuget.corp.example/v3'])(
+    'refuses user info in the NuGet source without printing it: %s',
+    (url) => {
+      const r = cfgRun(with3(`RAKIT_NUGET_SOURCE=${url}`));
+      expect(r.status).toBe(2);
+      expect(r.stdout).toBe('');
+      expect(r.stderr).toContain('RAKIT_NUGET_SOURCE must not contain a user name or password');
+      expect(r.stderr).not.toContain('s3cret');
+    },
+  );
+
   it('fails when it cannot make the egress draft, instead of checking nothing', () => {
     const r = cfgRun(with3('RAKIT_EGRESS_INTERNET=off'), { env: { TMPDIR: '/nonexistent-rakit-test-tmp' } });
 

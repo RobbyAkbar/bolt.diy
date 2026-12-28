@@ -127,8 +127,23 @@ All five mirror keys and `RAKIT_CA_FILE` are in [INSTALL.md](INSTALL.md); change
 - `RAKIT_NPM_REGISTRY` and `RAKIT_PIP_INDEX_URL` are handed to sandboxes and deployed apps as the variables npm and pip
   read.
 - `RAKIT_NUGET_SOURCE` and `RAKIT_MAVEN_MIRROR` are written into the sandbox image (`bolt-sandbox:site`) at install.
+  With `RAKIT_NUGET_SOURCE` set, NuGet restores in sandboxes use that image's configuration instead of the project's
+  `nuget.config`, and deploy builds get the URL as the `NUGET_SOURCE` build argument.
 - `RAKIT_DOCKER_MIRROR` becomes `registry-mirrors` of the two rootless Docker daemons.
 - `RAKIT_CA_FILE` is also added to the sandbox image's trust store.
+
+**Packaged .NET feed.** A package built with the `dotnet` toolchain carries an offline NuGet feed: in the sandbox
+image and in the image `rakit-feed-dotnet:<version>` of the deploy daemon. It is used only with
+`RAKIT_EGRESS_INTERNET=off`. Sandboxes then restore from the feed, the dependency check of the quality gates reports
+"skipped", and deploy builds of Dockerfiles that declare `PACKAGE_FEED_IMAGE` get the feed image. A client mirror
+(`RAKIT_NUGET_SOURCE`) wins over the feed. A package that is not in the feed cannot be restored without internet or a
+mirror. `rakit verify` checks the feed in the sandbox image and the feed image.
+
+**Existing sandboxes keep their old settings.** A sandbox container gets these variables when it is created; stopping
+and opening it again does not change them. The runtime removes a container only together with its files, after it has
+been stopped for 30 days (and the app no longer keeps the chat). To apply a change sooner, remove the container and not
+its volume: `docker -H unix://<sandbox socket> rm -f bolt-sb-<id>`. The next open creates it again with the current
+settings; `/home/project` stays, anything installed elsewhere in the container is lost.
 
 **Limits for deployed apps (offline deploy).** The package carries the images a deploy needs: the edge, the managed
 databases (`postgres:16-alpine`, `mariadb:11`, `mcr.microsoft.com/mssql/server:2022-latest`) and the base images of

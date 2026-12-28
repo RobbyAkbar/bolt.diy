@@ -57,12 +57,24 @@ rakit_verify() (
   step "caddy routes" caddy_routes
 
   check_image() {
-    local ci=$host/check-image.sh tc
+    local ci=$host/check-image.sh tc feed
     [ -f "$ci" ] || ci=$host/../image/check-image.sh
     tc=$(cat "$cur/TOOLCHAINS" 2>/dev/null) || { echo "FAIL no $cur/TOOLCHAINS"; return 1; }
-    env DOCKER_HOST="unix://$sock" sh "$ci" bolt-sandbox:site "$tc"
+    feed=$(_feed_version "$cur") || { echo "FAIL $cur/FEEDS has no valid 'dotnet <version>' line"; return 1; }
+    env DOCKER_HOST="unix://$sock" sh "$ci" bolt-sandbox:site "$tc" ${feed:+"$feed"}
   }
   step "sandbox image" check_image
+
+  # Deploy builds copy their packages from this image, so it must be in the deploy daemon.
+  feed_image() {
+    local v dsock
+    v=$(_feed_version "$cur") || { echo "FAIL $cur/FEEDS has no valid 'dotnet <version>' line"; return 1; }
+    dsock=$(_hostenv "$hostenv/bolt-deploy.env" RUNTIME_DOCKER_SOCKET_HOST)
+    env DOCKER_HOST="unix://$dsock" docker image inspect "rakit-feed-dotnet:$v" >/dev/null 2>&1 ||
+      { echo "FAIL feed dotnet $v (no image rakit-feed-dotnet:$v in the deploy daemon)"; return 1; }
+    echo "PASS feed dotnet $v"
+  }
+  [ ! -e "$cur/FEEDS" ] || step "package feed" feed_image
 
   # Expected services come from the host's own compose (`config --services` honours COMPOSE_PROFILES from compose.env, so
   # dex is expected only with RAKIT_IDP=dex). `ps -a` also lists exited containers; a service with no container is missing.
