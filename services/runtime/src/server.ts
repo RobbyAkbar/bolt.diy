@@ -391,18 +391,20 @@ export function createServer(
   const withoutCookieDomain = (setCookie: string[] | undefined) =>
     setCookie?.map((cookie) => cookie.replace(/;\s*domain=[^;]*/gi, ''));
 
-  // Frameworks forbid framing by default, but the preview is a frame in the RakIT page. Only that page may frame it.
+  // Frameworks forbid framing by default, but the preview is a frame in the RakIT page. An app that restricts framing
+  // stays restricted: to itself and that page, since other previews and deployed apps are same-site and get the cookie.
   const allowFraming = (headers: http.IncomingHttpHeaders) => {
-    delete headers['x-frame-options'];
+    const policy = `frame-ancestors 'self' ${options.allowedOrigins.join(' ')}`;
+    const csp = String(headers['content-security-policy'] ?? '');
+    const rewritten = csp.replace(/frame-ancestors[^;,]*/gi, policy);
 
-    const csp = headers['content-security-policy'];
-
-    if (csp) {
-      headers['content-security-policy'] = String(csp).replace(
-        /frame-ancestors[^;,]*/gi,
-        `frame-ancestors ${options.allowedOrigins.join(' ')}`,
-      );
+    if (rewritten !== csp) {
+      headers['content-security-policy'] = rewritten;
+    } else if (headers['x-frame-options'] !== undefined) {
+      headers['content-security-policy'] = csp ? `${csp}, ${policy}` : policy;
     }
+
+    delete headers['x-frame-options'];
   };
 
   async function handlePreview(
