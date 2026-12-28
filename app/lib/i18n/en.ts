@@ -326,6 +326,8 @@ export const en: Record<string, string> = {
   'repo.conflict': 'Your changes conflict with the base in the following files. Fix the files, then finish the merge.',
   'repo.merge.continue': 'Finish merge',
   'repo.merge.abort': 'Cancel merge',
+  'repo.merge.ai': 'Ask RakIT to resolve the conflict',
+  'repo.merge.ai.sent': 'RakIT is trying to resolve the conflict. Check the result, then press "Finish merge".',
   'repo.merging.save': 'Finish or cancel the merge before saving a version.',
   'repo.error.unresolved': 'Conflict markers remain in: {files}',
   'repo.error.conflict': 'Conflicts with the base. Press "Update from base" to resolve it.',

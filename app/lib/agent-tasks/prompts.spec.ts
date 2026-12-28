@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ciFixPrompt, DATA_NOTE, fenced } from './prompts';
+import { ciFixPrompt, conflictPrompt, DATA_NOTE, fenced } from './prompts';
 
 describe('fenced', () => {
   it('uses a fence longer than the longest backtick run', () => {
@@ -36,5 +36,24 @@ describe('ciFixPrompt', () => {
     const text = ciFixPrompt({ jobs: [], error: 'bad yaml' });
     expect(text).toContain('Pesan dari host Git');
     expect(text).toContain('```\nbad yaml\n```');
+  });
+});
+
+describe('conflictPrompt', () => {
+  const text = conflictPrompt(['src/a.ts', 'src/b.ts'], 'main');
+
+  it('fences the base branch and the files after the data note, and forbids git', () => {
+    expect(text).toContain(`${DATA_NOTE}\n\n\`\`\`\nBranch induk: main\nsrc/a.ts\nsrc/b.ts\n\`\`\``);
+    expect(text).toContain('Jangan jalankan perintah git');
+  });
+
+  it('keeps the base and file names out of the prose', () => {
+    const prose = conflictPrompt(['src/a.ts'], 'release/9').replace(/^(`{3,})\n[\s\S]*?\n\1$/gm, '');
+    expect(prose).not.toContain('release/9');
+    expect(prose).not.toContain('src/a.ts');
+  });
+
+  it('outgrows the backticks in a file name', () => {
+    expect(conflictPrompt(['a```b.ts'], 'main')).toContain('````\nBranch induk: main\na```b.ts\n````');
   });
 });

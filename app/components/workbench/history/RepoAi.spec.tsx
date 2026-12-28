@@ -1,10 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PipelineLine, type Run } from './RepoAi';
+import { PipelineLine, ResolveWithAi, type Run } from './RepoAi';
 import { RepoSection } from './RepoSection';
 import { chatTier } from '~/lib/agent-tasks/client';
 import { t } from '~/lib/i18n';
-import { pipelineState, repoState, type PipelineView, type RepoView } from '~/lib/repo/client';
+import { pipelineState, repoState, type PipelineView, type RepoOpResult, type RepoView } from '~/lib/repo/client';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
 import { sessionStore, type Me } from '~/lib/stores/session';
 
@@ -101,5 +101,39 @@ describe('PipelineLine', () => {
     render(<RepoSection />);
     fireEvent.click(screen.getByRole('button', { name: t('repo.ci.fix') }));
     expect((await screen.findByRole('alert')).textContent).toBe(t('project.readonly.send'));
+  });
+});
+
+describe('ResolveWithAi', () => {
+  const show = () => render(<ResolveWithAi files={['src/a.ts', 'src/b.ts']} base="main" busy={false} run={run} />);
+  const click = () => fireEvent.click(screen.getByRole('button', { name: t('repo.merge.ai') }));
+
+  it('tier B: the button hands the conflicted files to the agent', async () => {
+    chatTier.set('B');
+    show();
+    click();
+    await waitFor(() => expect(mocks.task).toHaveBeenCalledWith(expect.stringContaining('src/a.ts\nsrc/b.ts'), 'B'));
+    expect(run).toHaveBeenCalledWith('merge-ai', expect.any(Function), { save: true, done: t('repo.merge.ai.sent') });
+  });
+
+  it('a model below tier B: nothing', () => {
+    chatTier.set('C');
+    expect(show().container).toBeEmptyDOMElement();
+  });
+
+  it('a busy chat comes back as task-busy', async () => {
+    mocks.task.mockReturnValue({ sent: false, reason: 'busy' });
+
+    let result: Promise<RepoOpResult> | undefined;
+    render(
+      <ResolveWithAi
+        files={['a.ts']}
+        base="main"
+        busy={false}
+        run={async (_name, action) => (await (result = action())).ok}
+      />,
+    );
+    click();
+    await expect(result).resolves.toMatchObject({ ok: false, code: 'task-busy' });
   });
 });

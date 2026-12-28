@@ -330,6 +330,9 @@ export const id: Record<string, string> = {
     'Perubahan Anda bertabrakan dengan induk di berkas berikut. Perbaiki berkasnya, lalu selesaikan penggabungan.',
   'repo.merge.continue': 'Selesaikan penggabungan',
   'repo.merge.abort': 'Batalkan penggabungan',
+  'repo.merge.ai': 'Minta RakIT menyelesaikan konflik',
+  'repo.merge.ai.sent':
+    'RakIT sedang mencoba menyelesaikan konflik. Periksa hasilnya, lalu tekan "Selesaikan penggabungan".',
   'repo.merging.save': 'Selesaikan atau batalkan penggabungan dulu sebelum menyimpan versi.',
   'repo.error.unresolved': 'Masih ada tanda konflik di: {files}',
   'repo.error.conflict': 'Bertabrakan dengan induk. Tekan "Perbarui dari induk" untuk menyelesaikannya.',

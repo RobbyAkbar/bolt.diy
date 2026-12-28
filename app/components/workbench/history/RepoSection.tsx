@@ -1,6 +1,6 @@
 import { useStore } from '@nanostores/react';
 import { useEffect, useState } from 'react';
-import { PipelineLine } from './RepoAi';
+import { PipelineLine, ResolveWithAi } from './RepoAi';
 import { t } from '~/lib/i18n';
 import {
   autoClone,
@@ -229,6 +229,7 @@ export function RepoSection() {
               <button className={BUTTON} disabled={!!busy} onClick={() => op('merge-abort', { tree: true })}>
                 {t('repo.merge.abort')}
               </button>
+              <ResolveWithAi files={git.conflicts} base={view.baseBranch ?? ''} busy={!!busy} run={run} />
             </div>
           )}
         </div>

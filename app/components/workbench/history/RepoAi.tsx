@@ -1,7 +1,7 @@
 import { useStore } from '@nanostores/react';
 import { BUTTON } from './RepoSection';
 import { chatTier, runAgentTask, tierAllows } from '~/lib/agent-tasks/client';
-import { ciFixPrompt } from '~/lib/agent-tasks/prompts';
+import { ciFixPrompt, conflictPrompt } from '~/lib/agent-tasks/prompts';
 import { t } from '~/lib/i18n';
 import { fetchCiLog, pipelineState, taskResult, type RepoOpResult } from '~/lib/repo/client';
 import { currentProject } from '~/lib/stores/project';
@@ -60,5 +60,25 @@ export function PipelineLine({ held, busy, run }: { held: boolean; busy: boolean
         </>
       )}
     </div>
+  );
+}
+
+export function ResolveWithAi({ files, base, busy, run }: { files: string[]; base: string; busy: boolean; run: Run }) {
+  const tier = useStore(chatTier);
+
+  if (!tierAllows(tier, 'B')) {
+    return null;
+  }
+
+  const resolve = () =>
+    run('merge-ai', async () => taskResult(runAgentTask(conflictPrompt(files, base), 'B')), {
+      save: true,
+      done: t('repo.merge.ai.sent'),
+    });
+
+  return (
+    <button type="button" className={BUTTON} disabled={busy} onClick={resolve}>
+      {t('repo.merge.ai')}
+    </button>
   );
 }
