@@ -180,7 +180,7 @@ describe('RepoSection', () => {
     expect(text.textContent).toContain('config/.env');
 
     // Never sent: every commit of the branch may go.
-    expect(text.textContent).toContain('git reset --soft origin/main`');
+    expect(text.textContent).toContain('git reset --soft $(git merge-base HEAD origin/main)`');
   });
 
   it('a secrets failure on a branch that was sent resets to what the server found on the host, not to the base', async () => {
@@ -192,7 +192,9 @@ describe('RepoSection', () => {
     });
     render(<RepoSection />);
     fireEvent.click(screen.getByText(t('repo.sync')));
-    expect((await screen.findByRole('alert')).textContent).toContain('git reset --soft origin/rakit/app/1`');
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'git reset --soft $(git merge-base HEAD origin/rakit/app/1)`',
+    );
   });
 
   it('a refused send reloads the file tree: the host branch may have been merged into the workspace', async () => {

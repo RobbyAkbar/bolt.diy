@@ -297,8 +297,9 @@ async function takeHostBranch(
 }
 
 /**
- * Where the commits that were never sent begin, for the hint after a secrets refusal: the host's copy of the work
- * branch (fetched now, so the name exists in the workspace), or the base when the branch was never sent.
+ * What the hint after a secrets refusal measures the unsent commits against: the host's copy of the work branch
+ * (fetched now, so the name exists in the workspace), or the base when the branch was never sent. The hint resets to
+ * the common ancestor with it, never to its head: the host may hold commits the workspace has not merged.
  */
 async function unsentFrom(env: ProjectEnv, context: UsageContext, remote: Remote, branch: string, base: string) {
   return git(env, context, { op: 'fetch', remote, base: branch }).then(

@@ -60,7 +60,7 @@ function errorText(r: Extract<RepoOpResult, { ok: false }>, base: string, cloned
       count: files.length,
       list: [...new Set(files)].slice(0, 3).join(', '),
 
-      // Where the unsent commits begin, as the server found it on the host: resetting further back would rewrite what was sent.
+      // The host's copy of the branch if it has one, else the base. The hint resets to the common ancestor with it: further back would rewrite what was sent, further forward would drop commits made on the host.
       ref: typeof extra.resetRef === 'string' ? extra.resetRef : `origin/${base}`,
     });
   }

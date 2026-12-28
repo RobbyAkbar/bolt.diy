@@ -323,7 +323,7 @@ export const id: Record<string, string> = {
   'repo.error.unresolved': 'Masih ada tanda konflik di: {files}',
   'repo.error.conflict': 'Bertabrakan dengan induk. Tekan "Perbarui dari induk" untuk menyelesaikannya.',
   'repo.error.secrets':
-    'Kiriman dibatalkan: ditemukan rahasia di {count} tempat ({list}). Ganti rahasia itu, lalu hapus dari riwayat branch ini (developer: `git reset --soft {ref}` di terminal, lalu simpan versi) sebelum mengirim lagi.',
+    'Kiriman dibatalkan: ditemukan rahasia di {count} tempat ({list}). Ganti rahasia itu, lalu hapus dari riwayat branch ini (developer: `git reset --soft $(git merge-base HEAD {ref})` di terminal, lalu simpan versi) sebelum mengirim lagi.',
   'repo.error.no-scanner':
     'Kiriman dibatalkan: pemindai rahasia (gitleaks) tidak ada di image sandbox. Minta admin membangun ulang image sandbox, lalu kirim lagi.',
   'repo.error.host-ahead':
@@ -331,7 +331,7 @@ export const id: Record<string, string> = {
   'repo.error.host-merged':
     'Belum dikirim: branch ini di host Git berisi perubahan yang belum ada di sini, dan sudah digabung ke workspace. Periksa hasilnya (berkas yang Anda hapus bisa muncul lagi), lalu kirim lagi.',
   'repo.chat.webcontainer':
-    'Proyek ini memakai kode dari Git perusahaan dan hanya berjalan di runtime Remote. Pindah ke Remote lewat tombol runtime di bawah kotak pesan, lalu kirim lagi.',
+    'Proyek ini memakai kode dari Git perusahaan dan hanya berjalan di runtime Remote. Pindah ke Remote lewat tombol runtime di bawah kotak pesan, lalu kirim lagi. Bila tombol itu tidak ada, runtime Remote sedang tidak terjangkau: hubungi admin.',
   'repo.error.rejected': 'Host Git menolak kiriman (branch berubah di sana atau dilindungi).',
   'repo.error.auth.user': 'Token pribadi Anda ditolak host Git. Perbarui di halaman Repo.',
   'repo.error.auth.service': 'Token akun layanan ditolak host Git. Hubungi admin.',

@@ -202,14 +202,14 @@ export function sendBlock(chatMode: ChatMode): string | null {
 
   const project = currentProject.get();
 
-  // Any write before the clone would make the repository impossible to clone into the workspace; discussing writes nothing.
-  if (chatMode !== 'discuss' && project?.repoPath && !project.workBranch) {
-    return 'repo.chat.blocked';
-  }
-
   // The code exists only in the sandbox: on WebContainer the model would write into an empty folder that is never sent.
   if (chatMode !== 'discuss' && project?.repoPath && runtimeKind.get() !== 'remote') {
     return 'repo.chat.webcontainer';
+  }
+
+  // Any write before the clone would make the repository impossible to clone into the workspace; discussing writes nothing.
+  if (chatMode !== 'discuss' && project?.repoPath && !project.workBranch) {
+    return 'repo.chat.blocked';
   }
 
   return chatMode !== 'discuss' && project && !holdsLease() ? 'project.readonly.send' : null;
