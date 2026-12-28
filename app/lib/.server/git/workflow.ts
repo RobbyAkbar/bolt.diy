@@ -313,7 +313,7 @@ export async function publish(
   context: UsageContext,
   request: Request,
   input: { title: string; description: string },
-): Promise<{ prUrl: string; created: boolean }> {
+): Promise<{ prUrl: string; created: boolean; adopted?: true }> {
   if (env.user.role !== 'admin' && env.user.role !== 'developer') {
     throw new RepoFlowError(403, 'forbidden', 'Forbidden');
   }
@@ -430,7 +430,7 @@ export async function publish(
       detail: { prId: existing.id, branch, tokenSource: source },
     });
 
-    return { prUrl: existing.url, created: false };
+    return { prUrl: existing.url, created: false, adopted: true };
   }
 }
 

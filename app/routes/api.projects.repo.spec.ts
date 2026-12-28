@@ -22,7 +22,12 @@ vi.mock('~/lib/.server/git/hosts', async (orig) => ({
   }),
 }));
 
-const hostApi = vi.hoisted(() => ({ createPullRequest: vi.fn(), getPullRequest: vi.fn() }));
+const hostApi = vi.hoisted(() => ({
+  createPullRequest: vi.fn(),
+  getPullRequest: vi.fn(),
+  findOpenPullRequest: vi.fn(),
+}));
+
 const runtime = vi.mocked(callRuntime);
 const TOKEN = 'svc-token-000000';
 
@@ -182,6 +187,24 @@ describe('/api/projects/:id/repo — merge steps and sending out', () => {
     const all = JSON.stringify((await kit.db.prepare('SELECT detail FROM audit_log').all()).results);
     expect(all).not.toContain(TOKEN);
     expect(all).not.toContain('Authorization');
+  });
+
+  it('a send that adopts the merge request the host already has marks its answer; an ordinary send does not', async () => {
+    await call('dev-eko', 'POST', repo, { op: 'clone' });
+    hostApi.createPullRequest.mockRejectedValueOnce(new GitHostError('dup', 'conflict'));
+    hostApi.findOpenPullRequest.mockResolvedValueOnce({
+      id: '9',
+      url: 'https://git.corp/mr/9',
+      state: 'open',
+      title: 'lama',
+    });
+
+    const body = (await (await call('dev-eko', 'POST', repo, { op: 'publish', title: 'Fitur' })).json()) as any;
+    expect(body.adopted).toBe(true);
+    expect(body.pr).toEqual({ id: '9', url: 'https://git.corp/mr/9', state: 'open' });
+
+    const again = (await (await call('dev-eko', 'POST', repo, { op: 'publish', title: 'Fitur' })).json()) as any;
+    expect(again.adopted).toBeUndefined();
   });
 
   it('a host failure after the push answers { error, code } with its status, not a 500', async () => {

@@ -78,6 +78,14 @@ describe('repo client', () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ op: 'publish', title: 'T', description: 'D' });
   });
 
+  it("a send that adopted the host's merge request says so; the mark stays out of the stored view", async () => {
+    fetchMock
+      .mockReturnValueOnce(json({ ...view, adopted: true }))
+      .mockReturnValueOnce(json({ op: 'log', commits: [] }));
+    expect(await publishRepo('T', 'D')).toEqual({ ok: true, adopted: true });
+    expect(repoState.get()).toEqual(view);
+  });
+
   it('a 409 with a code resolves a failure that keeps code and extras', async () => {
     const findings = [{ rule: 'r', file: 'a.env', commit: 'abc' }];
     fetchMock.mockReturnValueOnce(json({ error: 'secrets', code: 'secrets', findings }, 409));

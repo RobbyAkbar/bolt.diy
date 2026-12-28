@@ -314,6 +314,8 @@ export const id: Record<string, string> = {
   'repo.publish.title': 'Judul',
   'repo.publish.description': 'Keterangan (opsional)',
   'repo.published': 'Terkirim.',
+  'repo.published.adopted':
+    'Terkirim. Permintaan gabung untuk branch ini sudah ada di host Git, jadi itu yang dipakai; judul dan keterangan yang Anda ketik tidak dipakai.',
   'repo.pr.open': 'Permintaan gabung terbuka',
   'repo.pr.merged': 'Sudah digabung ke induk',
   'repo.pr.closed': 'Permintaan gabung ditutup',

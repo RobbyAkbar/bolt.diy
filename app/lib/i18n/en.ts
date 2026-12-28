@@ -311,6 +311,8 @@ export const en: Record<string, string> = {
   'repo.publish.title': 'Title',
   'repo.publish.description': 'Description (optional)',
   'repo.published': 'Sent.',
+  'repo.published.adopted':
+    'Sent. The Git host already had a merge request for this branch, so that one is used; the title and description you typed were not used.',
   'repo.pr.open': 'Merge request open',
   'repo.pr.merged': 'Already merged into the base',
   'repo.pr.closed': 'Merge request closed',

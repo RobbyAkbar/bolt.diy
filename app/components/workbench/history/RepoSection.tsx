@@ -38,6 +38,7 @@ const KNOWN = [
   'pr-exists',
   'no-token',
   'not-running',
+  'unavailable',
 ];
 
 function errorText(r: Extract<RepoOpResult, { ok: false }>, base: string, cloned = false): string {
@@ -143,7 +144,8 @@ export function RepoSection() {
         workbenchStore.loadTree().catch(() => undefined);
       }
 
-      setNote(opts.done);
+      // The host already had a request for the branch: what was typed into the form went nowhere, so say so.
+      setNote(result.adopted ? t('repo.published.adopted') : opts.done);
 
       return true;
     } catch (e) {
