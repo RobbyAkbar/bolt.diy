@@ -85,6 +85,20 @@ describe('SandboxManager', () => {
     await m.openById('robby', 'sb-robby-1');
     expect([m.evicted('sb-robby-1'), m.evicted('sb-robby-2')]).toEqual([false, true]);
 
+    // Already while the container is going down: a call under way then must not be answered as a plain failure.
+    const provider = fakeProvider();
+    const during: boolean[] = [];
+    const racing = new SandboxManager(provider, config, now);
+    provider.stop.mockImplementationOnce(async () => void during.push(racing.evicted('a1')));
+    await racing.openById('a', 'a1');
+    await racing.openById('a', 'a2');
+    expect(during).toEqual([true]);
+
+    // A stop that fails leaves no mark: the sandbox is still running.
+    provider.stop.mockRejectedValueOnce(new Error('docker down'));
+    await expect(racing.openById('a', 'a1')).rejects.toThrow('docker down');
+    expect(racing.evicted('a2')).toBe(false);
+
     await m.openById('other', 'sb-other-1');
     clock += 31 * MIN;
     await m.sweep();

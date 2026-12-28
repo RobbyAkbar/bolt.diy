@@ -503,6 +503,17 @@ describe('createRemoteRuntime', () => {
 
     expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(1);
     expect(onEvicted).toHaveBeenCalledTimes(1);
+
+    // A dropped events socket (network blip, service restart) does not take it back either.
+    vi.useFakeTimers();
+
+    try {
+      FakeSocket.all[0].close();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('surfaces a full service as RuntimeUnavailableError with its message', async () => {

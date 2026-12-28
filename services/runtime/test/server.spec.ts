@@ -190,6 +190,20 @@ describe('runtime server', () => {
       }
     });
 
+    it('a call that fails because its sandbox was just stopped for the other workspace is answered evicted, not 500', async () => {
+      // Not yet marked at the access check, marked by the time the call fails.
+      manager.evicted.mockReturnValueOnce(false).mockReturnValue(true);
+      vi.mocked(ops.readdir).mockRejectedValueOnce(new Error('container is not running'));
+
+      try {
+        const res = await http('/runtime/sandboxes/sb1/fs/dir?path=.');
+        expect(res.status).toBe(409);
+        expect(((await res.json()) as { code: string }).code).toBe('evicted');
+      } finally {
+        manager.evicted.mockReturnValue(false);
+      }
+    });
+
     it('answers 409, not a server error, for a sandbox that exists but was stopped', async () => {
       manager.info.mockReturnValueOnce({ id: HEX, owner: 'u', chatId: HEX, running: false });
 
