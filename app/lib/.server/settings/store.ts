@@ -130,7 +130,7 @@ export async function putSecret(
 
   await db
     .prepare(
-      'INSERT INTO user_secrets (user_id, name, ciphertext, iv, key_version, key_fp, last4, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, name) DO UPDATE SET ciphertext = excluded.ciphertext, iv = excluded.iv, key_version = excluded.key_version, key_fp = excluded.key_fp, last4 = excluded.last4, updated_at = excluded.updated_at',
+      'INSERT INTO user_secrets (user_id, name, ciphertext, iv, key_version, key_fp, last4, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, name) DO UPDATE SET ciphertext = excluded.ciphertext, iv = excluded.iv, key_version = excluded.key_version, key_fp = excluded.key_fp, last4 = excluded.last4, updated_at = excluded.updated_at, refused_at = NULL',
     )
     .bind(
       userId,

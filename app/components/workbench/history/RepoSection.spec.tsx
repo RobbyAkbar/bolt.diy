@@ -222,7 +222,7 @@ describe('RepoSection', () => {
     expect(mocks.loadTree).toHaveBeenCalled();
   });
 
-  it.each(['no-scanner', 'host-ahead'])('%s has its own words, not the runtime text', async (code) => {
+  it.each(['no-scanner', 'host-ahead', 'nothing'])('%s has its own words, not the runtime text', async (code) => {
     mocks.op.mockResolvedValue({ ok: false, code, error: 'raw runtime text', extra: {} });
     render(<RepoSection />);
     fireEvent.click(screen.getByText(t('repo.sync')));

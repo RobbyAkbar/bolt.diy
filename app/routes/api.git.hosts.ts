@@ -10,9 +10,9 @@ export async function loader(args: LoaderFunctionArgs) {
     const hosts = await listGitHosts(env.db, mk);
 
     const rows = await env.db
-      .prepare("SELECT name, last4 FROM user_secrets WHERE user_id = ? AND name LIKE 'git.%'")
+      .prepare("SELECT name, last4, refused_at FROM user_secrets WHERE user_id = ? AND name LIKE 'git.%'")
       .bind(env.userId)
-      .all<{ name: string; last4: string | null }>();
+      .all<{ name: string; last4: string | null; refused_at: string | null }>();
 
     const secrets = Object.fromEntries(rows.results.map((r) => [r.name, r]));
 
@@ -28,6 +28,9 @@ export async function loader(args: LoaderFunctionArgs) {
           allowUserTokens: h.allowUserTokens,
           hasUserToken: !!s,
           userTokenLast4: s?.last4 ?? null,
+
+          // The host refused it at the last send that used it.
+          userTokenRefused: !!s?.refused_at,
         };
       }),
     );

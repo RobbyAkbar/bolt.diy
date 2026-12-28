@@ -11,6 +11,7 @@ const host = (over: Record<string, unknown> = {}) => ({
   allowUserTokens: true,
   hasUserToken: false,
   userTokenLast4: null,
+  userTokenRefused: false,
   ...over,
 });
 
@@ -109,8 +110,25 @@ describe('ReposPage', () => {
     stub({ hosts: [host({ hasUserToken: true, userTokenLast4: '9876' })] });
     render(<ReposPage />);
     expect(await screen.findByText(t('repos.tokens.saved', { last4: '9876' }))).toBeTruthy();
+    expect(screen.queryByText(t('repos.tokens.refused'))).toBeNull();
+
+    // Asked first: cancelling removes nothing.
     fireEvent.click(screen.getByRole('button', { name: t('repos.tokens.remove') }));
+    expect(await screen.findByText(t('repos.tokens.removeConfirm', { host: 'Corp GitLab' }))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: t('admin.git.cancel') }));
+    await waitFor(() => expect(screen.queryByText(t('repos.tokens.removeConfirmTitle'))).toBeNull());
+    expect(calls).toEqual([]);
+
+    fireEvent.click(screen.getByRole('button', { name: t('repos.tokens.remove') }));
+    await screen.findByText(t('repos.tokens.removeConfirmTitle'));
+    fireEvent.click(screen.getAllByRole('button', { name: t('repos.tokens.remove') }).at(-1)!);
     await waitFor(() => expect(calls).toEqual([{ url: '/api/git/hosts/h1/token', method: 'DELETE', body: undefined }]));
+  });
+
+  it('says so when the host refused the saved token', async () => {
+    stub({ hosts: [host({ hasUserToken: true, userTokenLast4: '9876', userTokenRefused: true })] });
+    render(<ReposPage />);
+    expect((await screen.findByText(t('repos.tokens.refused'))).getAttribute('role')).toBe('alert');
   });
 
   it('disables the token field of a host that does not allow user tokens', async () => {

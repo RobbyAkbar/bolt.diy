@@ -275,6 +275,11 @@ export const id: Record<string, string> = {
   'repos.tokens.save': 'Simpan token',
   'repos.tokens.remove': 'Hapus token',
   'repos.tokens.saved': 'Token tersimpan (••••{last4}).',
+  'repos.tokens.refused':
+    'Host Git menolak token ini pada kiriman terakhir yang memakainya. Simpan token baru, atau hapus token ini agar kiriman memakai akun layanan.',
+  'repos.tokens.removeConfirmTitle': 'Hapus token pribadi?',
+  'repos.tokens.removeConfirm':
+    'Token pribadi Anda untuk {host} dihapus dari RakIT, dan kiriman berikutnya memakai akun layanan. Token itu sendiri tidak dicabut di host Git.',
   'repos.tokens.disabled': 'Host ini tidak mengizinkan token pribadi.',
   'repos.list.title': 'Repo terdaftar',
   'repos.list.empty': 'Belum ada repo terdaftar.',
@@ -365,6 +370,8 @@ export const id: Record<string, string> = {
     'Workspace proyek ini sedang tidak berjalan (lama tidak dipakai, atau Anda membuka proyek lain di tab lain: hanya sejumlah terbatas workspace berjalan per pengguna). Muat ulang halaman ini, lalu coba lagi.',
   'runtime.evicted':
     'Workspace proyek ini dihentikan karena pemegangnya membuka proyek lain (jumlah workspace yang berjalan per pengguna dibatasi). Muat ulang halaman ini untuk menjalankannya lagi; workspace yang lain akan dihentikan.',
+  'repo.error.nothing':
+    'Belum ada yang bisa dikirim: branch kerja ini tidak punya perubahan di luar branch induk. Ubah sesuatu dulu, lalu kirim lagi. Bila permintaan gabungnya sudah digabung di host Git, tekan "Segarkan".',
   'repo.error.unavailable':
     'Layanan workspace tidak menjawab. Coba lagi beberapa saat lagi; bila terus begini, hubungi admin.',
 };

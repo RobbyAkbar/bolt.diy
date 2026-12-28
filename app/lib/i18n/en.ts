@@ -272,6 +272,11 @@ export const en: Record<string, string> = {
   'repos.tokens.save': 'Save token',
   'repos.tokens.remove': 'Remove token',
   'repos.tokens.saved': 'Token saved (••••{last4}).',
+  'repos.tokens.refused':
+    'The Git host refused this token at the last send that used it. Save a new token, or remove this one so sends use the service account.',
+  'repos.tokens.removeConfirmTitle': 'Remove your personal token?',
+  'repos.tokens.removeConfirm':
+    'Your personal token for {host} is removed from RakIT, and the next send uses the service account. The token itself is not revoked on the Git host.',
   'repos.tokens.disabled': 'This host does not allow personal tokens.',
   'repos.list.title': 'Registered repositories',
   'repos.list.empty': 'No registered repositories yet.',
@@ -362,6 +367,8 @@ export const en: Record<string, string> = {
     "This project's workspace is not running (idle for long, or you opened another project in another tab: only a limited number of workspaces run per user). Reload this page, then try again.",
   'runtime.evicted':
     "This project's workspace was stopped because its holder opened another project (the number of running workspaces per user is limited). Reload this page to run it again; the other workspace will be stopped.",
+  'repo.error.nothing':
+    'Nothing to send yet: this work branch has no changes beyond the base branch. Change something first, then send again. If its merge request was already merged on the Git host, press "Refresh".',
   'repo.error.unavailable':
     'The workspace service did not answer. Try again in a moment; if it keeps happening, contact an admin.',
 };

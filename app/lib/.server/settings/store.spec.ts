@@ -90,7 +90,7 @@ describe('settings store', () => {
     await putSecret(db, mk, 'a', 'OpenAI', 'sk-aaaaaaaaaaaa1234');
     await db
       .prepare(
-        "INSERT INTO user_secrets SELECT 'b', name, ciphertext, iv, key_version, key_fp, last4, updated_at FROM user_secrets WHERE user_id = 'a'",
+        "INSERT INTO user_secrets (user_id, name, ciphertext, iv, key_version, key_fp, last4, updated_at) SELECT 'b', name, ciphertext, iv, key_version, key_fp, last4, updated_at FROM user_secrets WHERE user_id = 'a'",
       )
       .run();
     expect(await readSecrets(db, mk, 'b')).toEqual({});

@@ -66,10 +66,12 @@ const TRUTH_T = `H: -C /tmp/relay/repo fetch --no-tags ${URL_} +refs/heads/main:
 const PUSH_T = `H: -C /tmp/relay/repo push ${URL_} ${SHA}:refs/heads/rakit/demo/1`;
 const SCAN = `H: gitleaks git --no-banner --redact --ignore-gitleaks-allow --exit-code 3 --report-format json --report-path /tmp/relay/leaks.json --log-opts=refs/truth/base..${SHA} /tmp/relay/repo`;
 const REPORT = 'H: cat /tmp/relay/leaks.json';
+const AHEAD = `H: -C /tmp/relay/repo rev-list --count refs/truth/base..${SHA}`;
 const pushScript = (extra: Record<string, Reply | Reply[]> = {}) => ({
   'S: rev-parse -q --verify MERGE_HEAD': { code: 1 },
   'S: rev-parse HEAD': { out: SHA },
   'H: -C /tmp/relay/repo rev-parse FETCH_HEAD': { out: SHA },
+  [AHEAD]: { out: '2\n' },
   ...extra,
 });
 const push = { op: 'push' as const, remote, base: 'main', branch: 'rakit/demo/1' };
@@ -316,6 +318,7 @@ describe('runRemote push', () => {
       `H: -C /tmp/relay/repo fetch --no-tags --update-shallow file://${P}/.git HEAD`,
       'H: -C /tmp/relay/repo rev-parse FETCH_HEAD',
       TRUTH_T,
+      AHEAD,
       SCAN,
       PUSH_T,
     ]);
@@ -339,6 +342,13 @@ describe('runRemote push', () => {
     const { provider, keys } = fake(pushScript({ 'H: -C /tmp/relay/repo rev-parse FETCH_HEAD': { out: OLD } }));
     await expect(runRemote(provider, 'id', push)).rejects.toThrow();
     expect(keys()).not.toContain(TRUTH_T);
+    expect(keys()).not.toContain(PUSH_T);
+  });
+
+  it('a branch with nothing the remote base lacks → nothing, and no scan or push', async () => {
+    const { provider, keys } = fake(pushScript({ [AHEAD]: { out: '0\n' } }));
+    await expect(runRemote(provider, 'id', push)).rejects.toMatchObject({ code: 'nothing' });
+    expect(keys()).not.toContain(SCAN);
     expect(keys()).not.toContain(PUSH_T);
   });
 

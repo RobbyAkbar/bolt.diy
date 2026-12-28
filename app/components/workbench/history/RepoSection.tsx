@@ -39,6 +39,7 @@ const KNOWN = [
   'no-token',
   'not-running',
   'unavailable',
+  'nothing',
 ];
 
 function errorText(r: Extract<RepoOpResult, { ok: false }>, base: string, cloned = false): string {
