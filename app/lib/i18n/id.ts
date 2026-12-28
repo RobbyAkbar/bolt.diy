@@ -360,9 +360,9 @@ export const id: Record<string, string> = {
   'repo.error.no-token': 'Token host Git belum bisa dibaca. Hubungi admin.',
   'repo.error.other': 'Gagal: {error}.',
   'repo.unavailable':
-    'Status Git belum bisa dibaca: workspace proyek ini sedang tidak berjalan. Bila Anda membuka proyek lain di tab lain, workspace ini dihentikan dulu; kembali ke tab ini dan tunggu beberapa detik, atau muat ulang halaman.',
+    'Status Git belum bisa dibaca: workspace proyek ini sedang tidak berjalan. Bila Anda membuka proyek lain di tab lain, workspace ini dihentikan dulu. Muat ulang halaman ini untuk menjalankannya lagi.',
   'repo.error.not-running':
-    'Workspace proyek ini sedang tidak berjalan (baru dibuka, lama tidak dipakai, atau Anda membuka proyek lain di tab lain). Tunggu beberapa detik sampai workspace siap, atau muat ulang halaman, lalu coba lagi.',
+    'Workspace proyek ini sedang tidak berjalan (lama tidak dipakai, atau Anda membuka proyek lain di tab lain: hanya sejumlah terbatas workspace berjalan per pengguna). Muat ulang halaman ini, lalu coba lagi.',
   'repo.error.unavailable':
     'Layanan workspace tidak menjawab. Coba lagi beberapa saat lagi; bila terus begini, hubungi admin.',
 };

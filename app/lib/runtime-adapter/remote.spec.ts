@@ -49,7 +49,6 @@ function setup({
   openStatus = 200,
   failNextFs = 0,
   visibility = () => 'visible' as DocumentVisibilityState,
-  onVisible = undefined as ((cb: () => void) => void) | undefined,
 } = {}) {
   let fsFailures = failNextFs;
 
@@ -119,7 +118,6 @@ function setup({
     fetch: fetchMock as typeof fetch,
     WebSocket: FakeSocket as unknown as typeof WebSocket,
     visibility,
-    onVisible,
   });
   const setSandboxId = (id: string) => {
     currentSandboxId = id;
@@ -389,31 +387,6 @@ describe('createRemoteRuntime', () => {
     }
   });
 
-  it('a hidden page does not re-open its sandbox until it is shown again', async () => {
-    vi.useFakeTimers();
-
-    try {
-      let state: DocumentVisibilityState = 'visible';
-      let shown: (() => void) | undefined;
-
-      const { runtime, fetchMock } = setup({ visibility: () => state, onVisible: (cb) => (shown = cb) });
-      await runtime.fs.readdir('.');
-
-      // Its sandbox was stopped (the user opened another workspace) while the page is in the background.
-      state = 'hidden';
-      FakeSocket.all[0].close();
-      await vi.advanceTimersByTimeAsync(120_000);
-      expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(1);
-
-      state = 'visible';
-      shown!();
-      await vi.advanceTimersByTimeAsync(1500);
-      expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(2);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   describe('run status and heartbeat', () => {
     const run = (status: unknown) => JSON.stringify({ type: 'run', status });
 
@@ -509,6 +482,20 @@ describe('createRemoteRuntime', () => {
   it('re-opens a stopped sandbox and retries the call once', async () => {
     const { runtime, fetchMock } = setup({ failNextFs: 1 });
 
+    expect(await runtime.fs.readdir('.')).toEqual(['src', 'a.ts']);
+    expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(2);
+  });
+
+  it('a page in the background leaves a stopped sandbox stopped; shown again, its next call opens it', async () => {
+    let state: DocumentVisibilityState = 'hidden';
+
+    const { runtime, fetchMock } = setup({ failNextFs: 2, visibility: () => state });
+
+    // What the autosave poll of a background tab does every 30 s: it must not stop the workspace the user is in.
+    await expect(runtime.fs.readdir('.')).rejects.toThrow('Internal error');
+    expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(1);
+
+    state = 'visible';
     expect(await runtime.fs.readdir('.')).toEqual(['src', 'a.ts']);
     expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(2);
   });

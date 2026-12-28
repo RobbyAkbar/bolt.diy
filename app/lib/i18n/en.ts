@@ -357,9 +357,9 @@ export const en: Record<string, string> = {
   'repo.error.no-token': 'The Git host token cannot be read yet. Contact an admin.',
   'repo.error.other': 'Failed: {error}.',
   'repo.unavailable':
-    "Git status cannot be read yet: this project's workspace is not running. If you opened another project in another tab, this workspace was stopped first; come back to this tab and wait a few seconds, or reload the page.",
+    "Git status cannot be read yet: this project's workspace is not running. If you opened another project in another tab, this workspace was stopped first. Reload this page to run it again.",
   'repo.error.not-running':
-    "This project's workspace is not running (just opened, idle for long, or you opened another project in another tab). Wait a few seconds until it is ready, or reload the page, then try again.",
+    "This project's workspace is not running (idle for long, or you opened another project in another tab: only a limited number of workspaces run per user). Reload this page, then try again.",
   'repo.error.unavailable':
     'The workspace service did not answer. Try again in a moment; if it keeps happening, contact an admin.',
 };

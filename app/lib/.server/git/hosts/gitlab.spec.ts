@@ -57,6 +57,9 @@ describe('gitlab host client', () => {
     expect(await client(f).hasBranch('g/r', 'rilis/2')).toBe(true);
     expect(call(f)[0]).toBe(`${BASE}/api/v4/projects/g%2Fr/repository/branches/rilis%2F2`);
     expect(await client(reply(404)).hasBranch('g/r', 'x')).toBe(false);
+
+    // `/branches/.` is the list endpoint: an array, not that branch.
+    expect(await client(reply(200, [{ name: 'main' }])).hasBranch('g/r', '.')).toBe(false);
   });
 
   it('listNamespaces joins the namespaces with the groups the token works in, each once', async () => {

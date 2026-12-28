@@ -110,7 +110,10 @@ export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fet
     },
 
     async hasBranch(path, branch) {
-      return (await request(`${project(path)}/repository/branches/${encodeURIComponent(branch)}`)) !== null;
+      const res = await request(`${project(path)}/repository/branches/${encodeURIComponent(branch)}`);
+
+      // The name is compared: `.` resolves to the list of branches, which answers 200 too.
+      return res !== null && (await json<{ name?: unknown }>(res)).name === branch;
     },
 
     async listNamespaces() {
