@@ -133,7 +133,9 @@ describe('rakit verify: the packaged .NET feed', () => {
     const r = withFeeds().run(['verify'], { env: { IMAGE_MISSING: '1' } });
 
     expect(r.status).toBe(1);
-    expect(r.stdout).toContain('FAIL feed dotnet 1.0.0');
+    expect(r.stdout).toContain(
+      'FAIL feed dotnet 1.0.0 (cannot find image rakit-feed-dotnet:1.0.0, or cannot reach the deploy daemon)',
+    );
     expect(r.stdout).not.toContain('PASS feed');
   });
 

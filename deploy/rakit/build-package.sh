@@ -131,7 +131,7 @@ if [ -n "$FEED" ]; then
   DIGESTS=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$SDK_IMG") || die "docker image inspect $SDK_IMG failed"
   SDK_DIGEST=$(printf '%s\n' "$DIGESTS" | sed -n "s|^${SDK_IMG%:*}@\(sha256:[0-9a-f]*\)\$|\1|p" | sed -n 1p)
   [ -n "$SDK_DIGEST" ] || die "no repository digest for $SDK_IMG"
-  FEED_ARGS=(--build-context "feeds=$FEED" --build-context "dotnet=docker-image://$SDK_IMG")
+  FEED_ARGS=(--build-context "feeds=$FEED" --build-context "dotnet=docker-image://${SDK_IMG%:*}@$SDK_DIGEST")
 fi
 docker build --platform "$PLAT" --build-arg "TOOLCHAINS=$TC" ${FEED_ARGS[@]+"${FEED_ARGS[@]}"} -t "$SANDBOX" "$REPO/services/runtime/image" || die "docker build $SANDBOX failed"
 printf '%b\n' "$EDGE_DF" | docker build --platform "$PLAT" -t "$EDGE_IMG" - || die "docker build $EDGE_IMG failed"

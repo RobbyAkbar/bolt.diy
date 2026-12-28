@@ -270,6 +270,7 @@ describe('build-package.sh', () => {
     );
     expect(d.findIndex((a) => a[0] === 'run')).toBeGreaterThan(-1);
     expect(d.findIndex((a) => a[0] === 'run')).toBeLessThan(d.findIndex((a) => a[0] === 'save'));
+    expect(d.find((a) => a[0] === 'run')!.join('\n')).not.toContain('/opt/rakit/feeds');
   });
 
   describe('--feed (dotnet toolchain)', () => {
@@ -305,13 +306,14 @@ describe('build-package.sh', () => {
       const real = realpathSync(dir);
       const sandbox = d.findIndex((a) => a[0] === 'build' && a.includes('bolt-sandbox:0.1.0'));
       expect(d[sandbox].join(' ')).toContain(
-        `--build-context feeds=${real} --build-context dotnet=docker-image://${SDK}`,
+        `--build-context feeds=${real} --build-context dotnet=docker-image://mcr.microsoft.com/dotnet/sdk@sha256:abc123`,
       );
 
       const pulls = d.map((a, i) => (a[0] === 'pull' && a.includes(SDK) ? i : -1)).filter((i) => i >= 0);
       expect(pulls).toHaveLength(1);
       expect(pulls[0]).toBeLessThan(sandbox);
       expect(d.find((a) => a[0] === 'pull' && a.includes(ASPNET))).toContain('linux/amd64');
+      expect(d.find((a) => a[0] === 'run')!.join('\n')).toContain('"$(cat /opt/rakit/feeds/VERSION)" = 1.0.0 ]');
 
       const feed = d.find((a) => a[0] === 'build' && a.includes('rakit-feed-dotnet:1.0.0'));
       expect(feed).toEqual(expect.arrayContaining(['--platform', 'linux/amd64', real]));

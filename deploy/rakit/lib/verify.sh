@@ -71,7 +71,7 @@ rakit_verify() (
     v=$(_feed_version "$cur") || { echo "FAIL $cur/FEEDS has no valid 'dotnet <version>' line"; return 1; }
     dsock=$(_hostenv "$hostenv/bolt-deploy.env" RUNTIME_DOCKER_SOCKET_HOST)
     env DOCKER_HOST="unix://$dsock" docker image inspect "rakit-feed-dotnet:$v" >/dev/null 2>&1 ||
-      { echo "FAIL feed dotnet $v (no image rakit-feed-dotnet:$v in the deploy daemon)"; return 1; }
+      { echo "FAIL feed dotnet $v (cannot find image rakit-feed-dotnet:$v, or cannot reach the deploy daemon)"; return 1; }
     echo "PASS feed dotnet $v"
   }
   [ ! -e "$cur/FEEDS" ] || step "package feed" feed_image
