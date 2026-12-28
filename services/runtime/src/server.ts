@@ -391,6 +391,20 @@ export function createServer(
   const withoutCookieDomain = (setCookie: string[] | undefined) =>
     setCookie?.map((cookie) => cookie.replace(/;\s*domain=[^;]*/gi, ''));
 
+  // Frameworks forbid framing by default, but the preview is a frame in the RakIT page. Only that page may frame it.
+  const allowFraming = (headers: http.IncomingHttpHeaders) => {
+    delete headers['x-frame-options'];
+
+    const csp = headers['content-security-policy'];
+
+    if (csp) {
+      headers['content-security-policy'] = String(csp).replace(
+        /frame-ancestors[^;,]*/gi,
+        `frame-ancestors ${options.allowedOrigins.join(' ')}`,
+      );
+    }
+  };
+
   async function handlePreview(
     req: http.IncomingMessage,
     res: http.ServerResponse,
@@ -453,7 +467,9 @@ export function createServer(
       agent: agentFor(target),
     });
     proxied.on('response', (response) => {
-      const headers = { ...response.headers, ...PREVIEW_HEADERS };
+      const headers: http.IncomingHttpHeaders = { ...response.headers, ...PREVIEW_HEADERS };
+      allowFraming(headers);
+
       const setCookie = withoutCookieDomain(response.headers['set-cookie']);
 
       if (setCookie) {

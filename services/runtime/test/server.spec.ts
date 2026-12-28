@@ -105,6 +105,11 @@ describe('runtime server', () => {
         return res.end(`<!doctype html><html><HEAD><title>t</title></HEAD>${req.headers['accept-encoding']}</html>`);
       }
 
+      if (req.url === '/framed') {
+        res.setHeader('x-frame-options', 'DENY');
+        res.setHeader('content-security-policy', "default-src 'none'; frame-ancestors 'none'; img-src 'self'");
+      }
+
       res.setHeader('set-cookie', 'app=1; Domain=bolt.microo.dev; Path=/');
       res.end(
         `hello ${req.url} host=${req.headers.host} fwd=${req.headers['x-forwarded-host']} cookie=${req.headers.cookie ?? ''}`,
@@ -975,6 +980,15 @@ describe('runtime server', () => {
 
       return set.split(';')[0];
     }
+
+    it('lets the RakIT page frame an app that forbids framing', async () => {
+      const res = await preview('/framed', { cookie: await cookie() });
+
+      expect(res.headers.get('x-frame-options')).toBeNull();
+      expect(res.headers.get('content-security-policy')).toBe(
+        `default-src 'none'; frame-ancestors ${ORIGIN} ${RAKIT_ORIGIN}; img-src 'self'`,
+      );
+    });
 
     it('trades a token for a cookie and proxies HTTP with CORP', async () => {
       const res = await preview('/x', { cookie: await cookie() });
