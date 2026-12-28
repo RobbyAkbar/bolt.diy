@@ -224,6 +224,27 @@ describe('runtime server', () => {
       expect(await res.json()).toEqual({ error: 'Penggabungan belum selesai', code: 'merging' });
     });
 
+    it('changes stages files, so it waits for the sandbox\'s git lock', async () => {
+      let release!: (code: number) => void;
+      const held = new Promise<number>((r) => (release = r));
+      provider.exec
+        // The commit's MERGE_HEAD lookup stays open; then the changes request finds no repository.
+        .mockImplementationOnce(async () => ({ ...fakeSession(), onData: vi.fn(), exit: held }))
+        .mockImplementationOnce(async () => ({ ...fakeSession(), onData: vi.fn(), exit: Promise.resolve(128) }));
+
+      const commit = post({ 'x-rakit-internal': INTERNAL }, { op: 'commit', message: 'm', author: { name: 'A', email: 'a@b' } });
+      await vi.waitFor(() => expect(provider.exec).toHaveBeenCalledTimes(1));
+
+      const changes = post({ 'x-rakit-internal': INTERNAL }, { op: 'changes' });
+      await vi.waitFor(() => expect(manager.touch).toHaveBeenCalledTimes(2));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(provider.exec).toHaveBeenCalledTimes(1);
+
+      release(0);
+      expect((await commit).status).toBe(409);
+      expect(await (await changes).json()).toEqual({ op: 'changes', files: [], truncated: false, stat: '', patch: '' });
+    });
+
     it('answers 400 for a bad request', async () => {
       expect((await post({ 'x-rakit-internal': INTERNAL }, { op: 'nope' })).status).toBe(400);
     });

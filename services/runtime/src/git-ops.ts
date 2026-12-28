@@ -4,6 +4,7 @@ export type GitAuthor = { name: string; email: string };
 export type GitRemote = { url: string; authHeader: string };
 export type GitRequest =
   | { op: 'status' }
+  | { op: 'changes' }
   | { op: 'log'; limit?: number }
   | { op: 'show'; sha: string }
   | { op: 'commit'; message: string; author: GitAuthor }
@@ -30,6 +31,7 @@ export type GitResult =
     }
   | { op: 'log'; commits: GitCommit[] }
   | { op: 'show'; files: { path: string; status: string }[]; truncated: boolean }
+  | { op: 'changes'; files: { status: string; path: string }[]; truncated: boolean; stat: string; patch: string }
   | { op: 'commit'; committed: boolean; head: string | null }
   | { op: 'restore'; restored: boolean; head: string }
   | { op: 'branch'; branch: string; head: string }
@@ -97,6 +99,7 @@ export async function gitLock<T>(id: string, fn: () => Promise<T>, waitMs = 60_0
 const WORKDIR = '/home/project';
 const MAX_OUTPUT = 1024 * 1024;
 const MAX_FILES = 500;
+const MAX_PATCH = 65_536;
 /** Wall-clock budget of one runGit call, all of its commands together. */
 export const GIT_DEADLINE_MS = 90_000;
 const GIT = ['git', '-c', 'core.hooksPath=/dev/null', '-c', `safe.directory=${WORKDIR}`];
@@ -199,6 +202,22 @@ const shaOf = (value: unknown) => {
   return SHA.test(sha) ? sha : fail('sha is invalid');
 };
 
+/** `--name-status` lines; a rename's last column is its new path. */
+const nameStatus = (out: string) => {
+  const files = out
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const parts = line.split('\t');
+
+      return { status: parts[0], path: parts.at(-1)! };
+    });
+
+  return { files: files.slice(0, MAX_FILES), truncated: files.length > MAX_FILES };
+};
+
+const TOO_BIG = `git output is larger than ${MAX_OUTPUT} bytes`;
+
 /** Runs one command; a non-zero exit is a result, output beyond 1 MiB or the deadline is an error. */
 export async function execUntil(
   open: (argv: string[], opts: ExecOptions) => Promise<ExecSession>,
@@ -241,7 +260,7 @@ export async function execUntil(
     size += chunk.length;
 
     if (size > MAX_OUTPUT) {
-      overflow(new Error(`git output is larger than ${MAX_OUTPUT} bytes`));
+      overflow(new Error(TOO_BIG));
       stop();
     } else {
       chunks.push(chunk);
@@ -269,7 +288,7 @@ export async function execUntil(
   }
 
   if (size > MAX_OUTPUT) {
-    throw new Error(`git output is larger than ${MAX_OUTPUT} bytes`);
+    throw new Error(TOO_BIG);
   }
 
   return { code, out: Buffer.concat(chunks).toString('utf8').trim() };
@@ -281,6 +300,8 @@ export function parseGitRequest(body: unknown): GitRequest {
   switch (b.op) {
     case 'status':
       return { op: 'status' };
+    case 'changes':
+      return { op: 'changes' };
     case 'log': {
       if (b.limit !== undefined && !(Number.isInteger(b.limit) && (b.limit as number) >= 1 && (b.limit as number) <= 100)) {
         fail('limit must be 1..100');
@@ -498,16 +519,38 @@ export async function runGit(
         throw failed('show', r);
       }
 
-      const files = r.out
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => {
-          const parts = line.split('\t');
+      return { op: 'show', ...nameStatus(r.out) };
+    }
 
-          return { status: parts[0], path: parts.at(-1)! };
-        });
+    case 'changes': {
+      const nothing = { op: 'changes' as const, files: [], truncated: false, stat: '', patch: '' };
 
-      return { op: 'show', files: files.slice(0, MAX_FILES), truncated: files.length > MAX_FILES };
+      // Staging during a merge would mark its conflicts resolved.
+      if (!(await initialized()) || (await merging()) || !(await staged())) {
+        return nothing;
+      }
+
+      const diff = async (...args: string[]) => {
+        const r = await git(['-c', 'core.quotePath=false', 'diff', '--cached', ...args]);
+
+        if (r.code !== 0) {
+          throw failed('diff', r);
+        }
+
+        return r.out;
+      };
+      const files = nameStatus(await diff('--name-status'));
+      const stat = await diff('--shortstat');
+      const patch = await diff('--no-color', '--no-ext-diff', '--no-textconv', '--unified=1').catch((error) => {
+        // A patch too large to read is left out; the file list still describes the save point.
+        if (error.message !== TOO_BIG) {
+          throw error;
+        }
+
+        return '';
+      });
+
+      return { op: 'changes', ...files, stat, patch: patch.slice(0, MAX_PATCH) };
     }
 
     case 'commit': {

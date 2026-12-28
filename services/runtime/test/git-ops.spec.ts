@@ -85,6 +85,10 @@ describe('parseGitRequest', () => {
     expect((parseGitRequest({ op: 'commit', message: 'fix a<b', author: AUTHOR }) as any).message).toBe('fix a<b');
   });
 
+  it('accepts changes', () => {
+    expect(parseGitRequest({ op: 'changes' })).toEqual({ op: 'changes' });
+  });
+
   it('accepts a valid log and show', () => {
     expect(parseGitRequest({ op: 'log', limit: 100 })).toEqual({ op: 'log', limit: 100 });
     expect(parseGitRequest({ op: 'show', sha: SHA.toUpperCase() })).toEqual({ op: 'show', sha: SHA });
@@ -92,6 +96,19 @@ describe('parseGitRequest', () => {
 });
 
 describe('runGit', () => {
+  it('changes caps the file list and cuts the patch', async () => {
+    const { provider } = fakeProvider({
+      'diff --cached --quiet': { code: 1 },
+      'diff --cached --name-status': { out: Array.from({ length: 501 }, (_, i) => `A\tf${i}`).join('\n') },
+      'diff --cached --no-color --no-ext-diff --no-textconv --unified=1': { out: 'x'.repeat(70_000) },
+    });
+    const r = (await runGit(provider, 'id', { op: 'changes' })) as any;
+
+    expect(r.files).toHaveLength(500);
+    expect(r.truncated).toBe(true);
+    expect(r.patch).toHaveLength(65_536);
+  });
+
   it('reports an uninitialised workspace', async () => {
     const { provider } = fakeProvider({ 'rev-parse --git-dir': { code: 128 } });
     expect(await runGit(provider, 'id', { op: 'status' })).toEqual({

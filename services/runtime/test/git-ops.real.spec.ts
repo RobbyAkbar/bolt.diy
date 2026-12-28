@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -196,6 +196,58 @@ describe.skipIf(!hasGit)('git operations on a real repository', () => {
 
     expect(sh('ls-files').split('\n')).toEqual(['.env.example', 'a.txt']);
     expect(readFileSync(join(dir, '.git/info/exclude'), 'utf8').split('\n').filter((l) => l === '# rakit secrets')).toHaveLength(1);
+  });
+
+  const changes = () => run({ op: 'changes' }) as Promise<any>;
+  const NOTHING = { op: 'changes', files: [], truncated: false, stat: '', patch: '' };
+
+  it('changes lists what the next commit would hold, without .env, and leaves that commit intact', async () => {
+    // Emptied, so only the op's own staging can keep .env out.
+    writeFileSync(join(dir, '.git/info/exclude'), '');
+    write('a.txt', 'one\ntwo\n');
+    write('new é.txt', 'fresh\n');
+    write('.env', 'K=hunter2\n');
+
+    const r = await changes();
+
+    expect(r.files).toEqual([
+      { status: 'M', path: 'a.txt' },
+      { status: 'A', path: 'new é.txt' },
+    ]);
+    expect(r.truncated).toBe(false);
+    expect(r.stat).toContain('2 files changed');
+    expect(r.patch).toContain('+two');
+    expect(r.patch).not.toContain('.env');
+    expect(r.patch).not.toContain('hunter2');
+
+    expect(await commit('next')).toMatchObject({ committed: true });
+    expect(sh('-c', 'core.quotePath=false', 'show', '--name-only', '--format=').split('\n')).toEqual(['a.txt', 'new é.txt']);
+  });
+
+  it('changes is empty for a clean tree', async () => {
+    expect(await changes()).toEqual(NOTHING);
+  });
+
+  it('changes is empty without a repository, and makes none', async () => {
+    rmSync(join(dir, '.git'), { recursive: true });
+    expect(await changes()).toEqual(NOTHING);
+    expect(existsSync(join(dir, '.git'))).toBe(false);
+  });
+
+  it('changes is empty during an unresolved merge, which stays unresolved', async () => {
+    await diverge();
+    await run({ op: 'merge', base: 'main', author: AUTHOR, onConflict: 'keep' });
+    expect(await changes()).toEqual(NOTHING);
+    expect(await status()).toMatchObject({ merging: true, conflicts: ['a.txt'] });
+  });
+
+  it('changes drops a patch beyond the output limit but still lists the file', async () => {
+    write('big.txt', 'x'.repeat(63).concat('\n').repeat(32 * 1024));
+
+    const r = await changes();
+
+    expect(r.files).toEqual([{ status: 'A', path: 'big.txt' }]);
+    expect(r.patch).toBe('');
   });
 
   it('an up-to-date merge is merged:true', async () => {
