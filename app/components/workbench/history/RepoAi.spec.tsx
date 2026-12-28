@@ -113,7 +113,18 @@ describe('ResolveWithAi', () => {
     show();
     click();
     await waitFor(() => expect(mocks.task).toHaveBeenCalledWith(expect.stringContaining('src/a.ts\nsrc/b.ts'), 'B'));
-    expect(run).toHaveBeenCalledWith('merge-ai', expect.any(Function), { save: true, done: t('repo.merge.ai.sent') });
+    expect(run).toHaveBeenCalledWith('merge-ai', expect.any(Function), { save: true });
+    await screen.findByText(t('repo.merge.ai.sent'));
+  });
+
+  it('a refused second click takes the old confirmation down', async () => {
+    show();
+    click();
+    await screen.findByText(t('repo.merge.ai.sent'));
+    mocks.task.mockReturnValue({ sent: false, reason: 'busy' });
+    click();
+    await expect(run.mock.results[1].value).resolves.toBe(false);
+    expect(screen.queryByText(t('repo.merge.ai.sent'))).toBeNull();
   });
 
   it('a model below tier B: nothing', () => {
@@ -135,5 +146,21 @@ describe('ResolveWithAi', () => {
     );
     click();
     await expect(result).resolves.toMatchObject({ ok: false, code: 'task-busy' });
+    expect(screen.queryByText(t('repo.merge.ai.sent'))).toBeNull();
+  });
+});
+
+describe('ResolveWithAi in the Repository section', () => {
+  it('the confirmation is visible while the merge is still open', async () => {
+    sessionStore.set({ status: 'ready', me: { role: 'developer' } as Me });
+    repoState.set({
+      connected: true,
+      workBranch: 'rakit/app/1',
+      pr: null,
+      git: { initialized: true, branch: 'rakit/app/1', merging: true, conflicts: ['src/a.ts'] },
+    } as unknown as RepoView);
+    render(<RepoSection />);
+    fireEvent.click(screen.getByRole('button', { name: t('repo.merge.ai') }));
+    await screen.findByText(t('repo.merge.ai.sent'));
   });
 });
