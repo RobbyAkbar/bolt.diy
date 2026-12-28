@@ -288,6 +288,67 @@ describe('workflow', () => {
       expect(runtime).not.toHaveBeenCalled();
     });
 
+    describe('a push refused because the host has commits the workspace lacks', () => {
+      // `host`: what the runtime answers for the fetch of the work branch and the merge of it.
+      const refusing = (pushes: number, host: { fetch?: string; merged?: boolean } = {}) => {
+        let left = pushes;
+
+        runtime.mockImplementation(async (_c, _p, body: any) => {
+          if (body.op === 'push' && left-- > 0) {
+            throw new RuntimeError('Push rejected', 409, { code: 'rejected' });
+          }
+
+          if (body.op === 'fetch' && body.base === branch() && host.fetch) {
+            throw new RuntimeError('No such branch', 409, { code: host.fetch });
+          }
+
+          if (body.op === 'merge' && body.base === branch()) {
+            return {
+              op: 'merge',
+              merged: host.merged ?? true,
+              conflicts: host.merged === false ? ['a.ts'] : [],
+            } as never;
+          }
+
+          return { op: body.op, merged: true, conflicts: [], head: 'h9' } as never;
+        });
+      };
+
+      it('merges the host branch in with the service token, pushes once more and opens the merge request', async () => {
+        refusing(1);
+        expect((await publish(env, ctx(), req(), input)).created).toBe(true);
+        expect(reqs()).toEqual(['commit', 'fetch', 'merge', 'push', 'fetch', 'merge', 'push']);
+
+        const [, , , , fetch, merge] = runtime.mock.calls.map(([, , body]) => body as any);
+        expect(fetch).toMatchObject({
+          base: branch(),
+          remote: { authHeader: 'Authorization: Bearer svc-token-000000' },
+        });
+        expect(merge).toMatchObject({ base: branch(), onConflict: 'keep' });
+      });
+
+      it('conflicts stay open in the workspace → 409 host-ahead with the files, no second push', async () => {
+        refusing(1, { merged: false });
+        await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({
+          status: 409,
+          code: 'host-ahead',
+          extra: { conflicts: ['a.ts'] },
+        });
+        expect(reqs().filter((op) => op === 'push')).toHaveLength(1);
+        expect(hostApi.createPullRequest).not.toHaveBeenCalled();
+      });
+
+      it('no such branch on the host, or still refused after the merge → 409 rejected', async () => {
+        refusing(1, { fetch: 'no-base' });
+        await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({ status: 409, code: 'rejected' });
+        expect(reqs()).toEqual(['commit', 'fetch', 'merge', 'push', 'fetch']);
+
+        refusing(2);
+        await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({ status: 409, code: 'rejected' });
+        expect(hostApi.createPullRequest).not.toHaveBeenCalled();
+      });
+    });
+
     it('a stored work branch that is not a RakIT branch is refused before the runtime is called', async () => {
       await withProject({ workBranch: 'main' });
       await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({ status: 400, code: 'bad-branch' });

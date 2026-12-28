@@ -178,6 +178,24 @@ describe('RepoSection', () => {
     const text = await screen.findByRole('alert');
     expect(text.textContent).toContain('2');
     expect(text.textContent).toContain('config/.env');
+
+    // Never sent: every commit of the branch may go.
+    expect(text.textContent).toContain('git reset --soft origin/main`');
+  });
+
+  it('a secrets failure on a branch that was sent resets to what the host has, not to the base', async () => {
+    repoState.set(make({ pr: { id: '7', url: 'https://git.example/mr/7', state: 'open' } }));
+    mocks.publish.mockResolvedValue({ ok: false, code: 'secrets', error: 'x', extra: { findings: [] } });
+    render(<RepoSection />);
+    fireEvent.click(screen.getByText(t('repo.publish.again')));
+    expect((await screen.findByRole('alert')).textContent).toContain('git reset --soft origin/rakit/app/1`');
+  });
+
+  it.each(['no-scanner', 'host-ahead'])('%s has its own words, not the runtime text', async (code) => {
+    mocks.op.mockResolvedValue({ ok: false, code, error: 'raw runtime text', extra: {} });
+    render(<RepoSection />);
+    fireEvent.click(screen.getByText(t('repo.sync')));
+    expect((await screen.findByRole('alert')).textContent).toBe(t(`repo.error.${code}`));
   });
 
   it('an auth failure picks the text by tokenSource', async () => {

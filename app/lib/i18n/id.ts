@@ -323,7 +323,11 @@ export const id: Record<string, string> = {
   'repo.error.unresolved': 'Masih ada tanda konflik di: {files}',
   'repo.error.conflict': 'Bertabrakan dengan induk. Tekan "Perbarui dari induk" untuk menyelesaikannya.',
   'repo.error.secrets':
-    'Kiriman dibatalkan: ditemukan rahasia di {count} tempat ({list}). Ganti rahasia itu, lalu hapus dari riwayat branch ini (developer: `git reset --soft origin/{base}` di terminal, lalu simpan versi) sebelum mengirim lagi.',
+    'Kiriman dibatalkan: ditemukan rahasia di {count} tempat ({list}). Ganti rahasia itu, lalu hapus dari riwayat branch ini (developer: `git reset --soft {ref}` di terminal, lalu simpan versi) sebelum mengirim lagi.',
+  'repo.error.no-scanner':
+    'Kiriman dibatalkan: pemindai rahasia (gitleaks) tidak ada di image sandbox. Minta admin membangun ulang image sandbox, lalu kirim lagi.',
+  'repo.error.host-ahead':
+    'Branch ini di host Git berisi perubahan yang belum ada di sini, dan bertabrakan dengan perubahan Anda. Perbaiki berkas di bawah, selesaikan penggabungan, lalu kirim lagi.',
   'repo.error.rejected': 'Host Git menolak kiriman (branch berubah di sana atau dilindungi).',
   'repo.error.auth.user': 'Token pribadi Anda ditolak host Git. Perbarui di halaman Repo.',
   'repo.error.auth.service': 'Token akun layanan ditolak host Git. Hubungi admin.',

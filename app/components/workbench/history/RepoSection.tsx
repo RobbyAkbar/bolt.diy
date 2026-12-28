@@ -30,6 +30,8 @@ const KNOWN = [
   'host-unreachable',
   'host-failed',
   'not-empty',
+  'no-scanner',
+  'host-ahead',
   'busy',
   'pr-open',
   'pr-exists',
@@ -37,7 +39,8 @@ const KNOWN = [
   'not-running',
 ];
 
-function errorText(r: Extract<RepoOpResult, { ok: false }>, base: string, cloned = false): string {
+/** `resetRef`: where the branch's unsent commits begin (what the host has of it, or the base before a first send). */
+function errorText(r: Extract<RepoOpResult, { ok: false }>, resetRef: string, cloned = false): string {
   const { code, extra } = r;
 
   // Once a work branch exists, emptying the workspace is not on offer: the runtime's own text names the files.
@@ -56,7 +59,7 @@ function errorText(r: Extract<RepoOpResult, { ok: false }>, base: string, cloned
     return t('repo.error.secrets', {
       count: files.length,
       list: [...new Set(files)].slice(0, 3).join(', '),
-      base,
+      ref: resetRef,
     });
   }
 
@@ -97,7 +100,10 @@ export function RepoSection() {
   const { git, pr } = view;
   const mine = auto?.id === project?.id ? auto : null;
   const cloning = mine?.running === true;
-  const shown = error ?? (mine?.failure && errorText(mine.failure, view.baseBranch ?? ''));
+
+  // Resetting a branch that was sent to the base would leave it behind the host's copy, which then refuses the send.
+  const resetRef = `origin/${(pr && view.workBranch) || view.baseBranch || ''}`;
+  const shown = error ?? (mine?.failure && errorText(mine.failure, resetRef));
   const offerReplace = replace ?? (mine?.failure?.code === 'not-empty' ? 'offer' : undefined);
 
   /** Editor buffers go to the sandbox first (`save`); the tree reloads after a change that bypasses the file watcher. */
@@ -120,7 +126,7 @@ export function RepoSection() {
       const result = await action();
 
       if (!result.ok) {
-        setError(errorText(result, view.baseBranch ?? '', !!view.workBranch));
+        setError(errorText(result, resetRef, !!view.workBranch));
 
         // Before any work branch, files or edits in the way of the code (a folder used first, a `git init` by hand).
         setReplace(!view.workBranch && (result.code === 'not-empty' || result.code === 'dirty') ? 'offer' : undefined);

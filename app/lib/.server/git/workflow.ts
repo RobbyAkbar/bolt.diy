@@ -249,6 +249,38 @@ function hostFailure(e: unknown, source: 'user' | 'service'): unknown {
     : new RepoFlowError(502, 'host-failed', 'Git host request failed');
 }
 
+/**
+ * A push refused as not fast-forward: the host's copy of the work branch holds commits the workspace lacks (history
+ * rewritten here, or a commit added there). They are merged in, never overwritten; the caller then pushes once more.
+ */
+async function takeHostBranch(
+  env: ProjectEnv,
+  context: UsageContext,
+  remote: Remote,
+  branch: string,
+  rejected: RepoFlowError,
+): Promise<void> {
+  try {
+    await git(env, context, { op: 'fetch', remote, base: branch });
+  } catch (e) {
+    // The host has no such branch: the refusal has another cause (a protected name), and stays what it was.
+    throw e instanceof RepoFlowError && e.code === 'no-base' ? rejected : e;
+  }
+
+  const out = await git<{ merged: boolean; conflicts: string[] }>(env, context, {
+    op: 'merge',
+    base: branch,
+    author: gitAuthor(env.user),
+    onConflict: 'keep',
+  });
+
+  if (!out.merged) {
+    throw new RepoFlowError(409, 'host-ahead', 'The work branch on the host conflicts with the workspace', {
+      conflicts: out.conflicts,
+    });
+  }
+}
+
 export async function publish(
   env: ProjectEnv,
   context: UsageContext,
@@ -289,10 +321,20 @@ export async function publish(
     });
   }
 
+  const push = () => git<{ head: string }>(env, context, { op: 'push', remote, base: project.baseBranch, branch });
+
   let pushed: { head: string };
 
   try {
-    pushed = await git<{ head: string }>(env, context, { op: 'push', remote, base: project.baseBranch, branch });
+    pushed = await push().catch(async (e) => {
+      if (!(e instanceof RepoFlowError) || e.code !== 'rejected') {
+        throw e;
+      }
+
+      await takeHostBranch(env, context, readRemote, branch, e);
+
+      return push();
+    });
   } catch (e) {
     throw e instanceof RepoFlowError && e.code === 'auth'
       ? new RepoFlowError(409, 'auth', e.message, { tokenSource: source })
