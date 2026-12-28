@@ -29,7 +29,7 @@ export function conflictPrompt(files: string[], base: string): string {
     fenced([`Branch induk: ${base}`, ...files].join('\n')),
     'Untuk setiap berkas: baca berkasnya, pertahankan maksud kedua sisi (bagian dari `<<<<<<<` sampai `=======` adalah pekerjaan di sini, dari `=======` sampai `>>>>>>>` adalah branch induk), lalu hapus semua penanda konflik.',
     'Berkas yang tidak bisa digabung sebagai teks (dihapus di salah satu sisi, atau biner) dibiarkan saja dan sebutkan dalam jawaban.',
-    'Batasan: jangan mengubah berkas lain. Jangan jalankan perintah git; pengguna sendiri yang menyelesaikan penggabungannya. Akhiri dengan satu baris per berkas berisi apa yang diputuskan.',
+    'Batasan: jangan mengubah atau membuat berkas lain, termasuk `.rakit/run.json`. Jangan jalankan perintah git; pengguna sendiri yang menyelesaikan penggabungannya. Akhiri dengan satu baris per berkas berisi apa yang diputuskan.',
   ].join('\n\n');
 }
 
@@ -43,7 +43,7 @@ export function learnRepoPrompt(): string {
     'Kenali repository di workspace ini, lalu tulis empat berkas di bawah. Jangan mengubah berkas lain.',
     'Kalau salah satu berkas .rakit/ sudah ada, baca dulu lalu sempurnakan; jangan diganti begitu saja.',
     '1. `.rakit/overview.md`: arsitektur, modul, dan cara menjalankannya, paling banyak sekitar 300 baris. Tulis hanya yang terlihat dari kodenya; dugaan ditandai sebagai dugaan.',
-    '2. `.rakit/run.json`: bentuknya seperti dijelaskan instruksi runtime. Setelah ditulis, jalankan dengan `project_run` dan perbaiki sampai setiap proses berjalan.',
+    '2. `.rakit/run.json`: bentuknya seperti dijelaskan instruksi runtime. Setelah ditulis, jalankan dengan `project_run` dan perbaiki sampai setiap proses berjalan. Kalau repository ini tidak punya apa pun untuk dijalankan (pustaka saja, tanpa server atau aplikasi), jangan tulis berkas ini dan jangan mengarang proses; sebutkan itu di jawaban.',
     '3. `.rakit/gates.json`: bentuknya seperti contoh berikut.',
     fenced(GATES_EXAMPLE),
     'Perintah pada contoh itu hanya contoh: setiap `command` harus benar-benar ada di repository ini. Gerbang build, test, dan lint hanya ditulis kalau repository ini memilikinya; gerbang build dan test memakai `required: true`.',

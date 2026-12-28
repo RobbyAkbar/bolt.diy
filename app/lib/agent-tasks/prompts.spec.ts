@@ -45,6 +45,7 @@ describe('conflictPrompt', () => {
   it('fences the base branch and the files after the data note, and forbids git', () => {
     expect(text).toContain(`${DATA_NOTE}\n\n\`\`\`\nBranch induk: main\nsrc/a.ts\nsrc/b.ts\n\`\`\``);
     expect(text).toContain('Jangan jalankan perintah git');
+    expect(text).toContain('jangan mengubah atau membuat berkas lain, termasuk `.rakit/run.json`');
   });
 
   it('keeps the base and file names out of the prose', () => {
@@ -67,5 +68,9 @@ describe('learnRepoPrompt', () => {
     }
 
     expect(text).toContain('"timeoutSec"');
+  });
+
+  it('tells the agent not to invent a process for a repository with nothing to run', () => {
+    expect(learnRepoPrompt()).toContain('jangan tulis berkas ini dan jangan mengarang proses');
   });
 });
