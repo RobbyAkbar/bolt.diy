@@ -44,8 +44,8 @@ const run = (script: string, args: string[], env: Record<string, string> = {}) =
 
 const site = (base: string, tag: string, env: Record<string, string>) =>
   run(join(HOST, 'build-site-image.sh'), [base, tag], env);
-const check = (image: string, tcs: string, status = '0') =>
-  run(join(IMAGE, 'check-image.sh'), [image, tcs], { FAKE_DOCKER_STATUS: status });
+const check = (image: string, tcs: string, status = '0', ...rest: string[]) =>
+  run(join(IMAGE, 'check-image.sh'), [image, tcs, ...rest], { FAKE_DOCKER_STATUS: status });
 const lastCall = () => readFileSync(join(CALLS, 'call0'), 'utf8').trimEnd().split('\n');
 const builtFile = (n: string) => readFileSync(join(CALLS, 'ctx', n), 'utf8');
 
@@ -105,6 +105,49 @@ describe('sandbox image', () => {
     const r = check('i', 'node', '1');
     expect(r.status).toBe(1);
     expect(check('i', 'ruby').status).toBe(2);
+  });
+
+  it('checks .NET and PostgreSQL, plus the feed and template when a feed version is given', () => {
+    const script = () => lastCall().slice(7).join('\n');
+
+    expect(check('i', 'node dotnet').status).toBe(0);
+
+    for (const name of ['dotnet10', 'postgres', 'initdb']) {
+      expect(script()).toContain(`t ${name} `);
+    }
+
+    expect(script()).not.toMatch(/t (feed|template) /);
+
+    expect(check('i', 'node dotnet', '0', '1.0.0').status).toBe(0);
+    expect(script()).toContain('t feed ');
+    expect(script()).toContain('t template dotnet new list microo-api');
+    expect(script()).toContain('"$(cat /opt/rakit/feeds/VERSION)" = 1.0.0 ]');
+
+    expect(check('i', 'node', '0', '1.0.0').status).toBe(0);
+    expect(script()).not.toMatch(/dotnet|feed/);
+  });
+
+  it('rejects a feed version that is not a version word', () => {
+    for (const bad of ['', '1.0.0; reboot', "1'", '$(id)', 'latest']) {
+      expect(check('i', 'node dotnet', '0', bad).status).toBe(2);
+    }
+  });
+
+  it('takes .NET and the feed from build contexts, not from the network', () => {
+    const df = readFileSync(join(IMAGE, 'Dockerfile'), 'utf8');
+
+    for (const part of [
+      'FROM scratch AS feeds',
+      'FROM scratch AS dotnet',
+      '--mount=from=dotnet',
+      '--mount=from=feeds',
+      'postgresql',
+      'needs --build-context dotnet=',
+    ]) {
+      expect(df).toContain(part);
+    }
+
+    expect(df).not.toMatch(/dotnet-sdk-|packages\.microsoft\.com/);
   });
 
   it('the sandbox Dockerfile installs the required tools for every toolchain choice', () => {
