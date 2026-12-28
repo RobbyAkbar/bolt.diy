@@ -1,12 +1,11 @@
 import { workbenchStore } from '~/lib/stores/workbench';
 import { WORK_DIR } from '~/utils/constants';
 
-// The overview is last: it hides the offer, so a failure before it leaves the button to retry with.
-export const RAKIT_FILES: Record<
-  '.rakit/overview.md' | '.rakit/run.json' | '.rakit/gates.json' | '.rakit/rules.md',
-  string
-> = {
-  '.rakit/run.json': '{"version":1,"setup":[],"processes":[]}\n',
+/*
+ * No run.json: the runtime rejects one without processes, so it is written with the chat's help.
+ * The overview is last: it hides the offer, so a failure before it leaves the button to retry with.
+ */
+export const RAKIT_FILES: Record<'.rakit/overview.md' | '.rakit/gates.json' | '.rakit/rules.md', string> = {
   '.rakit/gates.json': '{"version":1,"gates":[]}\n',
   '.rakit/rules.md': `# Aturan proyek
 
@@ -27,6 +26,7 @@ Tulis tiap modul atau folder penting beserta tugasnya.
 ## Cara menjalankan
 
 Tulis yang perlu disiapkan dan perintah untuk menjalankannya.
+Berkas .rakit/run.json ditulis dengan bantuan chat saat aplikasi pertama kali dijalankan.
 `,
 };
 

@@ -192,7 +192,7 @@ describe('LearnRepo', () => {
     expect(button('repo.learn.scaffold')).toBeNull();
     fireEvent.click(button('repo.learn')!);
     await waitFor(() => expect(mocks.task).toHaveBeenCalledWith(expect.stringContaining('.rakit/gates.json'), 'A'));
-    expect(run).toHaveBeenCalledWith('learn', expect.any(Function), { done: t('repo.learn.sent') });
+    expect(run).toHaveBeenCalledWith('learn', expect.any(Function), { save: true, done: t('repo.learn.sent') });
   });
 
   it('below tier A: a blank frame instead of the agent', async () => {

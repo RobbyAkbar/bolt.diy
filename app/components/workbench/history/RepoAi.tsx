@@ -107,7 +107,10 @@ export function LearnRepo({ busy, run }: { busy: boolean; run: Run }) {
   }
 
   const learn = () =>
-    run('learn', async () => taskResult(runAgentTask(learnRepoPrompt(), 'A')), { done: t('repo.learn.sent') });
+    run('learn', async () => taskResult(runAgentTask(learnRepoPrompt(), 'A')), {
+      save: true,
+      done: t('repo.learn.sent'),
+    });
   const scaffold = () =>
     run(
       'scaffold',
