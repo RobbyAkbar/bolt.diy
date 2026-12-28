@@ -72,6 +72,14 @@ describe('sandbox image', () => {
     expect(lastCall()).toEqual(['build', '-t', 'bolt-sandbox:site', expect.any(String)]);
   });
 
+  it('allows an insecure NuGet connection for an http source only', () => {
+    expect(site('b', 't', { RAKIT_NUGET_SOURCE: 'http://nuget.corp.example/v3/index.json' }).status).toBe(0);
+    expect(builtFile('NuGet.Config')).toContain('allowInsecureConnections="true"');
+
+    expect(site('b', 't', { RAKIT_NUGET_SOURCE: 'https://nuget.corp.example/v3/index.json' }).status).toBe(0);
+    expect(builtFile('NuGet.Config')).not.toContain('allowInsecureConnections');
+  });
+
   it('still tags an empty site layer', () => {
     expect(site('bolt-sandbox:latest', 'bolt-sandbox:site', {}).status).toBe(0);
     expect(builtFile('Dockerfile').trim()).toBe('FROM bolt-sandbox:latest');
@@ -143,6 +151,7 @@ describe('sandbox image', () => {
       '--mount=from=feeds',
       'postgresql',
       'needs --build-context dotnet=',
+      'DOTNET_GENERATE_ASPNET_CERTIFICATE=false',
     ]) {
       expect(df).toContain(part);
     }

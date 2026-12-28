@@ -30,7 +30,8 @@ RUN set -eu; \
   rm /tmp/gitleaks.tgz; \
   gitleaks version
 
-ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+# No HTTPS dev certificate: its private key would be baked in and shared by every sandbox.
+ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_GENERATE_ASPNET_CERTIFICATE=false
 
 # One case per toolchain word; an unknown word fails the build.
 # The feed is copied from a mount, in this same RUN, so that it is stored in one layer only.
