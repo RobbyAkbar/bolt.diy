@@ -29,6 +29,13 @@ ENV VITE_PUBLIC_APP_URL=${VITE_PUBLIC_APP_URL}
 COPY package.json pnpm-lock.yaml* pnpm-workspace.yaml ./
 RUN pnpm fetch
 
+# curl for the production healthcheck, and a verified CA bundle for outbound HTTPS. Here, before the source is
+# copied, so a source change does not run it again: it downloads from the Debian mirror every time it runs.
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+  && update-ca-certificates \
+  && test -s /etc/ssl/certs/ca-certificates.crt \
+  && rm -rf /var/lib/apt/lists/*
+
 # Copy source and build
 COPY . .
 COPY --from=docs /site ./public/docs
@@ -60,12 +67,6 @@ ENV WRANGLER_SEND_METRICS=false \
 
 # Note: API keys should be provided at runtime via docker run -e or docker-compose
 # Example: docker run -e OPENAI_API_KEY=your_key_here ...
-
-# Install curl for healthchecks and verify the CA bundle for outbound HTTPS
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
-  && update-ca-certificates \
-  && test -s /etc/ssl/certs/ca-certificates.crt \
-  && rm -rf /var/lib/apt/lists/*
 
 # Pre-configure wrangler to disable metrics
 RUN mkdir -p /root/.config/.wrangler && \
