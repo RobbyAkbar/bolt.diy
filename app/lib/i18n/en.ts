@@ -383,6 +383,7 @@ export const en: Record<string, string> = {
     '.rakit/ frame created. Fill it in with help from the chat, then send it as the first merge request.',
   'repo.error.no-pr': 'There is no open merge request yet.',
   'repo.error.ci-not-failed': 'The newest pipeline did not fail. Press Refresh.',
+  'repo.error.ci-no-log': 'The pipeline failed, but there is no job log to read. Open the pipeline on the Git host.',
   'repo.error.task-busy': 'RakIT is still working on the previous answer. Wait until it finishes, then try again.',
   'repo.error.task-unavailable': 'The chat is not ready yet. Reload the page, then try again.',
   'repo.error.task-tier-low': 'The model in use is not strong enough for this task.',

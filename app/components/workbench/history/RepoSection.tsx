@@ -44,6 +44,7 @@ const KNOWN = [
   'nothing',
   'no-pr',
   'ci-not-failed',
+  'ci-no-log',
   'task-busy',
   'task-unavailable',
   'task-tier-low',

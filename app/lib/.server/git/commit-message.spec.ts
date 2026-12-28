@@ -2,6 +2,7 @@ import { generateText } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanSubject, describeSave } from './commit-message';
 import { asRole, createOrgTestEnv, seedOrgLlm } from '~/lib/.server/org/llm-test-kit';
+import * as policy from '~/lib/.server/org/model-policy';
 import type { ProjectEnv } from '~/lib/.server/projects/access';
 import { callRuntime } from '~/lib/.server/runtime/client';
 
@@ -67,6 +68,12 @@ describe('cleanSubject', () => {
     expect(cleanSubject('Ubah label "Simpan"')).toBe('Ubah label "Simpan"');
     expect(cleanSubject('')).toBeNull();
     expect(cleanSubject('   \n')).toBeNull();
+    expect(cleanSubject('```commit message\nPerbaiki total\n```')).toBe('Perbaiki total');
+  });
+
+  it("skips a model's inline reasoning", () => {
+    expect(cleanSubject('<think>mari kita lihat</think>\nTambah halaman login')).toBe('Tambah halaman login');
+    expect(cleanSubject('<think>belum selesai')).toBeNull();
   });
 
   it('cuts at a word boundary and drops control characters', () => {
@@ -101,7 +108,7 @@ describe('describeSave', () => {
     runtime.mockResolvedValue({ ...changes(), files: [] } as never);
     expect(await describeIt()).toBe(FALLBACK);
     expect(generate).not.toHaveBeenCalled();
-    fellBack('unchanged');
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('does not call the model or the runtime under byok', async () => {
@@ -110,7 +117,21 @@ describe('describeSave', () => {
     expect(await describeIt()).toBe(FALLBACK);
     expect(generate).not.toHaveBeenCalled();
     expect(runtime).not.toHaveBeenCalled();
-    fellBack('byok');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('does not call the model when the quota refuses the grant', async () => {
+    vi.spyOn(policy, 'authorizeLlm').mockResolvedValue(new Response('limit', { status: 429 }));
+    expect(await describeIt()).toBe(FALLBACK);
+    expect(generate).not.toHaveBeenCalled();
+    fellBack('quota');
+  });
+
+  it('falls back when the runtime refuses the changes', async () => {
+    runtime.mockRejectedValue(new Error('Git sedang dipakai proses lain'));
+    expect(await describeIt()).toBe(FALLBACK);
+    expect(generate).not.toHaveBeenCalled();
+    fellBack('error');
   });
 
   it('does not call the model when the policy refuses the grant', async () => {
@@ -148,6 +169,13 @@ describe('describeSave', () => {
     await done;
     expect(out).toBe(FALLBACK);
     fellBack('timeout');
+  });
+
+  it('bounds the list of names by characters too', async () => {
+    const files = Array.from({ length: 50 }, (_, i) => ({ status: 'A', path: `${i}`.padEnd(500, 'x') }));
+    runtime.mockResolvedValue({ ...changes('x'.repeat(100_000)), files } as never);
+    await describeIt();
+    expect(userText().length).toBeLessThan(12_000);
   });
 
   it('bounds a huge patch and outlasts its backtick runs with the fence', async () => {

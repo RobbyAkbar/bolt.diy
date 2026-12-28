@@ -16,13 +16,20 @@ const SYSTEM =
 type Changes = { files: { status: string; path: string }[]; stat: string; patch: string };
 
 /**
- * One clean line from a model's answer, or null: the first non-empty line that is not a code-fence line, without
+ * One clean line from a model's answer, or null: inline reasoning (`<think>`) removed, then the first non-empty line that is not a code-fence line, without
  * surrounding quotes or backticks and without a leading "- ", control characters removed, whitespace collapsed, cut to
  * 100 characters at a word boundary.
  */
 export function cleanSubject(raw: string): string | null {
+  const answer = raw.replace(/<think>[\s\S]*?<\/think>/g, '');
+
+  // Unclosed: the answer was cut off while still reasoning.
+  if (answer.includes('<think>')) {
+    return null;
+  }
+
   let line =
-    raw
+    answer
       .split('\n')
       .map((l) =>
         l
@@ -30,7 +37,7 @@ export function cleanSubject(raw: string): string | null {
           .replace(/\s+/g, ' ')
           .trim(),
       )
-      .find((l) => l && !/^(```|~~~)[\w-]*$/.test(l)) ?? '';
+      .find((l) => l && !/^(```[^`]*|~~~[^~]*)$/.test(l)) ?? '';
 
   let previous: string;
 
@@ -59,7 +66,7 @@ export async function describeSave(
   fallback: string,
 ): Promise<string> {
   // A fixed word per cause only: nothing from the model or the diff is logged.
-  const fellBack = (reason: 'quota' | 'policy' | 'byok' | 'unchanged' | 'empty' | 'timeout' | 'error') => {
+  const fellBack = (reason: 'quota' | 'policy' | 'empty' | 'timeout' | 'error') => {
     console.warn(`[git] commit subject fell back: ${reason}`);
     return fallback;
   };
@@ -76,7 +83,7 @@ export async function describeSave(
     }
 
     if (grant.mode !== 'org') {
-      return fellBack('byok');
+      return fallback;
     }
 
     const changes = await callRuntime<Changes>(
@@ -86,7 +93,7 @@ export async function describeSave(
     );
 
     if (!changes.files.length) {
-      return fellBack('unchanged');
+      return fallback;
     }
 
     const { apiKeys, providerSettings } = grant;
@@ -99,7 +106,7 @@ export async function describeSave(
     });
 
     const names = changes.files.slice(0, 50).map((f) => `${f.status} ${f.path}`);
-    const content = fenced([...names, changes.stat, changes.patch.slice(0, 6000)].join('\n'));
+    const content = fenced([names.join('\n').slice(0, 4000), changes.stat, changes.patch.slice(0, 6000)].join('\n'));
 
     // Raced as well as aborted: a provider call that ignores the signal must not hold the save point.
     let timer: ReturnType<typeof setTimeout> | undefined;

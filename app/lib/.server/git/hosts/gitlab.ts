@@ -259,7 +259,7 @@ export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fet
       let jobs: GlJob[] = [];
 
       if (state === 'failed') {
-        const url = `${project(path)}/pipelines/${head.id}/jobs?scope[]=failed&per_page=20`;
+        const url = `${project(path)}/pipelines/${encodeURIComponent(String(head.id))}/jobs?scope[]=failed&per_page=20`;
         jobs = await json<GlJob[]>(await request(url, undefined, false));
       }
 
@@ -284,7 +284,9 @@ export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fet
       // a section marker takes its line break with it, or it would leave an empty line behind
       const lines = (await tail(res))
         .replace(/\r\n?/g, '\n')
-        .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+        .replace(/\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)/g, '')
+        .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+        .replace(/[\x00-\x08\x0b-\x1f]/g, '')
         .replace(/section_(start|end):\d+:\S*\n?/g, '')
         .split('\n');
 

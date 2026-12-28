@@ -308,6 +308,15 @@ describe('/api/projects/:id/repo — merge steps and sending out', () => {
     expect(await audits()).toBe(before);
   });
 
+  it('ci-log: a failed pipeline with nothing to read → 409 ci-no-log', async () => {
+    await openRequest();
+    hostApi.getPipelineStatus.mockResolvedValue({ ...failedPipeline, failedJobs: [], error: null });
+
+    const res = await call('dev-eko', 'POST', repo, { op: 'ci-log' });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'The failed pipeline has no job log to read', code: 'ci-no-log' });
+  });
+
   it('ci-log: business 403; without the lease the same refusal as sync; host untouched', async () => {
     expect((await call('budi', 'POST', repo, { op: 'ci-log' })).status).toBe(403);
     await acquireLease(kit.db, project.id, (await kit.user('dev-eko')).userId, Date.now());

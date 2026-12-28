@@ -612,6 +612,24 @@ describe('workflow', () => {
       expect((await getProject(kit.db, project.id))!.prState).toBe('open');
     });
 
+    it('refreshPr: an answer the adapter cannot read → unknown, the request state still saved', async () => {
+      await withProject({ prId: '7', prUrl: 'https://x/7', prState: 'closed' });
+      prIs('open');
+      hostApi.getPipelineStatus.mockRejectedValue(new TypeError('x'));
+
+      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      expect(await refreshPr(env, ctx())).toEqual({ state: 'unknown', url: null, failedJobs: [] });
+      expect(log.mock.calls).toEqual([['[git] pipeline read failed error']]);
+      log.mockRestore();
+      expect((await getProject(kit.db, project.id))!.prState).toBe('open');
+    });
+
+    it('ciLog refuses a failed pipeline with no job log and no host error', async () => {
+      await open();
+      failed({ failedJobs: [] });
+      await expect(ciLog(env, ctx())).rejects.toMatchObject({ status: 409, code: 'ci-no-log' });
+    });
+
     it('ciLog refuses without an open request or a failed pipeline', async () => {
       await expect(ciLog(env, ctx())).rejects.toMatchObject({ status: 409, code: 'no-pr' });
 

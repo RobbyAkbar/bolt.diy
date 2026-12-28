@@ -295,6 +295,12 @@ describe('gitlab pipeline and job log', () => {
     expect(await client(reply(404)).getJobLog('g/r', '42', 3)).toBeNull();
   });
 
+  it('getJobLog drops private-mode and OSC escapes and stray control characters', async () => {
+    const f = reply(200, '\x1b[?25lnpm \x1b]0;title\x07install\x1b[?25h\x08ok');
+
+    expect(await client(f).getJobLog('g/r', '42', 3)).toBe('npm installok');
+  });
+
   it('getJobLog reads only the last 64 KiB of a long log', async () => {
     const log = Array.from({ length: 30_000 }, (_, i) => `line ${i}`).join('\n');
     expect(log.length).toBeGreaterThan(300 * 1024);

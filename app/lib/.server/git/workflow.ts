@@ -508,11 +508,8 @@ export async function refreshPr(env: ProjectEnv, context: UsageContext): Promise
 
     return pipeline && { state: pipeline.state, url: pipeline.url, failedJobs: pipeline.failedJobs.map((j) => j.name) };
   } catch (e) {
-    if (!(e instanceof GitHostError)) {
-      throw e;
-    }
-
-    console.error(`[git] pipeline read failed ${e.code}`);
+    // The request state is already saved: an answer of an unexpected shape must not fail the refresh either.
+    console.error(`[git] pipeline read failed ${e instanceof GitHostError ? e.code : 'error'}`);
 
     return { state: 'unknown', url: null, failedJobs: [] };
   }
@@ -542,6 +539,11 @@ export async function ciLog(env: ProjectEnv, context: UsageContext): Promise<CiL
         return { name, stage, tail: (log ?? '').slice(-16_000) };
       }),
     );
+
+    // E.g. a child pipeline failed: there would be nothing to hand to the agent.
+    if (!jobs.length && !pipeline.error) {
+      throw new RepoFlowError(409, 'ci-no-log', 'The failed pipeline has no job log to read');
+    }
 
     return { jobs, error: pipeline.error };
   } catch (e) {

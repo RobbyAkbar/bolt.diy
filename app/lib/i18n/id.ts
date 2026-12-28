@@ -388,6 +388,7 @@ export const id: Record<string, string> = {
     'Kerangka .rakit/ dibuat. Isi dengan bantuan chat, lalu kirim sebagai permintaan gabung pertama.',
   'repo.error.no-pr': 'Belum ada permintaan gabung yang terbuka.',
   'repo.error.ci-not-failed': 'Pipeline terbaru tidak gagal. Tekan Segarkan.',
+  'repo.error.ci-no-log': 'Pipeline gagal, tetapi tidak ada log job yang bisa dibaca. Buka pipeline di host Git.',
   'repo.error.task-busy': 'RakIT masih mengerjakan jawaban sebelumnya. Tunggu selesai, lalu coba lagi.',
   'repo.error.task-unavailable': 'Percakapan belum siap. Muat ulang halaman, lalu coba lagi.',
   'repo.error.task-tier-low': 'Model yang dipakai tidak cukup kuat untuk tugas ini.',
