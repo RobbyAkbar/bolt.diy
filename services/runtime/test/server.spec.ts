@@ -48,6 +48,7 @@ describe('runtime server', () => {
     openById: vi.fn(async (_owner: string, _id: string) => ({ id: 'sb1', workdir: '/home/project', fresh: false })),
     info: vi.fn((id: string) => (id === 'sb1' || id === HEX ? { id, owner: 'u', chatId: id, running: true } : undefined)),
     has: vi.fn((id: string) => id === 'sb1' || id === HEX),
+    evicted: vi.fn((_id: string) => false),
     touch: vi.fn(),
     stopById: vi.fn(async () => undefined),
     assign: vi.fn(),
@@ -174,6 +175,19 @@ describe('runtime server', () => {
 
     it('answers 409 for a sandbox that is not running', async () => {
       expect((await post({ 'x-rakit-internal': INTERNAL }, { op: 'status' }, 'f'.repeat(16))).status).toBe(409);
+    });
+
+    it('a sandbox stopped for its user\'s other workspace answers 409 evicted on its own routes, after the access check', async () => {
+      manager.evicted.mockReturnValue(true);
+
+      try {
+        const res = await http('/runtime/sandboxes/sb1/fs/dir?path=.');
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ error: 'Workspace stopped: its user opened another workspace', code: 'evicted' });
+        expect(ops.readdir).not.toHaveBeenCalled();
+      } finally {
+        manager.evicted.mockReturnValue(false);
+      }
     });
 
     it('answers 409, not a server error, for a sandbox that exists but was stopped', async () => {
@@ -1027,6 +1041,7 @@ describe('deploy routes and app hosts', () => {
   };
   const manager = {
     has: vi.fn(() => true),
+    evicted: vi.fn(() => false),
     touch: vi.fn(),
     assign: vi.fn(),
   };

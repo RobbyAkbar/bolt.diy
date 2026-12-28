@@ -41,6 +41,9 @@ type Options = {
   /** Where previews post their errors (the bolt window); see the runtime service's error reporter. */
   messages?: Pick<EventTarget, 'addEventListener'>;
   onPreviewError?: (error: PreviewError) => void;
+
+  /** Once: the runtime stopped this sandbox because its user opened another workspace. */
+  onEvicted?: () => void;
 };
 
 type Sandbox = { id: string; previewDomain: string; fresh?: boolean };
@@ -104,6 +107,7 @@ export function createRemoteRuntime(options: Options): Runtime {
 
   let sandbox: Promise<Sandbox> | undefined;
   let reconnectDelay = 1000;
+  let evicted = false;
 
   const waitForSandboxId = () =>
     new Promise<string>((resolve) => {
@@ -154,18 +158,27 @@ export function createRemoteRuntime(options: Options): Runtime {
     const { id } = await open();
     const res = await request(`${options.baseUrl}/sandboxes/${id}${path}`, init);
 
-    /*
-     * The sandbox was idle-stopped or the service restarted: open it again (starts it) and retry once. Only on a page
-     * someone looks at: opening stops the user's other sandboxes over the per-user limit (1 by default), so a background
-     * page's polls would take the sandbox back from the page in use, whose calls would take it back in turn.
-     */
-    if (!retried && res.status >= 500 && res.status !== 503 && visibility() === 'visible') {
+    // The sandbox was idle-stopped or the service restarted: open it again (starts it) and retry once.
+    if (!retried && res.status >= 500 && res.status !== 503) {
       sandbox = undefined;
       return call(path, init, true);
     }
 
     if (!res.ok) {
       const { error, code } = await errorBody(res);
+
+      /*
+       * Stopped because the user opened another workspace (one runs per user by default). Not opened again from here:
+       * that would stop the other one, whose page would take it back in turn. Loading the page again opens it.
+       */
+      if (code === 'evicted') {
+        if (!evicted) {
+          evicted = true;
+          options.onEvicted?.();
+        }
+
+        throw new RuntimeUnavailableError(error);
+      }
 
       // A server error is the sandbox not answering, not something about the path: callers must not read it as "no such file".
       throw res.status >= 500 ? new RuntimeUnavailableError(error) : fsError(error, code);

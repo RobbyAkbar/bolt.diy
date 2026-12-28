@@ -76,6 +76,22 @@ describe('SandboxManager', () => {
     expect(provider.stop).toHaveBeenCalledWith('sb-robby-1');
   });
 
+  it('marks a sandbox stopped for the per-user limit as evicted until it is opened again; an idle stop is not one', async () => {
+    const m = new SandboxManager(fakeProvider(), config, now);
+    await m.openById('robby', 'sb-robby-1');
+    await m.openById('robby', 'sb-robby-2');
+    expect([m.evicted('sb-robby-1'), m.evicted('sb-robby-2'), m.evicted('unknown')]).toEqual([true, false, false]);
+
+    await m.openById('robby', 'sb-robby-1');
+    expect([m.evicted('sb-robby-1'), m.evicted('sb-robby-2')]).toEqual([false, true]);
+
+    await m.openById('other', 'sb-other-1');
+    clock += 31 * MIN;
+    await m.sweep();
+    expect(m.info('sb-other-1')?.running).toBe(false);
+    expect(m.evicted('sb-other-1')).toBe(false);
+  });
+
   it('preempts the longest-idle sandbox when full and someone idles past the threshold', async () => {
     const provider = fakeProvider();
     const m = new SandboxManager(provider, config, now);
