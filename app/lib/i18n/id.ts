@@ -371,7 +371,7 @@ export const id: Record<string, string> = {
   'runtime.evicted':
     'Workspace proyek ini dihentikan karena pemegangnya membuka proyek lain (jumlah workspace yang berjalan per pengguna dibatasi). Muat ulang halaman ini untuk menjalankannya lagi; workspace yang lain akan dihentikan.',
   'repo.error.nothing':
-    'Belum ada yang bisa dikirim: branch kerja ini tidak punya perubahan di luar branch induk. Ubah sesuatu dulu, lalu kirim lagi.',
+    'Belum ada yang bisa dikirim: branch kerja ini tidak punya perubahan di luar branch induk. Ubah sesuatu dulu, lalu kirim lagi. Bila permintaan gabungnya sudah digabung di host Git, tekan "Segarkan".',
   'repo.error.unavailable':
     'Layanan workspace tidak menjawab. Coba lagi beberapa saat lagi; bila terus begini, hubungi admin.',
 };

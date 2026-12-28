@@ -332,8 +332,32 @@ export async function publish(
   const { remote: readRemote } = await authedRemote(env, context, 'read');
   const { remote, client, source } = await authedRemote(env, context, 'write');
 
+  const entry = { targetType: 'project', targetId: project.id, projectId: project.id };
+
+  // A send the host refused for its token is on record, and the user's own token is marked for the Repo page.
+  const refusedToken = async (by = source) => {
+    await audit(env, request, {
+      ...entry,
+      action: 'project.send_refused',
+      detail: { branch, reason: 'auth', tokenSource: by },
+    });
+
+    if (by === 'user') {
+      await noteUserToken(env, project.gitHostId, true);
+    }
+  };
+
+  // Reads use the service token: a refusal there is that token's, never the user's.
+  const readRefused = async (e: unknown): Promise<never> => {
+    if (e instanceof RepoFlowError && e.code === 'auth') {
+      await refusedToken('service');
+    }
+
+    throw e;
+  };
+
   await savePoint(env, context, 'Titik simpan sebelum dikirim');
-  await git(env, context, { op: 'fetch', remote: readRemote, base: project.baseBranch });
+  await git(env, context, { op: 'fetch', remote: readRemote, base: project.baseBranch }).catch(readRefused);
 
   const merged = await git<{ merged: boolean; conflicts: string[] }>(env, context, {
     op: 'merge',
@@ -347,21 +371,6 @@ export async function publish(
       conflicts: merged.conflicts,
     });
   }
-
-  const entry = { targetType: 'project', targetId: project.id, projectId: project.id };
-
-  // A send the host refused for its token is on record, and the user's own token is marked for the Repo page.
-  const refusedToken = async () => {
-    await audit(env, request, {
-      ...entry,
-      action: 'project.send_refused',
-      detail: { branch, reason: 'auth', tokenSource: source },
-    });
-
-    if (source === 'user') {
-      await noteUserToken(env, project.gitHostId, true);
-    }
-  };
 
   let pushed: { head: string };
 
@@ -378,7 +387,7 @@ export async function publish(
     }
 
     if (e.code === 'rejected') {
-      await takeHostBranch(env, context, readRemote, branch, e);
+      await takeHostBranch(env, context, readRemote, branch, e).catch(readRefused);
     }
 
     if (e.code === 'secrets') {
