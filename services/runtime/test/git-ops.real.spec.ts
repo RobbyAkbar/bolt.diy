@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -222,6 +222,24 @@ describe.skipIf(!hasGit)('git operations on a real repository', () => {
 
     expect(await commit('next')).toMatchObject({ committed: true });
     expect(sh('-c', 'core.quotePath=false', 'show', '--name-only', '--format=').split('\n')).toEqual(['a.txt', 'new é.txt']);
+  });
+
+  it('changes names a tracked .env but keeps its content out of the patch', async () => {
+    mkdirSync(join(dir, 'config'));
+    write('.env', 'K=old\n');
+    write('config/.env.local', 'K=old\n');
+    sh('add', '-f', '.env', 'config/.env.local');
+    sh('-c', 'user.name=T', '-c', 'user.email=t@x', 'commit', '-qm', 'tracked env');
+    write('.env', 'K=hunter2\n');
+    write('config/.env.local', 'K=swordfish\n');
+    write('a.txt', 'one\ntwo\n');
+
+    const r = await changes();
+
+    expect(r.files.map((f: any) => f.path)).toEqual(['.env', 'a.txt', 'config/.env.local']);
+    expect(r.stat).toContain('3 files changed');
+    expect(r.patch).toContain('+two');
+    expect(r.patch).not.toMatch(/hunter2|swordfish|diff --git .*\.env/);
   });
 
   it('changes is empty for a clean tree', async () => {

@@ -100,7 +100,7 @@ describe('runGit', () => {
     const { provider } = fakeProvider({
       'diff --cached --quiet': { code: 1 },
       'diff --cached --name-status': { out: Array.from({ length: 501 }, (_, i) => `A\tf${i}`).join('\n') },
-      'diff --cached --no-color --no-ext-diff --no-textconv --unified=1': { out: 'x'.repeat(70_000) },
+      'diff --cached --no-color --no-ext-diff --no-textconv --unified=1 -- . :(exclude,glob)**/.env :(exclude,glob)**/.env.*': { out: 'x'.repeat(70_000) },
     });
     const r = (await runGit(provider, 'id', { op: 'changes' })) as any;
 

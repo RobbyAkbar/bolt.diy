@@ -118,6 +118,8 @@ const DEFAULT_EXCLUDES = [
   '.rakit/cache/',
 ];
 const SECRET_EXCLUDES = ['# rakit secrets', '.env', '.env.*', '!.env.example'];
+// The same names as pathspecs: the exclude file does not cover a secret file that is already tracked.
+const SECRET_PATHSPECS = SECRET_EXCLUDES.filter((p) => !/^[#!]/.test(p)).map((p) => `:(exclude,glob)**/${p}`);
 // Appends a list once, keyed by its first line; a repository made before the marker existed gets it on its next commit.
 const ensureExcludes = (marker: string) =>
   `mkdir -p .git/info && { grep -qxF '${marker}' .git/info/exclude 2>/dev/null || cat >> .git/info/exclude; }`;
@@ -541,7 +543,8 @@ export async function runGit(
       };
       const files = nameStatus(await diff('--name-status'));
       const stat = await diff('--shortstat');
-      const patch = await diff('--no-color', '--no-ext-diff', '--no-textconv', '--unified=1').catch((error) => {
+      const unified = ['--no-color', '--no-ext-diff', '--no-textconv', '--unified=1'];
+      const patch = await diff(...unified, '--', '.', ...SECRET_PATHSPECS).catch((error) => {
         // A patch too large to read is left out; the file list still describes the save point.
         if (error.message !== TOO_BIG) {
           throw error;
