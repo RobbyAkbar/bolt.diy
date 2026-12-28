@@ -6,7 +6,7 @@ import type { HelperSession, SandboxProvider } from './provider.js';
 /** HTTP 409 `{ error, code, findings? }`. */
 export class GitRemoteError extends Error {
   constructor(
-    readonly code: 'auth' | 'unreachable' | 'rejected' | 'not-empty' | 'secrets' | 'no-base',
+    readonly code: 'auth' | 'unreachable' | 'rejected' | 'not-empty' | 'secrets' | 'no-base' | 'no-scanner',
     message: string,
     readonly findings?: { rule: string; file: string; commit: string }[],
   ) {
@@ -271,11 +271,21 @@ async function steps(
         );
       }
 
+      // 127: the image was built before gitleaks was added to services/runtime/image/Dockerfile.
+      if (scan.code === 127) {
+        throw new GitRemoteError(
+          'no-scanner',
+          'Pemindai rahasia (gitleaks) tidak ada di image sandbox, jadi tidak ada yang dikirim. Admin perlu membangun ulang image sandbox.',
+        );
+      }
+
       if (scan.code !== 0) {
         throw failed('secret scan', { code: scan.code, out: scrub(scan.out, remote) });
       }
 
       await withToken('push', ['-C', relay, 'push', remote.url, `${head}:refs/heads/${request.branch}`]);
+      // What the host now has, for `git reset --soft origin/<branch>` (dropping commits that were never sent).
+      await ok('update-ref', sgit(['update-ref', `refs/remotes/origin/${request.branch}`, head]));
 
       return { op: 'push', head };
     }
