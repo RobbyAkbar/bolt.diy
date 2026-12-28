@@ -105,6 +105,19 @@ describe('WorkbenchStore actions', () => {
   });
 });
 
+describe('WorkbenchStore firstArtifact', () => {
+  it("skips the artifact that carries the user's own edits, so it never names the chat", () => {
+    const store = new WorkbenchStore();
+    const add = (id: string, title: string) => store.addArtifact({ messageId: `m-${id}`, id, title } as never);
+
+    add('1700000000000', 'User Updated Files');
+    expect(store.firstArtifact).toBeUndefined();
+
+    add('stok', 'Halaman stok');
+    expect(store.firstArtifact).toMatchObject({ id: 'stok', title: 'Halaman stok' });
+  });
+});
+
 describe('WorkbenchStore view selection', () => {
   it('starts open and preserves the user choice through a programmatic view change', () => {
     const store = new WorkbenchStore();

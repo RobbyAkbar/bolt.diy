@@ -104,9 +104,12 @@ export const detectProjectType = async (
   return { type: '', setupCommand: '', followupMessage: '' };
 };
 
+/** Title of the artifact that carries the user's own edits to the model: never a name for the chat. */
+export const USER_UPDATE_TITLE = 'User Updated Files';
+
 export const filesToArtifacts = (files: { [path: string]: { content: string } }, id: string): string => {
   return `
-<boltArtifact id="${id}" title="User Updated Files">
+<boltArtifact id="${id}" title="${USER_UPDATE_TITLE}">
 ${Object.keys(files)
   .map(
     (filePath) => `

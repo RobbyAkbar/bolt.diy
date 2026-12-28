@@ -20,6 +20,7 @@ import DeployChatAlert from '~/components/deploy/DeployAlert';
 import { Menu } from '~/components/sidebar/Menu.client';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import { WorkbenchReopenButton } from '~/components/workbench/WorkbenchReopenButton';
+import { RepoSection } from '~/components/workbench/history/RepoSection';
 import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/apiKeys';
 import { removeSecureCookie } from '~/lib/api/secure-cookies';
 
@@ -412,6 +413,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 <p className="text-md lg:text-xl mb-8 text-bolt-elements-textSecondary animate-fade-in animation-delay-200">
                   Bring ideas to life in seconds or get help on existing projects.
                 </p>
+              </div>
+            )}
+            {/* Before the first message there is no workbench, so no History tab: the Git state shows here. */}
+            {!chatStarted && project?.repoPath && (
+              <div className="mx-auto w-full max-w-chat px-4 lg:px-0">
+                <RepoSection />
               </div>
             )}
             <StickToBottom
