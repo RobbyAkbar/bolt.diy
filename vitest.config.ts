@@ -44,6 +44,7 @@ const DOM_TESTS = [
   'app/components/chat/Chat.spec.tsx',
   'app/components/chat/RequirementsSummaryCard.spec.tsx',
   'app/components/chat/RuntimeToggle.spec.tsx',
+  'app/lib/agent-tasks/useAgentTasks.spec.tsx',
   'app/components/workbench/requirements/RequirementsPanel.spec.tsx',
   'app/components/workbench/history/HistoryPanel.spec.tsx',
   'app/components/workbench/history/RepoSection.spec.tsx',
