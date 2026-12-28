@@ -285,6 +285,78 @@ describe('gitlab pipeline and job log', () => {
 
     expect(await errorOf(invalid)).toBe(invalid);
     expect(await errorOf('x'.repeat(5000))).toBe('x'.repeat(2000));
+    expect(await errorOf('\x1b[31mbad\x1b[0m\x00 file')).toBe('bad file');
+  });
+
+  describe('a failed pipeline without jobs', () => {
+    const messages = (...content: unknown[]) => ({
+      data: { project: { pipeline: { errorMessages: { nodes: content.map((c) => ({ content: c })) } } } },
+    });
+
+    /** Answers the merge request, an empty list of jobs, then `graphql` for the GraphQL call. */
+    const hostWith = (graphql: () => Response | Promise<Response>, head: object = pipeline('failed')) =>
+      vi.fn(async (url: RequestInfo | URL, _init?: RequestInit) =>
+        String(url).endsWith('/api/graphql')
+          ? graphql()
+          : Response.json(String(url).includes('/jobs?') ? [] : mr(head)),
+      );
+
+    it('reads the CI file error from GraphQL, since REST leaves yaml_errors empty', async () => {
+      const f = hostWith(() => Response.json(messages('jobs tes config should implement the script: keyword', 'two')));
+
+      expect(await client(f).getPipelineStatus('g/r', '3')).toEqual({
+        id: '8',
+        url: 'p',
+        state: 'failed',
+        failedJobs: [],
+        error: 'jobs tes config should implement the script: keyword\ntwo',
+      });
+
+      const [url, init] = f.mock.calls[2];
+      expect(url).toBe(`${BASE}/api/graphql`);
+      expect(init).toMatchObject({ method: 'POST', redirect: 'manual' });
+      expect(init!.headers).toMatchObject({ 'PRIVATE-TOKEN': 'tok', 'Content-Type': 'application/json' });
+      expect(JSON.parse(String(init!.body)).variables).toEqual({ path: 'g/r', id: 'gid://gitlab/Ci::Pipeline/8' });
+    });
+
+    it('cuts the messages to 2000 characters and drops control characters', async () => {
+      const errorOf = async (...content: unknown[]) =>
+        (await client(hostWith(() => Response.json(messages(...content)))).getPipelineStatus('g/r', '3'))?.error;
+
+      expect(await errorOf('x'.repeat(5000))).toBe('x'.repeat(2000));
+      expect(await errorOf('a\x1b[31mb\x00c\nd', 7, '')).toBe('abc\nd');
+      expect(await errorOf()).toBeNull();
+    });
+
+    it('does not ask when REST already has the error', async () => {
+      const f = hostWith(() => Response.json(messages('other')), pipeline('failed', { yaml_errors: 'from rest' }));
+
+      expect((await client(f).getPipelineStatus('g/r', '3'))?.error).toBe('from rest');
+      expect(f).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the status when the messages cannot be read', async () => {
+      const answers: Array<() => Response | Promise<Response>> = [
+        () => new Response('nope', { status: 500 }),
+        () => Response.json(messages('not for us'), { status: 500 }),
+        () => new Response('{}', { status: 403 }),
+        () => new Response('<html>', { status: 200 }),
+        () => new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/' } }),
+        () => Response.json({ data: { project: null } }),
+        () => Response.json({ data: { project: { pipeline: null } } }),
+        () => Response.json({ data: { project: { pipeline: { errorMessages: { nodes: 'x' } } } } }),
+        () => Response.json({ errors: [{ message: 'field does not exist' }] }),
+        () => Promise.reject(new TypeError('fetch failed')),
+      ];
+
+      for (const [i, graphql] of answers.entries()) {
+        expect(await client(hostWith(graphql)).getPipelineStatus('g/r', '3'), String(i)).toMatchObject({
+          state: 'failed',
+          failedJobs: [],
+          error: null,
+        });
+      }
+    });
   });
 
   it('getJobLog returns the last lines, cleaned', async () => {
