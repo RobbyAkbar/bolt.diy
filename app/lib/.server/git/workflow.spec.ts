@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitHostError } from './hosts/types';
 import { gitSecretName, createGitHost } from './store';
-import { cloneRepo, publish, refreshPr, repoView, RepoFlowError, startCycle, syncBase } from './workflow';
+import { ciLog, cloneRepo, publish, refreshPr, repoView, RepoFlowError, startCycle, syncBase } from './workflow';
 import type { ProjectEnv } from '~/lib/.server/projects/access';
 import { createProject, getProject, updateProjectGit, type Project } from '~/lib/.server/projects/store';
 import { projectsKit } from '~/lib/.server/projects/test-kit';
@@ -18,6 +18,8 @@ const hostApi = vi.hoisted(() => ({
   createPullRequest: vi.fn(),
   getPullRequest: vi.fn(),
   findOpenPullRequest: vi.fn(),
+  getPipelineStatus: vi.fn(),
+  getJobLog: vi.fn(),
 }));
 
 vi.mock('~/lib/.server/git/hosts', async (orig) => ({
@@ -47,6 +49,9 @@ beforeEach(async () => {
   hostApi.createPullRequest.mockReset();
   hostApi.getPullRequest.mockReset();
   hostApi.findOpenPullRequest.mockReset();
+  hostApi.getPipelineStatus.mockReset();
+  hostApi.getPipelineStatus.mockResolvedValue(null);
+  hostApi.getJobLog.mockReset();
   hostApi.findOpenPullRequest.mockResolvedValue(null);
   hostApi.createPullRequest.mockResolvedValue({
     id: '7',
@@ -545,6 +550,96 @@ describe('workflow', () => {
       await refreshPr(env, ctx());
       expect(hostApi.getPullRequest).toHaveBeenCalledWith('corp/shop', '7');
       expect((await getProject(kit.db, project.id))!.prState).toBe('merged');
+    });
+
+    const open = () => withProject({ prId: '7', prUrl: 'https://x/7', prState: 'open' });
+
+    const prIs = (state: 'open' | 'merged') =>
+      hostApi.getPullRequest.mockResolvedValue({ id: '7', url: 'https://x/7', state, title: 't' });
+
+    const job = (n: number) => ({ id: `${n}`, name: `job${n}`, stage: 'test' });
+
+    const failed = (patch: object = {}) =>
+      hostApi.getPipelineStatus.mockResolvedValue({
+        id: '9',
+        url: 'https://x/p/9',
+        state: 'failed',
+        failedJobs: [job(1)],
+        error: null,
+        ...patch,
+      });
+
+    it('refreshPr returns the pipeline of an open request, failed jobs by name', async () => {
+      await open();
+      prIs('open');
+      failed({ failedJobs: [job(1), job(2)] });
+      expect(await refreshPr(env, ctx())).toEqual({
+        state: 'failed',
+        url: 'https://x/p/9',
+        failedJobs: ['job1', 'job2'],
+      });
+      expect(hostApi.getPipelineStatus).toHaveBeenCalledWith('corp/shop', '7');
+    });
+
+    it('refreshPr: a merged request → null without reading a pipeline', async () => {
+      await open();
+      prIs('merged');
+      expect(await refreshPr(env, ctx())).toBeNull();
+      expect(hostApi.getPipelineStatus).not.toHaveBeenCalled();
+    });
+
+    it('refreshPr: a failed pipeline read → unknown, the request state still saved, only the code logged', async () => {
+      await withProject({ prId: '7', prUrl: 'https://x/7', prState: 'closed' });
+      prIs('open');
+      hostApi.getPipelineStatus.mockRejectedValue(new GitHostError('x', 'auth'));
+
+      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      expect(await refreshPr(env, ctx())).toEqual({ state: 'unknown', url: null, failedJobs: [] });
+      expect(log.mock.calls).toEqual([['[git] pipeline read failed auth']]);
+      log.mockRestore();
+      expect((await getProject(kit.db, project.id))!.prState).toBe('open');
+    });
+
+    it('ciLog refuses without an open request or a failed pipeline', async () => {
+      await expect(ciLog(env, ctx())).rejects.toMatchObject({ status: 409, code: 'no-pr' });
+
+      await withProject({ prId: '7', prUrl: 'https://x/7', prState: 'merged' });
+      await expect(ciLog(env, ctx())).rejects.toMatchObject({ status: 409, code: 'no-pr' });
+
+      await open();
+      await expect(ciLog(env, ctx())).rejects.toMatchObject({ status: 409, code: 'ci-not-failed' });
+      failed({ state: 'passed' });
+      await expect(ciLog(env, ctx())).rejects.toMatchObject({ status: 409, code: 'ci-not-failed' });
+      expect(hostApi.getJobLog).not.toHaveBeenCalled();
+    });
+
+    it('ciLog reads the first 3 failed jobs, 200 lines each, cut to the last 16000 characters', async () => {
+      await open();
+      failed({ failedJobs: [1, 2, 3, 4, 5].map(job) });
+      hostApi.getJobLog
+        .mockResolvedValueOnce(`${'a'.repeat(24_000)}${'b'.repeat(16_000)}`)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce('boom');
+
+      expect(await ciLog(env, ctx())).toEqual({
+        jobs: [
+          { name: 'job1', stage: 'test', tail: 'b'.repeat(16_000) },
+          { name: 'job2', stage: 'test', tail: '' },
+          { name: 'job3', stage: 'test', tail: 'boom' },
+        ],
+        error: null,
+      });
+      expect(hostApi.getJobLog.mock.calls).toEqual(['1', '2', '3'].map((id) => ['corp/shop', id, 200]));
+    });
+
+    it('ciLog: a pipeline that failed before any job gives the host error; a host failure is mapped', async () => {
+      await open();
+      failed({ failedJobs: [], error: 'bad yaml' });
+      expect(await ciLog(env, ctx())).toEqual({ jobs: [], error: 'bad yaml' });
+
+      failed();
+      hostApi.getJobLog.mockRejectedValueOnce(new GitHostError('host text', 'unreachable'));
+      await expect(ciLog(env, ctx())).rejects.toMatchObject({ status: 503, code: 'host-unreachable' });
     });
   });
 });

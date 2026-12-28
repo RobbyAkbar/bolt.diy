@@ -1,6 +1,6 @@
 import { noteUserToken, resolveGitAuth } from './auth';
 import { hostClient } from './hosts';
-import { GitHostError } from './hosts/types';
+import { GitHostError, type HostPipeline } from './hosts/types';
 import { getGitHost } from './store';
 import { isBaseBranch, WORK_BRANCH } from './validate';
 import { audit } from '~/lib/.server/org/audit';
@@ -467,11 +467,15 @@ export async function publish(
   }
 }
 
-export async function refreshPr(env: ProjectEnv, context: UsageContext): Promise<void> {
+export type PipelineView = { state: HostPipeline['state'] | 'unknown'; url: string | null; failedJobs: string[] };
+export type CiLog = { jobs: { name: string; stage: string; tail: string }[]; error: string | null };
+
+/** null = no open request, or the host has no pipeline for it. */
+export async function refreshPr(env: ProjectEnv, context: UsageContext): Promise<PipelineView | null> {
   const project = connected(env.project);
 
   if (!project.prId) {
-    return;
+    return null;
   }
 
   const { client, source } = await authedRemote(env, context, 'read');
@@ -480,7 +484,58 @@ export async function refreshPr(env: ProjectEnv, context: UsageContext): Promise
     throw hostFailure(e, source);
   });
 
-  if (pr) {
-    await updateProjectGit(env.db, project.id, { prState: pr.state });
+  if (!pr) {
+    return null;
+  }
+
+  await updateProjectGit(env.db, project.id, { prState: pr.state });
+
+  if (pr.state !== 'open') {
+    return null;
+  }
+
+  try {
+    const pipeline = await client.getPipelineStatus(project.repoPath, project.prId);
+
+    return pipeline && { state: pipeline.state, url: pipeline.url, failedJobs: pipeline.failedJobs.map((j) => j.name) };
+  } catch (e) {
+    if (!(e instanceof GitHostError)) {
+      throw e;
+    }
+
+    console.error(`[git] pipeline read failed ${e.code}`);
+
+    return { state: 'unknown', url: null, failedJobs: [] };
+  }
+}
+
+export async function ciLog(env: ProjectEnv, context: UsageContext): Promise<CiLog> {
+  const project = connected(env.project);
+  const { prId } = project;
+
+  if (!prId || project.prState !== 'open') {
+    throw new RepoFlowError(409, 'no-pr', 'No open merge request');
+  }
+
+  const { client, source } = await authedRemote(env, context, 'read');
+
+  try {
+    const pipeline = await client.getPipelineStatus(project.repoPath, prId);
+
+    if (pipeline?.state !== 'failed') {
+      throw new RepoFlowError(409, 'ci-not-failed', 'The newest pipeline did not fail');
+    }
+
+    const jobs = await Promise.all(
+      pipeline.failedJobs.slice(0, 3).map(async ({ id, name, stage }) => {
+        const log = await client.getJobLog(project.repoPath, id, 200);
+
+        return { name, stage, tail: (log ?? '').slice(-16_000) };
+      }),
+    );
+
+    return { jobs, error: pipeline.error };
+  } catch (e) {
+    throw hostFailure(e, source);
   }
 }

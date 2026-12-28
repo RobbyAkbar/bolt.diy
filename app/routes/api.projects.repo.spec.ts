@@ -26,6 +26,8 @@ const hostApi = vi.hoisted(() => ({
   createPullRequest: vi.fn(),
   getPullRequest: vi.fn(),
   findOpenPullRequest: vi.fn(),
+  getPipelineStatus: vi.fn(),
+  getJobLog: vi.fn(),
 }));
 
 const runtime = vi.mocked(callRuntime);
@@ -39,6 +41,9 @@ let repo: string;
 beforeEach(async () => {
   hostApi.createPullRequest.mockReset();
   hostApi.createPullRequest.mockResolvedValue({ id: '7', url: 'https://git.corp/mr/7', state: 'open', title: 't' });
+  hostApi.getPipelineStatus.mockReset();
+  hostApi.getPipelineStatus.mockResolvedValue(null);
+  hostApi.getJobLog.mockReset();
   hostApi.getPullRequest.mockReset();
   hostApi.getPullRequest.mockResolvedValue({ id: '7', url: 'https://git.corp/mr/7', state: 'merged', title: 't' });
   runtime.mockReset();
@@ -223,6 +228,68 @@ describe('/api/projects/:id/repo — merge steps and sending out', () => {
     const res = await call('vera', 'POST', repo, { op: 'refresh-pr' });
     expect(res.status).toBe(200);
     expect(((await res.json()) as any).pr.state).toBe('merged');
+  });
+
+  const openRequest = async () => {
+    await call('dev-eko', 'POST', repo, { op: 'clone' });
+    await call('dev-eko', 'POST', repo, { op: 'publish', title: 'Fitur' });
+    hostApi.getPullRequest.mockResolvedValue({ id: '7', url: 'https://git.corp/mr/7', state: 'open', title: 't' });
+  };
+  const failedPipeline = {
+    id: '9',
+    url: 'https://git.corp/p/9',
+    state: 'failed',
+    failedJobs: [{ id: '3', name: 'test', stage: 'test' }],
+    error: null,
+  };
+
+  const viewFor = async (who: string) => (await (await call(who, 'GET', repo)).json()) as object;
+
+  it('refresh-pr answers the view with the pipeline, null when there is none', async () => {
+    await openRequest();
+
+    const none = await call('vera', 'POST', repo, { op: 'refresh-pr' });
+    expect(await none.json()).toEqual({ ...(await viewFor('vera')), pipeline: null });
+
+    hostApi.getPipelineStatus.mockResolvedValue(failedPipeline);
+
+    const res = await call('vera', 'POST', repo, { op: 'refresh-pr' });
+    expect(await res.json()).toEqual({
+      ...(await viewFor('vera')),
+      pipeline: { state: 'failed', url: 'https://git.corp/p/9', failedJobs: ['test'] },
+    });
+  });
+
+  it('ci-log answers the view with the failed job logs, no audit row; ci-not-failed → 409', async () => {
+    await openRequest();
+
+    const refused = await call('dev-eko', 'POST', repo, { op: 'ci-log' });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: 'The newest pipeline did not fail', code: 'ci-not-failed' });
+
+    hostApi.getPipelineStatus.mockResolvedValue(failedPipeline);
+    hostApi.getJobLog.mockResolvedValue('boom');
+
+    const audits = async () => (await kit.db.prepare('SELECT action FROM audit_log').all()).results.length;
+    const before = await audits();
+    const res = await call('dev-eko', 'POST', repo, { op: 'ci-log' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      ...(await viewFor('dev-eko')),
+      ciLog: { jobs: [{ name: 'test', stage: 'test', tail: 'boom' }], error: null },
+    });
+    expect(await audits()).toBe(before);
+  });
+
+  it('ci-log: business 403; without the lease the same refusal as sync; host untouched', async () => {
+    expect((await call('budi', 'POST', repo, { op: 'ci-log' })).status).toBe(403);
+    await acquireLease(kit.db, project.id, (await kit.user('dev-eko')).userId, Date.now());
+
+    const sync = await call('dev-fira', 'POST', repo, { op: 'sync' });
+    const res = await call('dev-fira', 'POST', repo, { op: 'ci-log' });
+    expect([res.status, await res.json()]).toEqual([sync.status, await sync.json()]);
+    expect(res.status).toBe(409);
+    expect(hostApi.getPipelineStatus).not.toHaveBeenCalled();
   });
 });
 
