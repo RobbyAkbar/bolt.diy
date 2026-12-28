@@ -275,6 +275,8 @@ export const id: Record<string, string> = {
   'repos.tokens.save': 'Simpan token',
   'repos.tokens.remove': 'Hapus token',
   'repos.tokens.saved': 'Token tersimpan (••••{last4}).',
+  'repos.tokens.refused':
+    'Host Git menolak token ini pada kiriman terakhir yang memakainya. Simpan token baru, atau hapus token ini agar kiriman memakai akun layanan.',
   'repos.tokens.removeConfirmTitle': 'Hapus token pribadi?',
   'repos.tokens.removeConfirm':
     'Token pribadi Anda untuk {host} dihapus dari RakIT, dan kiriman berikutnya memakai akun layanan. Token itu sendiri tidak dicabut di host Git.',

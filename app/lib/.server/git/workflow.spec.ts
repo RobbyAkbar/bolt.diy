@@ -462,6 +462,39 @@ describe('workflow', () => {
       });
     });
 
+    it('a send refused for the token is in the audit log and marks the user token; a send that works clears the mark', async () => {
+      const refusedAt = async () =>
+        (await kit.db.prepare("SELECT refused_at FROM user_secrets WHERE name LIKE 'git.%'").first<any>())?.refused_at;
+      const refusals = async () =>
+        (await kit.db.prepare("SELECT detail FROM audit_log WHERE action = 'project.send_refused'").all()).results.map(
+          (r: any) => JSON.parse(r.detail),
+        );
+
+      const works = runtime.getMockImplementation()!;
+
+      runtime.mockImplementation(async (c, p, body: any) => {
+        if (body.op === 'push') {
+          throw new RuntimeError('Auth failed', 409, { code: 'auth' });
+        }
+
+        return works(c, p, body);
+      });
+      await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({ code: 'auth' });
+      expect(await refusals()).toEqual([{ branch: branch(), reason: 'auth', tokenSource: 'user' }]);
+      expect(await refusedAt()).toMatch(/^20\d\d-/);
+
+      // Pushed, then the host's API refuses the same token: recorded as well.
+      runtime.mockImplementation(works);
+      hostApi.createPullRequest.mockRejectedValueOnce(new GitHostError('nope', 'auth'));
+      await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({ code: 'auth' });
+      expect(await refusals()).toHaveLength(2);
+      expect(await refusedAt()).toMatch(/^20\d\d-/);
+
+      await publish(env, ctx(), req(), input);
+      expect(await refusedAt()).toBeNull();
+      expect(await refusals()).toHaveLength(2);
+    });
+
     it('refreshPr: a host auth failure → 409 auth with the read source', async () => {
       await withProject({ prId: '7', prUrl: 'https://x/7', prState: 'open' });
       hostApi.getPullRequest.mockRejectedValueOnce(new GitHostError('nope', 'auth'));

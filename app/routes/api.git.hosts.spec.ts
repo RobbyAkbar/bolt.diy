@@ -98,8 +98,15 @@ describe('personal git token api', () => {
         allowUserTokens: true,
         hasUserToken: true,
         userTokenLast4: '2345',
+        userTokenRefused: false,
       },
     ]);
+
+    // A refusal noted by a send shows until a new token is saved.
+    await kit.db.prepare("UPDATE user_secrets SET refused_at = '2026-12-28T00:00:00.000Z'").run();
+    expect(((await (await send('GET', '/api/git/hosts')).json()) as any)[0].userTokenRefused).toBe(true);
+    expect((await send('PUT', path, { token: TOKEN })).status).toBe(204);
+    expect(((await (await send('GET', '/api/git/hosts')).json()) as any)[0].userTokenRefused).toBe(false);
 
     expect((await send('DELETE', path)).status).toBe(204);
     expect(((await (await send('GET', '/api/git/hosts')).json()) as any)[0]).toMatchObject({
@@ -112,7 +119,7 @@ describe('personal git token api', () => {
         .prepare("SELECT action, detail FROM audit_log WHERE action LIKE 'git_token.%' ORDER BY id")
         .all<any>()
     ).results;
-    expect(rows.map((r: any) => r.action)).toEqual(['git_token.saved', 'git_token.removed']);
+    expect(rows.map((r: any) => r.action)).toEqual(['git_token.saved', 'git_token.saved', 'git_token.removed']);
     expect(rows.every((r: any) => r.detail === JSON.stringify({ hostId: h.id }))).toBe(true);
   });
 });

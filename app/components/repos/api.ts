@@ -7,6 +7,7 @@ export type Host = {
   allowUserTokens: boolean;
   hasUserToken: boolean;
   userTokenLast4: string | null;
+  userTokenRefused: boolean;
 };
 export type HostRepo = { path: string; name: string; defaultBranch: string; empty: boolean; webUrl: string };
 export type Audience = 'developer' | 'business' | 'all';

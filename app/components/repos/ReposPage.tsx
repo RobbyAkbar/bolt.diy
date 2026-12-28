@@ -203,6 +203,7 @@ export function ReposPage() {
                     <button type="button" className={btn} onClick={() => setRemoving(host)}>
                       {t('repos.tokens.remove')}
                     </button>
+                    {host.userTokenRefused && <span role="alert">{t('repos.tokens.refused')}</span>}
                   </>
                 )}
               </>

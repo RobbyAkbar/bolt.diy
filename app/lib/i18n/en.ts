@@ -272,6 +272,8 @@ export const en: Record<string, string> = {
   'repos.tokens.save': 'Save token',
   'repos.tokens.remove': 'Remove token',
   'repos.tokens.saved': 'Token saved (••••{last4}).',
+  'repos.tokens.refused':
+    'The Git host refused this token at the last send that used it. Save a new token, or remove this one so sends use the service account.',
   'repos.tokens.removeConfirmTitle': 'Remove your personal token?',
   'repos.tokens.removeConfirm':
     'Your personal token for {host} is removed from RakIT, and the next send uses the service account. The token itself is not revoked on the Git host.',

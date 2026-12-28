@@ -1,4 +1,4 @@
-import { resolveGitAuth } from './auth';
+import { noteUserToken, resolveGitAuth } from './auth';
 import { hostClient } from './hosts';
 import { GitHostError } from './hosts/types';
 import { getGitHost } from './store';
@@ -348,6 +348,21 @@ export async function publish(
     });
   }
 
+  const entry = { targetType: 'project', targetId: project.id, projectId: project.id };
+
+  // A send the host refused for its token is on record, and the user's own token is marked for the Repo page.
+  const refusedToken = async () => {
+    await audit(env, request, {
+      ...entry,
+      action: 'project.send_refused',
+      detail: { branch, reason: 'auth', tokenSource: source },
+    });
+
+    if (source === 'user') {
+      await noteUserToken(env, project.gitHostId, true);
+    }
+  };
+
   let pushed: { head: string };
 
   try {
@@ -358,6 +373,7 @@ export async function publish(
     }
 
     if (e.code === 'auth') {
+      await refusedToken();
       throw new RepoFlowError(409, 'auth', e.message, { tokenSource: source });
     }
 
@@ -375,7 +391,9 @@ export async function publish(
     throw e;
   }
 
-  const entry = { targetType: 'project', targetId: project.id, projectId: project.id };
+  if (source === 'user') {
+    await noteUserToken(env, project.gitHostId, false);
+  }
 
   if (project.prState === 'open' && project.prUrl) {
     await audit(env, request, {
@@ -420,7 +438,13 @@ export async function publish(
         : null;
 
     if (!existing) {
-      throw hostFailure(e, source);
+      const failure = hostFailure(e, source);
+
+      if (failure instanceof RepoFlowError && failure.code === 'auth') {
+        await refusedToken();
+      }
+
+      throw failure;
     }
 
     await updateProjectGit(env.db, project.id, { prId: existing.id, prUrl: existing.url, prState: 'open' });
