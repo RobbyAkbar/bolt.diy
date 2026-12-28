@@ -134,6 +134,7 @@ class HttpError extends Error {
   }
 }
 
+const EVICTED = 'Workspace stopped: its user opened another workspace';
 const SANDBOX_ID = /^[0-9a-f]{16}$/;
 const WRITE_ROUTES = new Set(['PUT /fs', 'POST /fs/mkdir', 'POST /fs/rm', 'POST /deploy', 'DELETE ', 'POST /restored']);
 const SANDBOX_ROUTE = /^\/runtime\/sandboxes\/([0-9a-z]+)(\/.*)?$/;
@@ -635,7 +636,7 @@ export function createServer(
 
     // Said with a code of its own, after the access check: a page that only saw a failed call would open the sandbox again.
     if (manager.evicted(match[1])) {
-      throw new HttpError(409, 'Workspace stopped: its user opened another workspace', 'evicted');
+      throw new HttpError(409, EVICTED, 'evicted');
     }
 
     return { user, id: match[1], rest };
@@ -843,6 +844,13 @@ export function createServer(
     handle(req, res).catch((error) => {
       if (error instanceof HttpError) {
         return send(res, error.status, { error: error.message, ...(error.code ? { code: error.code } : {}) });
+      }
+
+      // A call that was under way when its sandbox was stopped for the user's other workspace: not a plain failure, or the page opens it again.
+      const failed = SANDBOX_ROUTE.exec(new URL(req.url ?? '/', 'http://runtime').pathname)?.[1];
+
+      if (failed && manager.evicted(failed)) {
+        return send(res, 409, { error: EVICTED, code: 'evicted' });
       }
 
       if (error instanceof DeployRequestError) {

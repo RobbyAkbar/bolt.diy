@@ -177,11 +177,11 @@ export function createRemoteRuntime(options: Options): Runtime {
           options.onEvicted?.();
         }
 
+        // Not a file error: callers must not read it as "no such file" (a snapshot would lose its binary files).
         throw new RuntimeUnavailableError(error);
       }
 
-      // A server error is the sandbox not answering, not something about the path: callers must not read it as "no such file".
-      throw res.status >= 500 ? new RuntimeUnavailableError(error) : fsError(error, code);
+      throw fsError(error, code);
     }
 
     return res;
@@ -240,6 +240,11 @@ export function createRemoteRuntime(options: Options): Runtime {
 
   function scheduleReopen() {
     setTimeout(() => {
+      // Evicted stays evicted until the page is loaded again: a dropped socket must not take the sandbox back either.
+      if (evicted) {
+        return;
+      }
+
       sandbox = undefined;
       open().catch(scheduleReopen);
     }, reconnectDelay);

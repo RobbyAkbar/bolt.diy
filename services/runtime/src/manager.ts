@@ -109,8 +109,15 @@ export class SandboxManager {
       .sort((a, b) => a.lastUsed - b.lastUsed);
 
     for (const entry of mine.slice(0, Math.max(0, mine.length - this.config.maxPerUser + 1))) {
-      await this.#stop(entry);
+      // Before the stop: a call under way while the container goes down must already be answered as evicted.
       entry.evicted = true;
+
+      try {
+        await this.#stop(entry);
+      } catch (error) {
+        delete entry.evicted;
+        throw error;
+      }
     }
 
     if (!this.#entries.get(id)?.info.running && running().length >= this.config.maxGlobal) {
