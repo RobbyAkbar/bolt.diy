@@ -115,6 +115,20 @@ describe('PipelineLine', () => {
     fireEvent.click(screen.getByRole('button', { name: t('repo.ci.fix') }));
     expect((await screen.findByRole('alert')).textContent).toBe(t('project.readonly.send'));
   });
+
+  it('in the Repository section during a merge: the state, no fix button', () => {
+    sessionStore.set({ status: 'ready', me: { role: 'developer' } as Me });
+    repoState.set({
+      connected: true,
+      workBranch: 'rakit/app/1',
+      pr: { id: '7', url: 'u', state: 'open' },
+      git: { initialized: true, branch: 'rakit/app/1', merging: true, conflicts: ['src/a.ts'] },
+    } as unknown as RepoView);
+    pipelineState.set({ projectId: 'p1', pipeline: failed });
+    render(<RepoSection />);
+    screen.getByRole('link', { name: t('repo.ci.failed') });
+    expect(screen.queryByRole('button', { name: t('repo.ci.fix') })).toBeNull();
+  });
 });
 
 describe('ResolveWithAi', () => {

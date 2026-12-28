@@ -230,7 +230,9 @@ export function RepoSection() {
               <button className={BUTTON} disabled={!!busy} onClick={() => op('merge-abort', { tree: true })}>
                 {t('repo.merge.abort')}
               </button>
-              <ResolveWithAi files={git.conflicts} base={view.baseBranch ?? ''} busy={!!busy} run={run} />
+              {git.conflicts.length > 0 && (
+                <ResolveWithAi files={git.conflicts} base={view.baseBranch ?? ''} busy={!!busy} run={run} />
+              )}
             </div>
           )}
         </div>
@@ -245,7 +247,7 @@ export function RepoSection() {
           </button>
         </p>
       )}
-      {pr && <PipelineLine held={held} busy={!!busy} run={run} />}
+      {pr && <PipelineLine held={held && !git?.merging} busy={!!busy} run={run} />}
       {git?.initialized && !git.merging && held && (
         <div className="mt-2 flex flex-wrap gap-2">
           {(pr && pr.state !== 'open') || !view.workBranch ? (

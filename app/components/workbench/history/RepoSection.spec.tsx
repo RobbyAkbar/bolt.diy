@@ -158,6 +158,13 @@ describe('RepoSection', () => {
     expect(screen.queryByRole('button', { name: t('repo.merge.ai') })).toBeNull();
   });
 
+  it('merging with no conflicted file left: nothing to hand to the agent', () => {
+    repoState.set(make({}, { merging: true, conflicts: [] }));
+    render(<RepoSection />);
+    screen.getByRole('button', { name: t('repo.merge.continue') });
+    expect(screen.queryByRole('button', { name: t('repo.merge.ai') })).toBeNull();
+  });
+
   it('merging: conflict text, files, both merge buttons and no publish/sync', () => {
     repoState.set(make({}, { merging: true, conflicts: ['src/a.ts', 'src/b.ts'] }));
     render(<RepoSection />);
