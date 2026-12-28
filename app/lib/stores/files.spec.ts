@@ -92,7 +92,15 @@ it('watches the workdir with the same include/exclude rules', async () => {
     expect(watchPaths).toHaveBeenCalledWith(
       {
         include: ['/home/project/**'],
-        exclude: ['**/node_modules', '.git', '**/package-lock.json'],
+        exclude: [
+          '**/node_modules',
+          '**/.git',
+          '**/package-lock.json',
+          '**/obj',
+          '**/bin/Debug',
+          '**/bin/Release',
+          '**/.rakit-data',
+        ],
         includeContent: true,
       },
       expect.any(Function),
@@ -108,10 +116,12 @@ it('loads the workspace tree the way the watcher reports it, skipping its exclud
 
   const tree: Record<string, ReturnType<typeof dirent>[]> = {
     '.': [dirent('src', true), dirent('node_modules', true), dirent('.git', true), dirent('package-lock.json')],
-    src: [dirent('index.ts'), dirent('logo.png')],
+    src: [dirent('index.ts'), dirent('logo.png'), dirent('bin', true), dirent('obj', true)],
+    'src/bin': [dirent('Debug', true), dirent('cli.js')],
   };
   const bytes: Record<string, Uint8Array> = {
     'src/index.ts': new TextEncoder().encode('export {};'),
+    'src/bin/cli.js': new TextEncoder().encode('run();'),
     'src/logo.png': new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0, 0xff, 0xfe]),
   };
 
@@ -126,8 +136,12 @@ it('loads the workspace tree the way the watcher reports it, skipping its exclud
     '/home/project/src': { type: 'folder' },
     '/home/project/src/index.ts': { type: 'file', content: 'export {};', isBinary: false },
     '/home/project/src/logo.png': { type: 'file', content: '', isBinary: true },
+    '/home/project/src/bin': { type: 'folder' },
+    '/home/project/src/bin/cli.js': { type: 'file', content: 'run();', isBinary: false },
   });
   expect(fs.readdir).not.toHaveBeenCalledWith('node_modules', expect.anything());
+  expect(fs.readdir).not.toHaveBeenCalledWith('src/obj', expect.anything());
+  expect(fs.readdir).not.toHaveBeenCalledWith('src/bin/Debug', expect.anything());
   expect(fs.readdir).not.toHaveBeenCalledWith('.git', expect.anything());
   expect(readFile).not.toHaveBeenCalledWith('package-lock.json');
   expect(store.getModifiedFiles()).toBeUndefined();

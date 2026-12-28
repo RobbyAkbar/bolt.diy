@@ -37,8 +37,11 @@ const logger = createScopedLogger('FilesStore');
 
 const utf8TextDecoder = new TextDecoder('utf8', { fatal: true });
 
-// Names the watcher excludes (see #init), skipped when the tree is listed.
-const TREE_EXCLUDES = new Set(['node_modules', '.git', 'package-lock.json']);
+/*
+ * Skipped by the watcher and when the tree is listed. The .NET build output and the sandbox database hold thousands of
+ * files, and each one shown costs a request.
+ */
+const TREE_EXCLUDES = ['node_modules', '.git', 'package-lock.json', 'obj', 'bin/Debug', 'bin/Release', '.rakit-data'];
 
 export interface File {
   type: 'file';
@@ -653,11 +656,12 @@ export class FilesStore {
     // shortcut: one request per file, in sequence; read with bounded concurrency if large workspaces make opening slow.
     const walk = async (dir: string) => {
       for (const entry of (await unlessVanished(() => container.fs.readdir(dir, { withFileTypes: true }))) ?? []) {
-        if (TREE_EXCLUDES.has(entry.name)) {
+        const relative = dir === '.' ? entry.name : `${dir}/${entry.name}`;
+
+        if (TREE_EXCLUDES.some((name) => `/${relative}`.endsWith(`/${name}`))) {
           continue;
         }
 
-        const relative = dir === '.' ? entry.name : `${dir}/${entry.name}`;
         const fullPath = `${container.workdir}/${relative}`;
 
         if (entry.isDirectory()) {
@@ -752,7 +756,7 @@ export class FilesStore {
     webcontainer.watchPaths(
       {
         include: [`${WORK_DIR}/**`],
-        exclude: ['**/node_modules', '.git', '**/package-lock.json'],
+        exclude: TREE_EXCLUDES.map((name) => `**/${name}`),
         includeContent: true,
       },
       bufferWatchEvents(100, this.#processEventBuffer.bind(this)),
