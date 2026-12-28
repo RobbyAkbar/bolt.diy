@@ -89,7 +89,7 @@ describe('DeployTarget build args', () => {
     const context = Readable.from([Buffer.from('x')]);
     docker.createContainer.mockImplementationOnce(async () => undefined as never); // the edge is created
 
-    await target.deploy({ name: 'todo', owner: 'robby', context, env: {} }).catch(() => undefined);
+    await target.deploy({ name: 'todo', owner: 'dev', context, env: {} }).catch(() => undefined);
 
     const [edge, app] = docker.buildImage.mock.calls.map((call: any[]) => call[1].buildargs);
     expect(edge).toEqual({ HTTPS_PROXY: 'http://10.0.0.9:3128' });
