@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { card, cell, tableWrap } from '~/components/admin/llm/api';
 import { request, type Audience, type Host, type HostRepo, type RegisteredRepo } from '~/components/repos/api';
+import { ConfirmationDialog } from '~/components/ui/Dialog';
 import { t } from '~/lib/i18n';
 import { createProject } from '~/lib/persistence/serverProjects';
 import { setRuntimeChoice } from '~/lib/runtime-adapter/choice';
@@ -18,6 +19,7 @@ export function ReposPage() {
   const [repos, setRepos] = useState<RegisteredRepo[] | null>(null);
   const [tokens, setTokens] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<Record<string, string>>({});
+  const [removing, setRemoving] = useState<Host | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
 
   const [hostId, setHostId] = useState('');
@@ -198,7 +200,7 @@ export function ReposPage() {
                 {host.hasUserToken && (
                   <>
                     <span>{t('repos.tokens.saved', { last4: host.userTokenLast4 ?? '' })}</span>
-                    <button type="button" className={btn} onClick={() => void removeToken(host)}>
+                    <button type="button" className={btn} onClick={() => setRemoving(host)}>
                       {t('repos.tokens.remove')}
                     </button>
                   </>
@@ -210,6 +212,22 @@ export function ReposPage() {
             {notice[host.id] && <span role="alert">{notice[host.id]}</span>}
           </div>
         ))}
+        <ConfirmationDialog
+          isOpen={removing !== null}
+          onClose={() => setRemoving(null)}
+          onConfirm={() => {
+            if (removing) {
+              void removeToken(removing);
+            }
+
+            setRemoving(null);
+          }}
+          title={t('repos.tokens.removeConfirmTitle')}
+          description={t('repos.tokens.removeConfirm', { host: removing?.name ?? '' })}
+          confirmLabel={t('repos.tokens.remove')}
+          cancelLabel={t('admin.git.cancel')}
+          variant="destructive"
+        />
       </section>
 
       <section className="flex flex-col gap-3">
