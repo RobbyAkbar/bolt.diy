@@ -2,6 +2,8 @@ import { createStaticHandler, RouterContextProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loader } from './api.me';
 import { migrate } from '~/lib/.server/db/migrations';
+import { createGitHost } from '~/lib/.server/git/store';
+import { loadMasterKey } from '~/lib/.server/settings/crypto';
 import { createTestD1 } from '~/lib/.server/usage/test-d1';
 
 const { queryRoute } = createStaticHandler([{ path: '/api/me', loader }]);
@@ -48,9 +50,30 @@ describe('GET /api/me', () => {
       email: 'erik@corp.example',
       role: 'business',
       runtimeMode: 'remote-only',
-      features: { projects: true, orgModels: false },
+      features: { projects: true, orgModels: false, companyGit: false },
       logoutUrl: '/oauth2/sign_out',
     });
+  });
+
+  it('features.companyGit turns true once a git host exists', async () => {
+    const env = { ...SERVER(), AUTH_PROVIDER: 'oidc' };
+    const flag = async () => ((await (await get(env, ERIK)).json()) as any).features.companyGit;
+
+    expect(await flag()).toBe(false);
+
+    const mk = (await loadMasterKey({
+      cloudflare: { env: { SECRETS_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString('base64') } },
+    }))!;
+    await createGitHost(db, mk, {
+      kind: 'gitlab',
+      name: 'corp',
+      baseUrl: 'https://git.corp.example',
+      allowUserTokens: false,
+      defaultNamespace: null,
+      token: 'glpat-abcdefgh1234',
+    });
+
+    expect(await flag()).toBe(true);
   });
 
   it('without AUTH_PROVIDER=oidc the profile headers are ignored', async () => {

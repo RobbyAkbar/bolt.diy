@@ -54,6 +54,13 @@ describe('settings store', () => {
     expect(await readSecrets(db, mk, 'a')).toEqual({ OpenAI: 'sk-aaaaaaaaaaaa1234' });
   });
 
+  it('git.* secrets are not provider keys: skipped by readSecrets and listSecrets', async () => {
+    await putSecret(db, mk, 'a', 'OpenAI', 'sk-aaaaaaaaaaaa1234');
+    await putSecret(db, mk, 'a', 'git.abc', 'glpat-aaaaaaaaaaaa1234');
+    expect(await readSecrets(db, mk, 'a')).toEqual({ OpenAI: 'sk-aaaaaaaaaaaa1234' });
+    expect(Object.keys(await listSecrets(db, 'a', mk))).toEqual(['OpenAI']);
+  });
+
   it('listing never contains the value and has last4', async () => {
     await putSecret(db, mk, 'a', 'OpenAI', 'sk-aaaaaaaaaaaa1234');
     await putSecret(db, mk, 'a', 'Short', '12345678');

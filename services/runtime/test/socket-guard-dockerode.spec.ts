@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import Docker from 'dockerode';
 import { describe, expect, it } from 'vitest';
 import { EDGE_IMAGE } from '../src/deploy-target.js';
+import { DockerProvider } from '../src/docker-provider.js';
 import { createGuard, listenGuard, type GuardPolicy } from '../src/socket-guard.js';
 
 /*
@@ -60,7 +61,7 @@ describe('guard with the real dockerode client', () => {
           Privileged: false,
           SecurityOpt: ['no-new-privileges'],
           Init: true,
-          Mounts: [{ Type: 'volume', Source: 'bolt-sb-abc', Target: '/home/project' }],
+          Mounts: [{ Type: 'volume', Source: 'bolt-sb-abc-home', Target: '/home/project' }],
           NetworkMode: 'bolt-sb-abc',
         },
       });
@@ -125,5 +126,66 @@ describe('guard with the real dockerode client', () => {
         } as never),
       ).rejects.toMatchObject({ statusCode: 403 });
     });
+  });
+});
+
+describe('the provider itself through the guard', () => {
+  it('ensure() and helper() are let through as the provider sends them, for the ids the runtime accepts', async () => {
+    const upstreamPath = join(dir, 'pu.sock');
+    const guardPath = join(dir, 'pg.sock');
+    const created = new Map<string, any>();
+
+    // A daemon that knows only what was created through the guard.
+    const upstream = http.createServer((req, res) => {
+      let text = '';
+      req.on('data', (c) => (text += c));
+      req.on('end', () => {
+        const url = new URL(req.url ?? '/', 'http://d');
+        const path = url.pathname.replace(/^\/v\d+\.\d+/, '');
+        const json = (status: number, body: unknown) =>
+          res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+        const inspect = /^\/containers\/([^/]+)\/json$/.exec(path);
+
+        if (req.method === 'POST' && path === '/containers/create') {
+          created.set(url.searchParams.get('name')!, JSON.parse(text));
+
+          return json(201, { Id: url.searchParams.get('name') });
+        }
+
+        if (inspect && created.has(inspect[1])) {
+          return json(200, { State: { Running: false }, Config: { Image: created.get(inspect[1]).Image } });
+        }
+
+        if (req.method === 'GET' || req.method === 'DELETE') {
+          return json(404, { message: 'no such thing' });
+        }
+
+        return json(req.method === 'POST' && path.endsWith('/start') ? 204 : 201, {});
+      });
+    });
+    await new Promise<void>((r) => upstream.listen(upstreamPath, r));
+
+    const guard = createGuard(upstreamPath, { mode: 'sandbox', image: 'bolt-sandbox:1.0.0', runtime: 'kata' });
+    await listenGuard(guard, guardPath);
+
+    try {
+      const provider = new DockerProvider(guardPath, { ociRuntime: 'kata', env: { HTTP_PROXY: 'http://p' } });
+      const id = '0123456789abcdef';
+
+      await provider.ensure({ id, owner: 'u', chatId: 'c', image: 'bolt-sandbox:1.0.0', cpus: 1, memoryBytes: 2 ** 30, pidsLimit: 256 });
+      await (await provider.helper(id)).remove();
+
+      expect([...created.keys()]).toEqual([`bolt-sb-${id}`, `bolt-sb-${id}-git`]);
+
+      for (const body of created.values()) {
+        expect(body.HostConfig.NetworkMode).toBe(`bolt-sb-${id}`);
+        expect(body.HostConfig.Mounts.map((m: any) => m.Source)).toEqual([`bolt-sb-${id}-home`]);
+      }
+    } finally {
+      guard.closeAllConnections();
+      upstream.closeAllConnections();
+      await new Promise((r) => guard.close(r));
+      await new Promise((r) => upstream.close(r));
+    }
   });
 });

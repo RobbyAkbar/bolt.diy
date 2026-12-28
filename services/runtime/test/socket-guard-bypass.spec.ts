@@ -126,6 +126,9 @@ describe('request bodies and options cannot be smuggled', () => {
     ['TmpfsOptions on a volume mount', deploy, create, app({ Mounts: [{ ...volume, TmpfsOptions: { SizeBytes: 1 } }] })],
     ['an extra network via EndpointsConfig (deploy)', deploy, create, app({}, { NetworkingConfig: { EndpointsConfig: { 'bolt-app-todo': {}, 'bolt-app-other': {} } } })],
     ['an extra network via EndpointsConfig (sandbox)', sandbox, '/containers/create?name=bolt-sb-a', JSON.stringify({ Image: 'bolt-sandbox:latest', HostConfig: { Runtime: 'kata', NetworkMode: 'bolt-sb-a' }, NetworkingConfig: { EndpointsConfig: { 'bolt-sb-b': {} } } })],
+    ['another network by NetworkID under its own name (sandbox)', sandbox, '/containers/create?name=bolt-sb-a', JSON.stringify({ Image: 'bolt-sandbox:latest', HostConfig: { Runtime: 'kata', NetworkMode: 'bolt-sb-a' }, NetworkingConfig: { EndpointsConfig: { 'bolt-sb-a': { NetworkID: 'bolt-sb-b' } } } })],
+    ['another network by NetworkID under its own name (deploy)', deploy, create, app({}, { NetworkingConfig: { EndpointsConfig: { 'bolt-app-todo': { NetworkID: 'bolt-app-other' } } } })],
+    ['endpoint settings of any kind', deploy, create, app({}, { NetworkingConfig: { EndpointsConfig: { 'bolt-app-todo': { Aliases: ['db'] } } } })],
     ['an EndpointsConfig network on the edge', deploy, '/containers/create?name=bolt-apps-edge', JSON.stringify({ Image: 'bolt-apps-edge:1', NetworkingConfig: { EndpointsConfig: { 'bolt-app-todo': {} } } })],
   ] as const)('refuses %s', async (_name, policy, path, body) => {
     expect(await say(policy, 'POST', path, body)).toBe(403);

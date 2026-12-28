@@ -31,6 +31,10 @@ vi.mock('~/lib/stores/workbench', async () => {
     },
   };
 });
+vi.mock('~/lib/repo/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('~/lib/repo/client')>()),
+  loadRepo: vi.fn(),
+}));
 vi.mock('~/lib/savepoints/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('~/lib/savepoints/client')>()),
   loadSavePoints: mocks.load,
@@ -104,6 +108,26 @@ describe('HistoryPanel', () => {
     });
     expect(mocks.save).not.toHaveBeenCalled();
     expect(mocks.toast).toHaveBeenCalledWith(t('history.failed', { error: 'disk' }));
+  });
+
+  it('maps a save refused while merging to the merge hint', async () => {
+    mocks.save.mockRejectedValue(Object.assign(new Error('merge in progress'), { status: 409, code: 'merging' }));
+    render(<HistoryPanel />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: t('history.save') }));
+    });
+    expect(mocks.toast).toHaveBeenCalledWith(t('repo.merging.save'));
+  });
+
+  it('maps a save refused before the clone to the not-cloned text', async () => {
+    mocks.save.mockRejectedValue(
+      Object.assign(new Error('Repository code has not been taken yet'), { status: 409, code: 'not-cloned' }),
+    );
+    render(<HistoryPanel />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: t('history.save') }));
+    });
+    expect(mocks.toast).toHaveBeenCalledWith(t('repo.error.not-cloned'));
   });
 
   it('shows unavailable without a toast when the save hits a stopped workspace', async () => {

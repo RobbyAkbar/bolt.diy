@@ -3,7 +3,7 @@ import net from 'node:net';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGuard, listenGuard } from '../src/socket-guard.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'guard-'));
@@ -75,6 +75,10 @@ describe('socket guard', () => {
     ['a host bind mount', { HostConfig: { ...sandbox.HostConfig, Binds: ['/:/host'] } }],
     ['a bind via Mounts', { HostConfig: { ...sandbox.HostConfig, Mounts: [{ Type: 'bind', Source: '/', Target: '/h' }] } }],
     ['another volume', { HostConfig: { ...sandbox.HostConfig, Mounts: [{ Type: 'volume', Source: 'caddy-data', Target: '/d' }] } }],
+    ["another sandbox's volume", { HostConfig: { ...sandbox.HostConfig, Mounts: [{ Type: 'volume', Source: 'bolt-sb-other-home', Target: '/home/project' }] } }],
+    ["another sandbox's volume beside its own", { HostConfig: { ...sandbox.HostConfig, Mounts: [sandbox.HostConfig.Mounts[0], { Type: 'volume', Source: 'bolt-sb-other-home', Target: '/x' }] } }],
+    ["another sandbox's network", { HostConfig: { ...sandbox.HostConfig, NetworkMode: 'bolt-sb-other' } }],
+    ["another sandbox's network via EndpointsConfig", { NetworkingConfig: { EndpointsConfig: { 'bolt-sb-other': {} } } }],
     ['a device', { HostConfig: { ...sandbox.HostConfig, Devices: [{ PathOnHost: '/dev/kvm' }] } }],
     ['added capabilities', { HostConfig: { ...sandbox.HostConfig, CapAdd: ['SYS_ADMIN'] } }],
     ['the host pid namespace', { HostConfig: { ...sandbox.HostConfig, PidMode: 'host' } }],
@@ -89,6 +93,21 @@ describe('socket guard', () => {
 
     expect(res.status).toBe(403);
     expect(seen).toHaveLength(0);
+  });
+
+  it('binds a name to the network and volume of its own id, whatever the id looks like', async () => {
+    const create = (name: string, volume: string, network: string) =>
+      call('POST', `/containers/create?name=${name}`, {
+        ...sandbox,
+        HostConfig: { ...sandbox.HostConfig, Mounts: [{ Type: 'volume', Source: volume, Target: '/home/project' }], NetworkMode: network },
+      });
+
+    expect((await create('bolt-sb-0123456789abcdef', 'bolt-sb-0123456789abcdef-home', 'bolt-sb-0123456789abcdef')).status).toBe(201);
+    expect((await create('bolt-sb-old-id', 'bolt-sb-old-id-home', 'bolt-sb-old-id')).status).toBe(201);
+    // A name that merely starts like another sandbox's does not get that sandbox's volume.
+    expect((await create('bolt-sb-abc-home', 'bolt-sb-abc-home', 'bolt-sb-abc-home')).status).toBe(403);
+    expect((await create('bolt-sb-abcd', 'bolt-sb-abc-home', 'bolt-sb-abcd')).status).toBe(403);
+    expect(seen).toHaveLength(2);
   });
 
   it('refuses containers not named like sandboxes, privileged execs and unknown endpoints', async () => {
@@ -120,6 +139,41 @@ describe('socket guard', () => {
     ] as const) {
       expect((await call(method, path, body)).status, `${method} ${path}`).toBe(201);
     }
+  });
+
+  describe('git helper containers', () => {
+    const helper = { ...sandbox, Cmd: ['sleep', '900'] };
+    const create = (host: object, name = 'bolt-sb-abc-git') =>
+      call('POST', `/containers/create?name=${name}`, { ...helper, HostConfig: { ...sandbox.HostConfig, ...host } });
+
+    it('allows its own network and exactly its own volume', async () => {
+      expect((await create({})).status).toBe(201);
+    });
+
+    it.each([
+      ['another sandbox volume', { Mounts: [{ Type: 'volume', Source: 'bolt-sb-other-home', Target: '/home/project' }] }],
+      ['another sandbox network', { NetworkMode: 'bolt-sb-other' }],
+      ['two mounts', { Mounts: [sandbox.HostConfig.Mounts[0], { Type: 'volume', Source: 'bolt-sb-abc-x', Target: '/x' }] }],
+      ['no mount', { Mounts: [] }],
+    ])('refuses %s', async (_, host) => {
+      expect((await create(host)).status).toBe(403);
+      expect(seen).toHaveLength(0);
+    });
+
+    it('logs the reason of a denied exec, never its body', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      try {
+        const res = await call('POST', '/containers/x/exec', { Cmd: ['sh'], Privileged: true, Env: ['T=secret'] });
+
+        expect(res.status).toBe(403);
+        expect(warn).toHaveBeenCalled();
+        expect(JSON.stringify(warn.mock.calls)).not.toContain('secret');
+        expect(res.body).not.toContain('secret');
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 
   it('relays the raw stream of an exec attach', async () => {

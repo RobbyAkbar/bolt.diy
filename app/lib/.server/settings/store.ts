@@ -49,6 +49,9 @@ export function parseSettings(body: unknown): AccountSettings | null {
   return new TextEncoder().encode(JSON.stringify(settings)).length > MAX_SETTINGS_BYTES ? null : settings;
 }
 
+// Personal Git tokens (`git.<hostId>`) share the table but are not provider keys.
+export const isGitSecretName = (name: string) => name.startsWith('git.');
+
 export const isSecretName = (name: string) => /^[A-Za-z0-9_.-]{1,64}$/.test(name);
 
 export function normalizeSecretValue(value: unknown): string | null {
@@ -105,10 +108,12 @@ export async function listSecrets(
     .all<{ name: string; key_fp: string; last4: string | null; updated_at: string }>();
 
   return Object.fromEntries(
-    results.map((r) => [
-      r.name,
-      { last4: r.last4, unreadable: !mk || r.key_fp !== mk.fingerprint, updatedAt: r.updated_at },
-    ]),
+    results
+      .filter((r) => !isGitSecretName(r.name))
+      .map((r) => [
+        r.name,
+        { last4: r.last4, unreadable: !mk || r.key_fp !== mk.fingerprint, updatedAt: r.updated_at },
+      ]),
   );
 }
 
@@ -155,7 +160,7 @@ export async function readSecrets(db: D1Database, mk: MasterKey, userId: string)
 
   const out: Record<string, string> = {};
 
-  for (const r of results) {
+  for (const r of results.filter((r) => !isGitSecretName(r.name))) {
     const value = await decryptSecret(mk, userId, r.name, r);
 
     if (value === null) {
