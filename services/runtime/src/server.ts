@@ -19,7 +19,7 @@ import { parsePreviewHost, signToken, verifyToken, type PreviewClaims } from './
 import type { SandboxProvider } from './provider.js';
 import { createSandboxOps, type SandboxOps } from './sandbox-ops.js';
 
-type Manager = Pick<SandboxManager, 'openById' | 'has' | 'touch' | 'stopById' | 'assign' | 'settle'>;
+type Manager = Pick<SandboxManager, 'openById' | 'has' | 'info' | 'touch' | 'stopById' | 'assign' | 'settle'>;
 
 export interface ServerOptions {
   proxySecret: string;
@@ -644,7 +644,8 @@ export function createServer(
       throw new HttpError(404, 'Not found');
     }
 
-    if (!manager.has(match[1])) {
+    // Stopped counts too (idle, or the holder opened another workspace): git in a stopped container is a server error.
+    if (!manager.info(match[1])?.running) {
       throw new HttpError(409, 'Sandbox is not running');
     }
 

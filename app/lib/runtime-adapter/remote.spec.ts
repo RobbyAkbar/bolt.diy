@@ -486,6 +486,20 @@ describe('createRemoteRuntime', () => {
     expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(2);
   });
 
+  it('a page in the background leaves a stopped sandbox stopped; shown again, its next call opens it', async () => {
+    let state: DocumentVisibilityState = 'hidden';
+
+    const { runtime, fetchMock } = setup({ failNextFs: 2, visibility: () => state });
+
+    // What the autosave poll of a background tab does every 30 s: it must not stop the workspace the user is in.
+    await expect(runtime.fs.readdir('.')).rejects.toBeInstanceOf(RuntimeUnavailableError);
+    expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(1);
+
+    state = 'visible';
+    expect(await runtime.fs.readdir('.')).toEqual(['src', 'a.ts']);
+    expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(2);
+  });
+
   it('surfaces a full service as RuntimeUnavailableError with its message', async () => {
     const { runtime } = setup({ openStatus: 503 });
 

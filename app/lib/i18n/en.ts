@@ -280,6 +280,10 @@ export const en: Record<string, string> = {
   'repos.add.search': 'Search repositories',
   'repos.add.base': 'Base branch',
   'repos.add.audience': 'For whom',
+  'repos.add.error.empty':
+    'This repository is still empty on the Git host. Add at least one commit, then register it again.',
+  'repos.add.error.no-branch':
+    'Base branch "{branch}" does not exist on the Git host. Check the name, or create the branch on the host first.',
   'repos.audience.developer': 'Developer',
   'repos.audience.business': 'Business',
   'repos.audience.all': 'Everyone',
@@ -307,6 +311,8 @@ export const en: Record<string, string> = {
   'repo.publish.title': 'Title',
   'repo.publish.description': 'Description (optional)',
   'repo.published': 'Sent.',
+  'repo.published.adopted':
+    'Sent. The Git host already had a merge request for this branch, so that one is used; the title and description you typed were not used.',
   'repo.pr.open': 'Merge request open',
   'repo.pr.merged': 'Already merged into the base',
   'repo.pr.closed': 'Merge request closed',
@@ -350,6 +356,10 @@ export const en: Record<string, string> = {
   'repo.error.pr-exists': 'A merge request for this branch already exists on the Git host.',
   'repo.error.no-token': 'The Git host token cannot be read yet. Contact an admin.',
   'repo.error.other': 'Failed: {error}.',
-  'repo.unavailable': 'Git status cannot be read yet: the workspace is not running.',
-  'repo.error.not-running': 'The workspace is not running. Wait until it is ready, then try again.',
+  'repo.unavailable':
+    "Git status cannot be read yet: this project's workspace is not running. If you opened another project in another tab, this workspace was stopped first. Reload this page to run it again.",
+  'repo.error.not-running':
+    "This project's workspace is not running (idle for long, or you opened another project in another tab: only a limited number of workspaces run per user). Reload this page, then try again.",
+  'repo.error.unavailable':
+    'The workspace service did not answer. Try again in a moment; if it keeps happening, contact an admin.',
 };

@@ -75,6 +75,8 @@ export async function action(args: ActionFunctionArgs) {
     const context = args.context as UsageContext;
 
     try {
+      let adopted = false;
+
       if (op === 'clone') {
         await cloneRepo(env, context, input?.replace === true);
       } else if (op === 'start') {
@@ -82,7 +84,10 @@ export async function action(args: ActionFunctionArgs) {
       } else if (op === 'sync') {
         await syncBase(env, context, 'keep');
       } else if (op === 'publish') {
-        await publish(env, context, args.request, { title: title.trim(), description: description as string });
+        ({ adopted = false } = await publish(env, context, args.request, {
+          title: title.trim(),
+          description: description as string,
+        }));
       } else if (op === 'refresh-pr') {
         await refreshPr(env, context);
       } else {
@@ -112,7 +117,10 @@ export async function action(args: ActionFunctionArgs) {
         });
       }
 
-      return Response.json(await repoView({ ...env, project: fresh }, context));
+      const view = await repoView({ ...env, project: fresh }, context);
+
+      // The title and description sent with this request were not used: the page says so.
+      return Response.json(adopted ? { ...view, adopted } : view);
     } catch (e) {
       if (e instanceof RepoFlowError) {
         return fail(e);

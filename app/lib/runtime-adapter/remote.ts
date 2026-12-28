@@ -154,15 +154,21 @@ export function createRemoteRuntime(options: Options): Runtime {
     const { id } = await open();
     const res = await request(`${options.baseUrl}/sandboxes/${id}${path}`, init);
 
-    // The sandbox was idle-stopped or the service restarted: open it again (starts it) and retry once.
-    if (!retried && res.status >= 500 && res.status !== 503) {
+    /*
+     * The sandbox was idle-stopped or the service restarted: open it again (starts it) and retry once. Only on a page
+     * someone looks at: opening stops the user's other sandboxes over the per-user limit (1 by default), so a background
+     * page's polls would take the sandbox back from the page in use, whose calls would take it back in turn.
+     */
+    if (!retried && res.status >= 500 && res.status !== 503 && visibility() === 'visible') {
       sandbox = undefined;
       return call(path, init, true);
     }
 
     if (!res.ok) {
       const { error, code } = await errorBody(res);
-      throw fsError(error, code);
+
+      // A server error is the sandbox not answering, not something about the path: callers must not read it as "no such file".
+      throw res.status >= 500 ? new RuntimeUnavailableError(error) : fsError(error, code);
     }
 
     return res;

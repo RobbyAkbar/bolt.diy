@@ -22,7 +22,9 @@ const body = z
   })
   .strict();
 
-const fail = (error: string, status = 400) => Response.json({ error }, { status });
+/** `code`: the outcomes the Repo page has its own words for. */
+const fail = (error: string, status = 400, code?: string) =>
+  Response.json(code ? { error, code } : { error }, { status });
 
 export const loader = (args: LoaderFunctionArgs) =>
   withUser(args, { roles: ['admin', 'developer'], methods: ['GET'] }, async (env) =>
@@ -56,10 +58,12 @@ export const action = (args: ActionFunctionArgs) =>
       return fail('The host has no usable service token', 409);
     }
 
+    const client = hostClient(host, auth.token);
+
     let found;
 
     try {
-      found = await hostClient(host, auth.token).getRepo(parsed.data.repoPath);
+      found = await client.getRepo(parsed.data.repoPath);
     } catch {
       return fail('Git host request failed', 502);
     }
@@ -68,15 +72,31 @@ export const action = (args: ActionFunctionArgs) =>
       return fail('Repository not found or not visible to the service account');
     }
 
-    const baseBranch = parsed.data.baseBranch ?? found.defaultBranch;
+    // A field left blank means the host's default, like a field never sent.
+    const baseBranch = parsed.data.baseBranch || found.defaultBranch;
 
     // GitLab names a default branch for a repository that has no commit yet.
     if (found.empty || !baseBranch) {
-      return fail('Repository is empty');
+      return fail('Repository is empty', 400, 'empty');
     }
 
     if (!isBaseBranch(baseBranch)) {
       return fail('Invalid base branch');
+    }
+
+    // The default branch of a repository with commits exists; a name typed by hand may not, and every clone would fail.
+    if (baseBranch !== found.defaultBranch) {
+      let exists;
+
+      try {
+        exists = await client.hasBranch(parsed.data.repoPath, baseBranch);
+      } catch {
+        return fail('Git host request failed', 502);
+      }
+
+      if (!exists) {
+        return fail('Base branch not found on the host', 400, 'no-branch');
+      }
     }
 
     const repo = await createRegisteredRepo(

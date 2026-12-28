@@ -146,6 +146,25 @@ describe('ReposPage', () => {
     });
   });
 
+  it('says in the page language that the base branch is not on the host', async () => {
+    stub(
+      {
+        hosts: [host()],
+        found: [{ path: 'team/gudang', name: 'Gudang API', defaultBranch: 'develop', empty: false, webUrl: 'x' }],
+      },
+      () => Response.json({ error: 'Base branch not found on the host', code: 'no-branch' }, { status: 400 }),
+    );
+    render(<ReposPage />);
+    await screen.findByLabelText('Corp GitLab');
+    fireEvent.change(screen.getByLabelText(t('repos.add.host')), { target: { value: 'h1' } });
+    fireEvent.change(screen.getByLabelText(t('repos.add.search')), { target: { value: 'gud' } });
+    fireEvent.click(await screen.findByRole('button', { name: /team\/gudang/ }, { timeout: 2000 }));
+    fireEvent.change(screen.getByLabelText(t('repos.add.base')), { target: { value: 'rilis' } });
+    fireEvent.click(screen.getByRole('button', { name: t('repos.add') }));
+
+    expect(await screen.findByText(t('repos.add.error.no-branch', { branch: 'rilis' }))).toBeTruthy();
+  });
+
   it('explains a 409 not-onboarded answer to Aktifkan', async () => {
     stub({ hosts: [host()], repos: [repo()] }, () =>
       Response.json({ error: 'x', code: 'not-onboarded' }, { status: 409 }),
