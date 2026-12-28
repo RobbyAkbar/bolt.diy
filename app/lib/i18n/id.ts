@@ -365,6 +365,8 @@ export const id: Record<string, string> = {
     'Workspace proyek ini sedang tidak berjalan (lama tidak dipakai, atau Anda membuka proyek lain di tab lain: hanya sejumlah terbatas workspace berjalan per pengguna). Muat ulang halaman ini, lalu coba lagi.',
   'runtime.evicted':
     'Workspace proyek ini dihentikan karena pemegangnya membuka proyek lain (jumlah workspace yang berjalan per pengguna dibatasi). Muat ulang halaman ini untuk menjalankannya lagi; workspace yang lain akan dihentikan.',
+  'repo.error.nothing':
+    'Belum ada yang bisa dikirim: branch kerja ini tidak punya perubahan di luar branch induk. Ubah sesuatu dulu, lalu kirim lagi.',
   'repo.error.unavailable':
     'Layanan workspace tidak menjawab. Coba lagi beberapa saat lagi; bila terus begini, hubungi admin.',
 };

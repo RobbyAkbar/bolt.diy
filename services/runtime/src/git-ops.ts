@@ -46,7 +46,7 @@ export class GitRequestError extends Error {}
 /** The repository is not in a state for this operation (HTTP 409 `{ error, code }`). */
 export class GitStateError extends Error {
   constructor(
-    readonly code: 'merging' | 'busy' | 'dirty' | 'no-base' | 'unresolved' | 'not-empty',
+    readonly code: 'merging' | 'busy' | 'dirty' | 'no-base' | 'unresolved' | 'not-empty' | 'nothing',
     message: string,
   ) {
     super(message);
