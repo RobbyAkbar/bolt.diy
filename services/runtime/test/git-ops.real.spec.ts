@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -225,21 +225,62 @@ describe.skipIf(!hasGit)('git operations on a real repository', () => {
   });
 
   it('changes names a tracked .env but keeps its content out of the patch', async () => {
-    mkdirSync(join(dir, 'config'));
+    mkdirSync(join(dir, 'config/.env.d'), { recursive: true });
     write('.env', 'K=old\n');
     write('config/.env.local', 'K=old\n');
-    sh('add', '-f', '.env', 'config/.env.local');
+    write('config/.env.d/key', 'K=old\n');
+    sh('add', '-f', '.env', 'config/.env.local', 'config/.env.d/key');
     sh('-c', 'user.name=T', '-c', 'user.email=t@x', 'commit', '-qm', 'tracked env');
     write('.env', 'K=hunter2\n');
     write('config/.env.local', 'K=swordfish\n');
+    write('config/.env.d/key', 'K=marlin\n');
     write('a.txt', 'one\ntwo\n');
 
     const r = await changes();
 
-    expect(r.files.map((f: any) => f.path)).toEqual(['.env', 'a.txt', 'config/.env.local']);
-    expect(r.stat).toContain('3 files changed');
+    expect(r.files.map((f: any) => f.path)).toEqual(['.env', 'a.txt', 'config/.env.d/key', 'config/.env.local']);
+    expect(r.stat).toContain('4 files changed');
     expect(r.patch).toContain('+two');
-    expect(r.patch).not.toMatch(/hunter2|swordfish|diff --git .*\.env/);
+    expect(r.patch).not.toMatch(/hunter2|swordfish|marlin|diff --git .*\.env/);
+  });
+
+  const leftovers = () => readdirSync(join(dir, '.git')).filter((n) => n.startsWith('rakit-changes'));
+
+  it('changes leaves the index alone: a file ignored afterwards stays out of the commit', async () => {
+    write('key.pem', 'k\n');
+    write('a.txt', 'two\n');
+    const before = await status();
+    await changes();
+
+    expect(await status()).toEqual(before);
+    expect(sh('diff', '--cached', '--name-only')).toBe('');
+    expect(leftovers()).toEqual([]);
+
+    write('.gitignore', 'key.pem\n');
+    await commit('next');
+    expect(sh('ls-files').split('\n')).toEqual(['.gitignore', 'a.txt']);
+  });
+
+  it('changes sees what the user took out of the index, and survives a crashed call\'s leftovers', async () => {
+    sh('rm', '-q', '--cached', 'a.txt');
+    write('.gitignore', 'a.txt\n');
+    write('.git/rakit-changes-index', 'junk');
+    write('.git/rakit-changes-index.lock', '');
+
+    expect((await changes()).files).toEqual([
+      { status: 'A', path: '.gitignore' },
+      { status: 'D', path: 'a.txt' },
+    ]);
+    expect(leftovers()).toEqual([]);
+    expect(sh('diff', '--cached', '--name-status')).toBe('D\ta.txt');
+  });
+
+  it('changes shows a rename as a delete and an add', async () => {
+    sh('mv', 'a.txt', 'b.txt');
+    expect((await changes()).files).toEqual([
+      { status: 'D', path: 'a.txt' },
+      { status: 'A', path: 'b.txt' },
+    ]);
   });
 
   it('changes is empty for a clean tree', async () => {
@@ -266,6 +307,7 @@ describe.skipIf(!hasGit)('git operations on a real repository', () => {
 
     expect(r.files).toEqual([{ status: 'A', path: 'big.txt' }]);
     expect(r.patch).toBe('');
+    expect(leftovers()).toEqual([]);
   });
 
   it('an up-to-date merge is merged:true', async () => {

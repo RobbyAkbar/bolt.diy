@@ -118,8 +118,13 @@ const DEFAULT_EXCLUDES = [
   '.rakit/cache/',
 ];
 const SECRET_EXCLUDES = ['# rakit secrets', '.env', '.env.*', '!.env.example'];
-// The same names as pathspecs: the exclude file does not cover a secret file that is already tracked.
-const SECRET_PATHSPECS = SECRET_EXCLUDES.filter((p) => !/^[#!]/.test(p)).map((p) => `:(exclude,glob)**/${p}`);
+// The same names as pathspecs (a file, or everything under a directory, at any depth): tracked files are not ignored.
+const SECRET_PATHSPECS = SECRET_EXCLUDES.filter((p) => !/^[#!]/.test(p)).flatMap((p) =>
+  [`**/${p}`, `**/${p}/**`].map((glob) => `:(exclude,glob)${glob}`),
+);
+// Relative to the project folder, where every git command runs.
+const SCRATCH_INDEX = '.git/rakit-changes-index';
+const DROP_SCRATCH = `rm -f ${SCRATCH_INDEX} ${SCRATCH_INDEX}.lock`;
 // Appends a list once, keyed by its first line; a repository made before the marker existed gets it on its next commit.
 const ensureExcludes = (marker: string) =>
   `mkdir -p .git/info && { grep -qxF '${marker}' .git/info/exclude 2>/dev/null || cat >> .git/info/exclude; }`;
@@ -208,7 +213,8 @@ const shaOf = (value: unknown) => {
 const nameStatus = (out: string) => {
   const files = out
     .split('\n')
-    .filter(Boolean)
+    // stderr is merged into the output: only `<status>\t<path>` lines are files.
+    .filter((line) => /^[A-Z]+[0-9]*\t/.test(line))
     .map((line) => {
       const parts = line.split('\t');
 
@@ -430,7 +436,7 @@ export async function runGit(
   };
   const initialized = async () => (await git(['rev-parse', '--git-dir'])).code === 0;
   const headOf = async () => shaLine(await git(['rev-parse', '--verify', '--quiet', 'HEAD']));
-  const staged = async () => {
+  const staged = async (env?: Record<string, string>) => {
     // Without the exclude lists the commit would take in node_modules (or .env) for good.
     for (const list of [DEFAULT_EXCLUDES, SECRET_EXCLUDES]) {
       const exclude = await exec(['sh', '-c', ensureExcludes(list[0])], `\n${list.join('\n')}\n`);
@@ -441,7 +447,7 @@ export async function runGit(
     }
 
     // The advice is forced on so a sandbox config cannot silence the embedded-repository warning.
-    const add = await git(['-c', 'advice.addEmbeddedRepo=true', 'add', '-A']);
+    const add = await git(['-c', 'advice.addEmbeddedRepo=true', 'add', '-A'], env);
     const nested =
       add.code === 0
         ? /adding embedded git repository: (.+)/.exec(add.out)?.[1].replace(/\/+$/, '')
@@ -452,11 +458,11 @@ export async function runGit(
     }
 
     if (nested !== undefined) {
-      await git(['reset', '-q']);
+      await git(['reset', '-q'], env);
       throw nestedRepo(nested);
     }
 
-    const diff = await git(['diff', '--cached', '--quiet']);
+    const diff = await git(['diff', '--cached', '--quiet'], env);
 
     if (diff.code > 1) {
       throw failed('diff', diff);
@@ -528,32 +534,52 @@ export async function runGit(
       const nothing = { op: 'changes' as const, files: [], truncated: false, stat: '', patch: '' };
 
       // Staging during a merge would mark its conflicts resolved.
-      if (!(await initialized()) || (await merging()) || !(await staged())) {
+      if (!(await initialized()) || (await merging())) {
         return nothing;
       }
 
-      const diff = async (...args: string[]) => {
-        const r = await git(['-c', 'core.quotePath=false', 'diff', '--cached', ...args]);
+      // Staged on a copy of the index: a summary must not change what later operations see. -p keeps git's racy check.
+      const env = { GIT_INDEX_FILE: SCRATCH_INDEX };
 
-        if (r.code !== 0) {
-          throw failed('diff', r);
+      try {
+        const copy = await exec([
+          'sh', '-c', `${DROP_SCRATCH} && { [ ! -e .git/index ] || cp -p .git/index ${SCRATCH_INDEX}; }`,
+        ]);
+
+        if (copy.code !== 0) {
+          throw failed('index copy', copy);
         }
 
-        return r.out;
-      };
-      const files = nameStatus(await diff('--name-status'));
-      const stat = await diff('--shortstat');
-      const unified = ['--no-color', '--no-ext-diff', '--no-textconv', '--unified=1'];
-      const patch = await diff(...unified, '--', '.', ...SECRET_PATHSPECS).catch((error) => {
-        // A patch too large to read is left out; the file list still describes the save point.
-        if (error.message !== TOO_BIG) {
-          throw error;
+        if (!(await staged(env))) {
+          return nothing;
         }
 
-        return '';
-      });
+        const diff = async (...args: string[]) => {
+          const r = await git(['-c', 'core.quotePath=false', 'diff', '--cached', '--no-renames', ...args], env);
 
-      return { op: 'changes', ...files, stat, patch: patch.slice(0, MAX_PATCH) };
+          if (r.code !== 0) {
+            throw failed('diff', r);
+          }
+
+          return r.out;
+        };
+        const files = nameStatus(await diff('--name-status'));
+        const stat = (await diff('--shortstat')).split('\n')[0];
+        const unified = ['--no-color', '--no-ext-diff', '--no-textconv', '--unified=1'];
+        const patch = await diff(...unified, '--', '.', ...SECRET_PATHSPECS).catch((error) => {
+          // A patch too large to read is left out; the file list still describes the save point.
+          if (error.message !== TOO_BIG) {
+            throw error;
+          }
+
+          return '';
+        });
+
+        return { op: 'changes', ...files, stat, patch: patch.slice(0, MAX_PATCH) };
+      } finally {
+        // Best effort: it must not hide the real error, and the next call overwrites a leftover.
+        await exec(['sh', '-c', DROP_SCRATCH]).catch(() => undefined);
+      }
     }
 
     case 'commit': {
