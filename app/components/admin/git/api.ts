@@ -14,9 +14,10 @@ export type GitHost = {
 };
 
 /** Message for the answer of `POST /api/admin/git-hosts/:id {action:'test'}`; other codes read as a host error. */
-export function testMessage(body: { ok: boolean; namespaces?: unknown[]; code?: string }) {
+export function testMessage(body: { ok: boolean; namespaces?: number; code?: string }) {
   if (body.ok) {
-    return t('admin.git.test.ok', { count: body.namespaces?.length ?? 0 });
+    // The route answers with the count itself, not the list.
+    return t('admin.git.test.ok', { count: body.namespaces ?? 0 });
   }
 
   return body.code === 'auth' || body.code === 'unreachable'

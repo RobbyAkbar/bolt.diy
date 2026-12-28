@@ -30,6 +30,9 @@ const KNOWN = [
   'host-unreachable',
   'host-failed',
   'not-empty',
+  'no-scanner',
+  'host-ahead',
+  'host-merged',
   'busy',
   'pr-open',
   'pr-exists',
@@ -56,7 +59,9 @@ function errorText(r: Extract<RepoOpResult, { ok: false }>, base: string, cloned
     return t('repo.error.secrets', {
       count: files.length,
       list: [...new Set(files)].slice(0, 3).join(', '),
-      base,
+
+      // The host's copy of the branch if it has one, else the base. The hint resets to the common ancestor with it: further back would rewrite what was sent, further forward would drop commits made on the host.
+      ref: typeof extra.resetRef === 'string' ? extra.resetRef : `origin/${base}`,
     });
   }
 
@@ -97,6 +102,7 @@ export function RepoSection() {
   const { git, pr } = view;
   const mine = auto?.id === project?.id ? auto : null;
   const cloning = mine?.running === true;
+
   const shown = error ?? (mine?.failure && errorText(mine.failure, view.baseBranch ?? ''));
   const offerReplace = replace ?? (mine?.failure?.code === 'not-empty' ? 'offer' : undefined);
 
@@ -154,8 +160,9 @@ export function RepoSection() {
   // The file tree only learns of new files: the page is loaded again so the deleted ones leave it.
   const replaceAndReload = () => run('clone', cloneReplacing, { tree: true }).then((ok) => ok && page.reload());
 
+  // `tree`: a refused send may have merged the host's copy of the branch into the workspace.
   const send = (name: string, ttl: string, desc: string) =>
-    run(name, () => publishRepo(ttl, desc), { save: true, done: t('repo.published') });
+    run(name, () => publishRepo(ttl, desc), { save: true, tree: true, done: t('repo.published') });
 
   return (
     <section className="mb-4 border-b border-bolt-elements-borderColor pb-3">

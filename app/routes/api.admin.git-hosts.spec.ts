@@ -173,7 +173,10 @@ describe('admin git-hosts api', () => {
       vi.fn().mockImplementation(async () => Response.json([{ full_path: 'g', name: 'g', kind: 'group' }])),
     );
 
-    const out = (await (await send('POST', `/api/admin/git-hosts/${host.id}`, { action: 'test' })).json()) as any;
-    expect(out.ok).toBe(true);
+    // A number: what `testMessage` on the page reads (the same namespace from both host lists counts once).
+    expect(await (await send('POST', `/api/admin/git-hosts/${host.id}`, { action: 'test' })).json()).toEqual({
+      ok: true,
+      namespaces: 1,
+    });
   });
 });

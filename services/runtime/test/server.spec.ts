@@ -210,11 +210,14 @@ describe('runtime server', () => {
 
       beforeEach(() => provider.helper.mockResolvedValue({ exec: helperExec, remove }));
 
-      it('answers 409 with the code for a clone into a project that is not empty', async () => {
+      it('answers 409 with the code for a clone into a project that is not empty, and logs the reason', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         provider.exec.mockImplementationOnce(async () => reply(0, 'x.txt'));
         const res = await post({ 'x-rakit-internal': INTERNAL }, { op: 'clone', remote, base: 'main' });
         expect(res.status).toBe(409);
         expect(await res.json()).toMatchObject({ code: 'not-empty' });
+        expect(warn).toHaveBeenCalledWith('[git] clone refused: not-empty');
+        warn.mockRestore();
         expect(remove).toHaveBeenCalledTimes(1);
       });
 

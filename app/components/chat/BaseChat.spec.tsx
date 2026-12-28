@@ -9,6 +9,7 @@ vi.mock('./StarterTemplates', () => ({ default: () => <div>Starter templates</di
 vi.mock('~/components/chat/ImportFolderButton', () => ({ ImportFolderButton: () => <button>Import Folder</button> }));
 vi.mock('~/components/chat/ImportZipButton', () => ({ ImportZipButton: () => <button>Import ZIP</button> }));
 vi.mock('~/components/sidebar/Menu.client', () => ({ Menu: () => null }));
+vi.mock('~/components/workbench/history/RepoSection', () => ({ RepoSection: () => <div>Git state</div> }));
 
 vi.stubGlobal(
   'ResizeObserver',
@@ -36,6 +37,17 @@ describe('BaseChat new-project controls', () => {
     for (const name of NEW_PROJECT_CONTROLS) {
       expect(screen.queryByText(name)).toBeNull();
     }
+  });
+
+  it('shows the Git state of a repository project before its first message', () => {
+    currentProject.set(project);
+    render(<BaseChat />);
+    expect(screen.queryByText('Git state')).toBeNull();
+    cleanup();
+
+    currentProject.set({ ...project, repoPath: 'corp/shop' } as OpenProject);
+    render(<BaseChat />);
+    expect(screen.getByText('Git state')).toBeTruthy();
   });
 
   it('offers clone, import and starter templates on a page without a project', () => {

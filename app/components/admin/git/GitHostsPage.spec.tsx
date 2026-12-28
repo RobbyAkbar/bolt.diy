@@ -119,7 +119,8 @@ describe('GitHostsPage', () => {
   });
 
   it('shows the namespace count when the test succeeds', async () => {
-    stub([host], () => Response.json({ ok: true, namespaces: ['a', 'b'] }));
+    // The shape `POST /api/admin/git-hosts/:id {action:'test'}` answers with: a count (see api.admin.git-hosts.spec.ts).
+    stub([host], () => Response.json({ ok: true, namespaces: 2 }));
     render(<GitHostsPage />);
     fireEvent.click(await screen.findByRole('button', { name: t('admin.git.test') }));
     expect(await screen.findByText(t('admin.git.test.ok', { count: 2 }))).toBeTruthy();

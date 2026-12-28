@@ -105,6 +105,20 @@ describe('WorkbenchStore actions', () => {
   });
 });
 
+describe('WorkbenchStore chatTitle', () => {
+  it("skips the artifact that carries the user's own edits; firstArtifact (deploys, url id) still sees it", () => {
+    const store = new WorkbenchStore();
+    const add = (id: string, title: string) => store.addArtifact({ messageId: `m-${id}`, id, title } as never);
+
+    add('1700000000000', 'User Updated Files');
+    expect(store.chatTitle).toBeUndefined();
+    expect(store.firstArtifact?.id).toBe('1700000000000');
+
+    add('stok', 'Halaman stok');
+    expect(store.chatTitle).toBe('Halaman stok');
+  });
+});
+
 describe('WorkbenchStore view selection', () => {
   it('starts open and preserves the user choice through a programmatic view change', () => {
     const store = new WorkbenchStore();

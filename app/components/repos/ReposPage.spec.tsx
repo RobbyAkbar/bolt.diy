@@ -170,6 +170,7 @@ describe('ReposPage', () => {
 
     const open = async () => {
       vi.stubGlobal('location', { assign });
+      localStorage.setItem('bolt_next_runtime', 'webcontainer');
       render(<ReposPage />);
       fireEvent.click(await screen.findByRole('button', { name: t('repos.createProject') }));
     };
@@ -182,6 +183,7 @@ describe('ReposPage', () => {
       expect((screen.getByLabelText(t('repos.createProject.name')) as HTMLInputElement).value).toBe('Gudang API');
       fireEvent.click(screen.getByRole('button', { name: t('repos.createProject.confirm') }));
       await waitFor(() => expect(assign).toHaveBeenCalledWith('/?project=p%201'));
+      expect(localStorage.getItem('bolt_next_runtime')).toBe('remote');
       expect(calls[0]).toEqual({
         url: '/api/projects',
         method: 'POST',

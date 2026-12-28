@@ -288,6 +288,106 @@ describe('workflow', () => {
       expect(runtime).not.toHaveBeenCalled();
     });
 
+    describe('a push refused because the host has commits the workspace lacks', () => {
+      // What the runtime answers around the refused push: the checked-out branch, the fetch and the merge of the host's copy.
+      const refused = (host: { on?: string; fetch?: string; merged?: boolean; head?: string } = {}) =>
+        runtime.mockImplementation(async (_c, _p, body: any) => {
+          if (body.op === 'push') {
+            throw new RuntimeError('Push rejected', 409, { code: 'rejected' });
+          }
+
+          if (body.op === 'status') {
+            return { op: 'status', branch: host.on ?? branch(), head: 'h1' } as never;
+          }
+
+          if (body.op === 'fetch' && body.base === branch() && host.fetch) {
+            throw new RuntimeError('No such branch', 409, { code: host.fetch });
+          }
+
+          if (body.op === 'merge' && body.base === branch()) {
+            return {
+              op: 'merge',
+              merged: host.merged ?? true,
+              conflicts: host.merged === false ? ['a.ts'] : [],
+              head: host.head ?? 'h2',
+            } as never;
+          }
+
+          return { op: body.op, merged: true, conflicts: [], head: 'h1' } as never;
+        });
+
+      it('merges the host branch into the workspace with the service token and sends nothing: the user looks first', async () => {
+        refused();
+        await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({ status: 409, code: 'host-merged' });
+        expect(reqs()).toEqual(['commit', 'fetch', 'merge', 'push', 'status', 'fetch', 'merge']);
+
+        const [, , , , , fetch, merge] = runtime.mock.calls.map(([, , body]) => body as any);
+        expect(fetch).toMatchObject({
+          base: branch(),
+          remote: { authHeader: 'Authorization: Bearer svc-token-000000' },
+        });
+        expect(merge).toMatchObject({ base: branch(), onConflict: 'keep' });
+        expect(hostApi.createPullRequest).not.toHaveBeenCalled();
+      });
+
+      it('conflicts stay open in the workspace → 409 host-ahead with the files', async () => {
+        refused({ merged: false });
+        await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({
+          status: 409,
+          code: 'host-ahead',
+          extra: { conflicts: ['a.ts'] },
+        });
+      });
+
+      it.each([
+        ['another branch is checked out', { on: 'experiment' }, ['status']],
+        ['the host has no such branch', { fetch: 'no-base' }, ['status', 'fetch']],
+        ['the merge brought nothing in', { head: 'h1' }, ['status', 'fetch', 'merge']],
+      ])('%s → the refusal stays 409 rejected', async (_n, host, after) => {
+        refused(host);
+        await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({ status: 409, code: 'rejected' });
+        expect(reqs().slice(4)).toEqual(after);
+      });
+
+      it('a service-token failure while fetching the host branch is not blamed on the personal token', async () => {
+        refused({ fetch: 'auth' });
+
+        const error = await publish(env, ctx(), req(), input).catch((e) => e);
+        expect(error).toMatchObject({ status: 409, code: 'auth' });
+        expect(error.extra).toBeUndefined();
+      });
+    });
+
+    it('a secrets refusal names where the unsent commits begin: the host branch if it has one, else the base', async () => {
+      const secrets = (sent: boolean) =>
+        runtime.mockImplementation(async (_c, _p, body: any) => {
+          if (body.op === 'push') {
+            throw new RuntimeError('Secrets', 409, {
+              code: 'secrets',
+              findings: [{ rule: 'r', file: '.env', commit: 'abc' }],
+            });
+          }
+
+          if (body.op === 'fetch' && body.base === branch() && !sent) {
+            throw new RuntimeError('No such branch', 409, { code: 'no-base' });
+          }
+
+          return { op: body.op, merged: true, conflicts: [], head: 'h1' } as never;
+        });
+
+      secrets(true);
+      await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({
+        code: 'secrets',
+        extra: { findings: [{ rule: 'r', file: '.env', commit: 'abc' }], resetRef: `origin/${branch()}` },
+      });
+
+      secrets(false);
+      await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({
+        code: 'secrets',
+        extra: { resetRef: 'origin/main' },
+      });
+    });
+
     it('a stored work branch that is not a RakIT branch is refused before the runtime is called', async () => {
       await withProject({ workBranch: 'main' });
       await expect(publish(env, ctx(), req(), input)).rejects.toMatchObject({ status: 400, code: 'bad-branch' });

@@ -227,6 +227,12 @@ describe('project session', () => {
     await enterProject('p1');
     currentProject.set({ ...currentProject.get()!, repoPath: 'g/a', workBranch: null });
 
+    const { runtimeKind } = await import('~/lib/runtime-adapter/choice');
+
+    // No sandbox opens on a WebContainer page, so waiting for the clone would never help: that comes first.
+    expect(sendBlock('build')).toBe('repo.chat.webcontainer');
+    runtimeKind.set('remote');
+
     expect(sendBlock('build')).toBe('repo.chat.blocked');
     expect(sendBlock('interview')).toBe('repo.chat.blocked');
 
@@ -234,7 +240,13 @@ describe('project session', () => {
     expect(sendBlock('discuss')).toBeNull();
 
     currentProject.set({ ...currentProject.get()!, workBranch: 'rakit/a/1' });
+
     expect(sendBlock('build')).toBeNull();
+
+    // The code is in the sandbox only: a page on WebContainer may discuss, not build.
+    runtimeKind.set('webcontainer');
+    expect(sendBlock('build')).toBe('repo.chat.webcontainer');
+    expect(sendBlock('discuss')).toBeNull();
   });
 
   it('sendBlock: an interview needs the lease like a build; discuss does not', async () => {

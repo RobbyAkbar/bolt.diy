@@ -668,6 +668,11 @@ export function createServer(
 
       return send(res, 200, await (readOnly ? run() : gitLock(match[1], run)));
     } catch (error) {
+      if (error instanceof GitRemoteError || error instanceof GitStateError) {
+        // The code only: fixed words, never the request (it carries the auth header).
+        console.warn(`[git] ${request.op} refused: ${error.code}`);
+      }
+
       if (error instanceof GitRemoteError) {
         return send(res, 409, { error: error.message, code: error.code, ...(error.findings ? { findings: error.findings } : {}) });
       }

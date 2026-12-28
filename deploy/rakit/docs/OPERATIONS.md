@@ -138,6 +138,25 @@ and pulls only when it is missing. A project **with its own Dockerfile that star
 **built app image does not trust the extra CA**: only the sandbox and the RakIT app do. An app that calls your
 internal HTTPS services must ship the CA itself.
 
+## Updating a git-checkout install
+
+For servers that run the repository's `docker-compose.yaml` (next section). `rakit upgrade` loads the host, sandbox and
+deploy images together; a git checkout rebuilds only what you tell it to. After every `git pull`, in this order:
+
+1. Build the app and runtime images: `docker compose --profile production build app-prod runtime`.
+2. **If `services/runtime/image/` changed, rebuild the sandbox image** in the daemon the sandboxes run on (tag the old
+   one first, to go back): `DOCKER_HOST=unix://<sandbox socket> docker build -t bolt-sandbox:latest services/runtime/image`.
+   A Kata daemon has no network to build with: build in the rootless `bolt-sandbox` daemon and copy it over,
+   `docker -H unix://<rootless socket> save bolt-sandbox:latest | docker -H unix:///run/bolt-vm-docker/docker.sock load`
+   (what `services/runtime/host/kata/setup-kata-host.sh` does on its first run).
+3. Check the image where it will run:
+   `DOCKER_HOST=unix://<sandbox socket> sh services/runtime/image/check-image.sh bolt-sandbox:latest "node"`.
+   Every line must say `PASS`. An image built before a tool was added lacks it: without `gitleaks`, every send to the
+   company Git host is refused with "Pemindai rahasia (gitleaks) tidak ada di image sandbox".
+4. Recreate the services: `docker compose --profile production up -d`.
+
+A running sandbox keeps the image it was started from; it picks up the new one the next time it starts.
+
 ## Moving an existing git-checkout install to rakit
 
 For servers that run the repository's `docker-compose.yaml` with `.env`, `.env.local`, `.env.runtime`, `.env.auth` and

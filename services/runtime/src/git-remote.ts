@@ -6,7 +6,7 @@ import type { HelperSession, SandboxProvider } from './provider.js';
 /** HTTP 409 `{ error, code, findings? }`. */
 export class GitRemoteError extends Error {
   constructor(
-    readonly code: 'auth' | 'unreachable' | 'rejected' | 'not-empty' | 'secrets' | 'no-base',
+    readonly code: 'auth' | 'unreachable' | 'rejected' | 'not-empty' | 'secrets' | 'no-base' | 'no-scanner',
     message: string,
     readonly findings?: { rule: string; file: string; commit: string }[],
   ) {
@@ -268,6 +268,14 @@ async function steps(
             file: scrub(String(l.File), remote),
             commit: String(l.Commit).slice(0, 7),
           })),
+        );
+      }
+
+      // 127: the image was built before gitleaks was added to services/runtime/image/Dockerfile.
+      if (scan.code === 127) {
+        throw new GitRemoteError(
+          'no-scanner',
+          'Pemindai rahasia (gitleaks) tidak ada di image sandbox, jadi tidak ada yang dikirim. Admin perlu membangun ulang image sandbox.',
         );
       }
 

@@ -101,7 +101,14 @@ export async function freshSendBlock(chatMode: ChatMode): Promise<string | null>
 
 /** A repository project held here gets its code before anything else writes to it; an open merge request is refreshed. */
 function afterLoad(id: string, view: RepoView) {
-  if (view.connected && view.canPublish && view.git?.initialized === false && currentProject.get()?.held === true) {
+  // Only before any work branch: a project that had its code gets its files back from its snapshot, not from a clone.
+  if (
+    view.connected &&
+    view.canPublish &&
+    !view.workBranch &&
+    view.git?.initialized === false &&
+    currentProject.get()?.held === true
+  ) {
     if (!cloneTried.has(id)) {
       cloneTried.add(id);
       autoClone.set({ id, running: true });
