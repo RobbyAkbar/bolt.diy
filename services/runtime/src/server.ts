@@ -55,6 +55,9 @@ const UPSTREAM_SOCKETS_PER_PREVIEW = 6;
 const ERROR_REPORTER_PATH = '/__bolt/preview-errors.js';
 const ERROR_REPORTER_TAG = `<script src="${ERROR_REPORTER_PATH}"></script>`;
 const MAX_INJECT_BYTES = 5 * 1024 * 1024;
+// Below the app's 10 s wait for the summary, so an abandoned `changes` never holds up the commit that follows.
+const CHANGES_DEADLINE_MS = 6_000;
+const CHANGES_WAIT_MS = 3_000;
 
 /** Posts uncaught errors of the framed preview to bolt, like WebContainer's forwardPreviewErrors. */
 const errorReporter = (boltOrigins: string[]) => `(() => {
@@ -670,13 +673,14 @@ export function createServer(
     manager.touch(match[1]);
 
     try {
+      const summary = request.op === 'changes';
       const run = () =>
         request.op === 'clone' || request.op === 'fetch' || request.op === 'push'
           ? runRemote(provider, match[1], request)
-          : runGit(provider, match[1], request);
+          : runGit(provider, match[1], request, { deadlineMs: summary ? CHANGES_DEADLINE_MS : undefined });
       const readOnly = request.op === 'status' || request.op === 'log' || request.op === 'show';
 
-      return send(res, 200, await (readOnly ? run() : gitLock(match[1], run)));
+      return send(res, 200, await (readOnly ? run() : gitLock(match[1], run, summary ? CHANGES_WAIT_MS : undefined)));
     } catch (error) {
       if (error instanceof GitRemoteError || error instanceof GitStateError) {
         // The code only: fixed words, never the request (it carries the auth header).
