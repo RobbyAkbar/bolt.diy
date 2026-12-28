@@ -25,7 +25,7 @@ Start with [docs/INSTALL.md](docs/INSTALL.md).
 | `compose.yaml` | The release stack (images from the package, nothing is built or pulled) |
 | `templates/Caddyfile` | Caddy configuration with markers that `rakit render` fills per TLS mode |
 | `rakit.env.example` | Annotated example of the one configuration file, `/etc/rakit/rakit.env` |
-| `build-package.sh` | Vendor side: builds the package (`bash deploy/rakit/build-package.sh <x.y.z>`; needs docker, internet and a clean git tree; linux/amd64 only) |
+| `build-package.sh` | Vendor side: builds the package (`bash deploy/rakit/build-package.sh <x.y.z>`, with `--feed <dir>` for the `dotnet` toolchain; needs docker, internet and a clean git tree; linux/amd64 only) |
 | `docs/` | The documentation above (shipped inside the package) |
 | `test/` | Script tests, run by the root `pnpm test` |
 

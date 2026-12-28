@@ -35,6 +35,7 @@ const FAKES: Record<string, string> = {
 case "$1" in
   version) echo "\${DOCKER_VERSION:-27.3.1}"; exit 0 ;;
   inspect) echo "\${CADDY_RUNNING:-false}"; exit 0 ;;
+  image) echo "\${DOCKER_HOST-}" >> "$CALLS.image"; [ -z "\${IMAGE_MISSING:-}" ] || exit 1; exit 0 ;;
   compose)
     for a in "$@"; do case "$a" in
       version) echo "v\${COMPOSE_VERSION:-2.30.1}"; exit 0 ;;

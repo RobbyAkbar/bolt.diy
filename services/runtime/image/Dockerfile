@@ -1,4 +1,10 @@
 # Polyglot sandbox for bolt Remote runtime. node:22-bookworm already ships git, curl, gcc/make and python3.
+# The dotnet toolchain needs the SDK as a named context, and takes an offline NuGet feed directory as an optional one:
+#   --build-context dotnet=docker-image://mcr.microsoft.com/dotnet/sdk:10.0 --build-context feeds=<dir>
+# The two empty stages stand in when a context is not given.
+FROM scratch AS feeds
+FROM scratch AS dotnet
+
 FROM node:22-bookworm
 
 # Extra toolchains, space separated words from: node python dotnet java go php (node and python are always present).
@@ -24,18 +30,23 @@ RUN set -eu; \
   rm /tmp/gitleaks.tgz; \
   gitleaks version
 
+# No HTTPS dev certificate: its private key would be baked in and shared by every sandbox.
+ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_GENERATE_ASPNET_CERTIFICATE=false
+
 # One case per toolchain word; an unknown word fails the build.
-RUN set -eu; \
+# The feed is copied from a mount, in this same RUN, so that it is stored in one layer only.
+RUN --mount=from=dotnet,target=/ctx/dotnet --mount=from=feeds,target=/ctx/feeds set -eu; \
   export DEBIAN_FRONTEND=noninteractive; \
   apt-get update; \
   for w in $TOOLCHAINS; do \
     case "$w" in \
       node|python) ;; \
       dotnet) \
-        curl -fsSL -o /tmp/ms.deb https://packages.microsoft.com/config/debian/12/packages-microsoft-prod.deb; \
-        dpkg -i /tmp/ms.deb; rm /tmp/ms.deb; \
-        apt-get update; \
-        apt-get install -y --no-install-recommends dotnet-sdk-8.0 ;; \
+        [ -d /ctx/dotnet/usr/share/dotnet ] || { echo "toolchain dotnet needs --build-context dotnet=docker-image://mcr.microsoft.com/dotnet/sdk:10.0" >&2; exit 1; }; \
+        cp -a /ctx/dotnet/usr/share/dotnet /usr/share/dotnet; \
+        ln -s /usr/share/dotnet/dotnet /usr/local/bin/dotnet; \
+        apt-get install -y --no-install-recommends postgresql libicu72 libssl3; \
+        rm -rf /var/lib/postgresql/*/main /etc/postgresql/*/main ;; \
       java) apt-get install -y --no-install-recommends openjdk-17-jdk-headless maven ;; \
       go) \
         echo 'deb http://deb.debian.org/debian bookworm-backports main' > /etc/apt/sources.list.d/backports.list; \
@@ -45,6 +56,16 @@ RUN set -eu; \
       *) echo "unknown toolchain: $w (use: node python dotnet java go php)" >&2; exit 1 ;; \
     esac; \
   done; \
+  if [ -e /usr/local/bin/dotnet ] && [ -f /ctx/feeds/VERSION ]; then \
+    mkdir -p /opt/rakit/feeds; \
+    cp -a /ctx/feeds/. /opt/rakit/feeds/; \
+    if ls /opt/rakit/feeds/nuget/*.nupkg >/dev/null 2>&1; then \
+      printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<configuration>' '  <packageSources>' '    <clear />' \
+        '    <add key="rakit" value="/opt/rakit/feeds/nuget" />' '  </packageSources>' '</configuration>' > /opt/rakit/feeds/NuGet.Config; \
+    fi; \
+    for p in /opt/rakit/feeds/templates/*.nupkg; do [ ! -f "$p" ] || dotnet new install "$p"; done; \
+    chmod -R a+rX /opt/rakit; \
+  fi; \
   rm -rf /var/lib/apt/lists/*
 
 # Sandboxes are throwaway; let pip install system-wide like it would in a plain container.

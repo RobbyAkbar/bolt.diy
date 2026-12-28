@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { NEVER, NEVER_DNS, mirrorEnv, proxyEnv, sandboxDns } from '../src/egress-env.js';
+import { NEVER, NEVER_DNS, feedBuildArgs, mirrorEnv, nugetEnv, proxyEnv, sandboxDns } from '../src/egress-env.js';
 
 type Case = { name: string; env: Record<string, string>; valid: boolean; check?: string[] };
 
@@ -108,10 +108,56 @@ describe('sandboxDns', () => {
 describe('mirrorEnv', () => {
   it('passes package mirrors to containers', () => {
     expect(
-      mirrorEnv({ RAKIT_NPM_REGISTRY: 'https://npm.corp.example', RAKIT_PIP_INDEX_URL: 'https://pypi.corp.example/simple' }),
+      mirrorEnv({
+        RAKIT_NPM_REGISTRY: 'https://npm.corp.example',
+        RAKIT_PIP_INDEX_URL: 'https://pypi.corp.example/simple',
+      }),
     ).toEqual({ npm_config_registry: 'https://npm.corp.example', PIP_INDEX_URL: 'https://pypi.corp.example/simple' });
     expect(mirrorEnv({ RAKIT_NPM_REGISTRY: 'npm.corp.example' })).toEqual({});
     expect(mirrorEnv({ RAKIT_NPM_REGISTRY: 'https://npm.corp.example x' })).toEqual({});
     expect(mirrorEnv({})).toEqual({});
+  });
+});
+
+describe('NuGet source', () => {
+  const site = '/root/.nuget/NuGet/NuGet.Config';
+  const feed = '/opt/rakit/feeds/NuGet.Config';
+
+  it('uses the client mirror before the packaged feed', () => {
+    const env = {
+      RAKIT_NUGET_SOURCE: 'https://nuget.corp.example/v3/index.json',
+      RAKIT_OFFLINE_NUGET: '1',
+      RAKIT_DOTNET_FEED_IMAGE: 'rakit-feed-dotnet:1.0.0',
+    };
+
+    expect(nugetEnv(env)).toEqual({ RestoreConfigFile: site });
+    expect(feedBuildArgs(env)).toEqual({ NUGET_SOURCE: 'https://nuget.corp.example/v3/index.json' });
+  });
+
+  it('falls back to the packaged feed', () => {
+    const env = { RAKIT_OFFLINE_NUGET: '1', RAKIT_DOTNET_FEED_IMAGE: 'rakit-feed-dotnet:1.0.0' };
+
+    expect(nugetEnv(env)).toEqual({ RestoreConfigFile: feed, GATES_OFFLINE: '1' });
+    expect(feedBuildArgs(env)).toEqual({ PACKAGE_FEED_IMAGE: 'rakit-feed-dotnet:1.0.0' });
+  });
+
+  it('changes nothing without either', () => {
+    expect(nugetEnv({})).toEqual({});
+    expect(feedBuildArgs({ RAKIT_DOTNET_FEED_IMAGE: 'rakit-feed-dotnet:1.0.0' })).toEqual({});
+    expect(nugetEnv({ RAKIT_NUGET_SOURCE: 'not a url' })).toEqual({});
+  });
+
+  it('refuses a mirror URL with user info without printing it', () => {
+    const env = { RAKIT_NUGET_SOURCE: 'https://u:hunter2@nuget.corp.example/v3/index.json' };
+
+    expect(() => feedBuildArgs(env)).toThrow(/RAKIT_NUGET_SOURCE/);
+    expect(() => feedBuildArgs(env)).not.toThrow(/hunter2/);
+  });
+
+  it.each(['a b:1', 'x;y:1', '$(id):1', 'nocolon'])('refuses feed image %s', (image) => {
+    const env = { RAKIT_OFFLINE_NUGET: '1', RAKIT_DOTNET_FEED_IMAGE: image };
+
+    expect(() => feedBuildArgs(env)).toThrow(/RAKIT_DOTNET_FEED_IMAGE/);
+    expect(() => feedBuildArgs(env)).not.toThrow(image);
   });
 });
