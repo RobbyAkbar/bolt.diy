@@ -216,6 +216,122 @@ describe('gitlab host client', () => {
   });
 });
 
+describe('gitlab pipeline and job log', () => {
+  const mr = (pipeline: object | null) => ({ iid: 3, head_pipeline: pipeline });
+  const pipeline = (status: string, extra: object = {}) => ({ id: 8, status, web_url: 'p', ...extra });
+
+  /** Answers the merge request first, then the list of jobs. */
+  const host = (head: object | null, jobs: object[] = []) =>
+    vi.fn(async (url: RequestInfo | URL) => Response.json(String(url).includes('/jobs?') ? jobs : mr(head)));
+
+  it('getPipelineStatus: no pipeline or no request is null', async () => {
+    expect(await client(host(null)).getPipelineStatus('g/r', '3')).toBeNull();
+    expect(await client(reply(404)).getPipelineStatus('g/r', '3')).toBeNull();
+  });
+
+  it('getPipelineStatus maps the pipeline status', async () => {
+    const states = {
+      success: 'passed',
+      failed: 'failed',
+      canceled: 'stopped',
+      canceling: 'stopped',
+      skipped: 'stopped',
+      created: 'running',
+      waiting_for_resource: 'running',
+      preparing: 'running',
+      pending: 'running',
+      running: 'running',
+      manual: 'running',
+      scheduled: 'running',
+      something_new: 'running',
+    };
+
+    for (const [status, state] of Object.entries(states)) {
+      expect((await client(host(pipeline(status))).getPipelineStatus('g/r', '3'))?.state, status).toBe(state);
+    }
+  });
+
+  it('getPipelineStatus lists the failed jobs that count, asking for them once', async () => {
+    const f = host(pipeline('failed'), [
+      { id: 1, name: 'build', stage: 'build', allow_failure: false },
+      { id: 2, name: 'lint', stage: 'test', allow_failure: true },
+    ]);
+
+    expect(await client(f).getPipelineStatus('g/r', '3')).toEqual({
+      id: '8',
+      url: 'p',
+      state: 'failed',
+      failedJobs: [{ id: '1', name: 'build', stage: 'build' }],
+      error: null,
+    });
+    expect(f.mock.calls.map((c) => c[0])).toEqual([
+      `${BASE}/api/v4/projects/g%2Fr/merge_requests/3`,
+      `${BASE}/api/v4/projects/g%2Fr/pipelines/8/jobs?scope[]=failed&per_page=20`,
+    ]);
+  });
+
+  it('getPipelineStatus asks for no jobs unless the pipeline failed', async () => {
+    const f = host(pipeline('success'));
+
+    expect((await client(f).getPipelineStatus('g/r', '3'))?.failedJobs).toEqual([]);
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it("getPipelineStatus passes the host's CI file error on, cut to 2000 characters", async () => {
+    const errorOf = async (text: string) =>
+      (await client(host(pipeline('failed', { yaml_errors: text }))).getPipelineStatus('g/r', '3'))?.error;
+
+    const invalid = 'jobs config should contain at least one visible job';
+
+    expect(await errorOf(invalid)).toBe(invalid);
+    expect(await errorOf('x'.repeat(5000))).toBe('x'.repeat(2000));
+  });
+
+  it('getJobLog returns the last lines, cleaned', async () => {
+    const f = reply(200, 'a\r\nb\nsection_start:1700000000:step_script\r\x1b[0K\x1b[31;1mc\x1b[0m\nd\n');
+
+    expect(await client(f).getJobLog('g/r', '42', 3)).toBe('b\nc\nd');
+    expect(call(f)[0]).toBe(`${BASE}/api/v4/projects/g%2Fr/jobs/42/trace`);
+    expect(await client(reply(404)).getJobLog('g/r', '42', 3)).toBeNull();
+  });
+
+  it('getJobLog reads only the last 64 KiB of a long log', async () => {
+    const log = Array.from({ length: 30_000 }, (_, i) => `line ${i}`).join('\n');
+    expect(log.length).toBeGreaterThan(300 * 1024);
+
+    // in small pieces, as a network body arrives
+    const body = new Blob([log]).stream().pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, out) {
+          for (let i = 0; i < chunk.length; i += 1000) {
+            out.enqueue(chunk.slice(i, i + 1000));
+          }
+        },
+      }),
+    );
+
+    const tail = await client(vi.fn(async () => new Response(body))).getJobLog('g/r', '42', 100_000);
+
+    expect(tail).toHaveLength(64 * 1024);
+    expect(log.endsWith(tail!)).toBe(true);
+  });
+
+  it('getJobLog maps a body cut off by the deadline to unreachable', async () => {
+    const body = new ReadableStream({
+      pull: (c) => c.error(new DOMException('The operation timed out', 'TimeoutError')),
+    });
+
+    const f = vi.fn(async () => new Response(body));
+
+    expect((await codeOf(client(f).getJobLog('g/r', '42', 3))).code).toBe('unreachable');
+  });
+
+  it('maps a 403 on either call to auth', async () => {
+    expect((await codeOf(client(reply(403)).getPipelineStatus('g/r', '3'))).code).toBe('auth');
+    expect((await codeOf(client(reply(403)).getJobLog('g/r', '42', 3))).code).toBe('auth');
+  });
+});
+
 describe('REPO_PATH', () => {
   it('accepts namespaced paths', () => {
     for (const p of ['grp/repo', 'a/b/c.d-e']) {

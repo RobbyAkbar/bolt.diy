@@ -1,7 +1,24 @@
-import { GitHostError, type GitHostClient, type HostNamespace, type HostPullRequest, type HostRepo } from './types';
+import {
+  GitHostError,
+  type GitHostClient,
+  type HostNamespace,
+  type HostPipeline,
+  type HostPullRequest,
+  type HostRepo,
+} from './types';
 
 const MAX_FILE_BYTES = 1024 * 1024;
+const MAX_LOG_BYTES = 64 * 1024;
 const PR_STATE = { opened: 'open', locked: 'open', merged: 'merged', closed: 'closed' } as const;
+
+// every status not listed is still on its way
+const PIPELINE_STATE: Record<string, HostPipeline['state']> = {
+  success: 'passed',
+  failed: 'failed',
+  canceled: 'stopped',
+  canceling: 'stopped',
+  skipped: 'stopped',
+};
 
 type GlProject = {
   path_with_namespace: string;
@@ -18,6 +35,9 @@ type GlMergeRequest = {
   source_project_id?: number;
   target_project_id?: number;
 };
+
+type GlPipeline = { id: number; status: string; web_url: string; yaml_errors?: string | null };
+type GlJob = { id: number; name: string; stage: string; allow_failure: boolean };
 
 const toRepo = (p: GlProject): HostRepo => ({
   path: p.path_with_namespace,
@@ -90,6 +110,30 @@ export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fet
     }
 
     throw new GitHostError(message, res.status === 404 ? 'not-found' : res.status === 409 ? 'conflict' : 'failed');
+  }
+
+  /** The body's last 64 KiB; the request's deadline bounds this read too. */
+  async function tail(res: Response): Promise<string> {
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+
+    let size = 0;
+
+    try {
+      const reader = res.body?.getReader();
+
+      for (let part = await reader?.read(); part && !part.done; part = await reader?.read()) {
+        chunks.push(part.value as Uint8Array<ArrayBuffer>);
+        size += part.value.length;
+
+        while (size - chunks[0].length >= MAX_LOG_BYTES) {
+          size -= chunks.shift()!.length;
+        }
+      }
+    } catch {
+      throw new GitHostError('Git host is unreachable', 'unreachable');
+    }
+
+    return new Blob(chunks).slice(-MAX_LOG_BYTES).text();
   }
 
   return {
@@ -200,6 +244,55 @@ export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fet
       const own = list.find((m) => m.source_project_id === m.target_project_id);
 
       return own ? toPullRequest(own) : null;
+    },
+
+    async getPipelineStatus(path, prId) {
+      const res = await request(`${project(path)}/merge_requests/${encodeURIComponent(prId)}`);
+      const head = res && (await json<{ head_pipeline?: GlPipeline | null }>(res)).head_pipeline;
+
+      if (!head) {
+        return null;
+      }
+
+      const state = PIPELINE_STATE[head.status] ?? 'running';
+
+      let jobs: GlJob[] = [];
+
+      if (state === 'failed') {
+        const url = `${project(path)}/pipelines/${head.id}/jobs?scope[]=failed&per_page=20`;
+        jobs = await json<GlJob[]>(await request(url, undefined, false));
+      }
+
+      return {
+        id: String(head.id),
+        url: head.web_url,
+        state,
+        failedJobs: jobs
+          .filter((j) => !j.allow_failure)
+          .map((j) => ({ id: String(j.id), name: j.name, stage: j.stage })),
+        error: head.yaml_errors?.slice(0, 2000) || null,
+      };
+    },
+
+    async getJobLog(path, jobId, tailLines) {
+      const res = await request(`${project(path)}/jobs/${encodeURIComponent(jobId)}/trace`);
+
+      if (!res) {
+        return null;
+      }
+
+      // a section marker takes its line break with it, or it would leave an empty line behind
+      const lines = (await tail(res))
+        .replace(/\r\n?/g, '\n')
+        .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+        .replace(/section_(start|end):\d+:\S*\n?/g, '')
+        .split('\n');
+
+      while (lines.at(-1) === '') {
+        lines.pop();
+      }
+
+      return lines.slice(-tailLines).join('\n');
     },
   };
 }
