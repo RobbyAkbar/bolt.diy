@@ -234,6 +234,12 @@ describe('project session', () => {
     expect(sendBlock('discuss')).toBeNull();
 
     currentProject.set({ ...currentProject.get()!, workBranch: 'rakit/a/1' });
+
+    // The code is in the sandbox only: a page on WebContainer may discuss, not build.
+    expect(sendBlock('build')).toBe('repo.chat.webcontainer');
+    expect(sendBlock('discuss')).toBeNull();
+
+    (await import('~/lib/runtime-adapter/choice')).runtimeKind.set('remote');
     expect(sendBlock('build')).toBeNull();
   });
 

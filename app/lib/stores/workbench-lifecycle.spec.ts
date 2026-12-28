@@ -105,16 +105,17 @@ describe('WorkbenchStore actions', () => {
   });
 });
 
-describe('WorkbenchStore firstArtifact', () => {
-  it("skips the artifact that carries the user's own edits, so it never names the chat", () => {
+describe('WorkbenchStore chatTitle', () => {
+  it("skips the artifact that carries the user's own edits; firstArtifact (deploys, url id) still sees it", () => {
     const store = new WorkbenchStore();
     const add = (id: string, title: string) => store.addArtifact({ messageId: `m-${id}`, id, title } as never);
 
     add('1700000000000', 'User Updated Files');
-    expect(store.firstArtifact).toBeUndefined();
+    expect(store.chatTitle).toBeUndefined();
+    expect(store.firstArtifact?.id).toBe('1700000000000');
 
     add('stok', 'Halaman stok');
-    expect(store.firstArtifact).toMatchObject({ id: 'stok', title: 'Halaman stok' });
+    expect(store.chatTitle).toBe('Halaman stok');
   });
 });
 

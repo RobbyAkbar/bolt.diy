@@ -196,9 +196,15 @@ export class WorkbenchStore {
     return this.#editorStore.selectedFile;
   }
 
-  /** The first artifact the assistant made: it names the chat. The user's own edits, sent along as an artifact, do not. */
   get firstArtifact(): ArtifactState | undefined {
-    return this.artifactIdList.map((id) => this.#getArtifact(id)).find((a) => a && a.title !== USER_UPDATE_TITLE);
+    return this.#getArtifact(this.artifactIdList[0]);
+  }
+
+  /** What names the chat: the first artifact the assistant made, never the user's own edits sent along as one. */
+  get chatTitle(): string | undefined {
+    return this.artifactIdList
+      .map((id) => this.#getArtifact(id)?.title)
+      .find((title) => title && title !== USER_UPDATE_TITLE);
   }
 
   get filesCount(): number {

@@ -90,18 +90,17 @@ describe('openThreadWorkspace', () => {
     expect(await openThreadWorkspace({ projectId: 'p1' })).toMatchObject({ fresh: false, unsure: true });
   });
 
-  it('a held repository project without a work branch loads its repo view (which starts the clone); others do not', async () => {
+  it('every repository project loads its repo view once the sandbox is open (it starts the clone where one is due); others do not', async () => {
     remote.fresh.mockResolvedValue(false);
-    await openThreadWorkspace({ projectId: 'p1' });
-    enterProject.mockResolvedValueOnce({ held: false, repoPath: 'g/a', workBranch: null });
-    await openThreadWorkspace({ projectId: 'p1' });
-    enterProject.mockResolvedValueOnce({ held: true, repoPath: 'g/a', workBranch: 'rakit/a/1' });
     await openThreadWorkspace({ projectId: 'p1' });
     expect(loadRepo).not.toHaveBeenCalled();
 
+    // Also with its code already taken: a look before the sandbox was open found no Git state.
+    enterProject.mockResolvedValueOnce({ held: true, repoPath: 'g/a', workBranch: 'rakit/a/1' });
+    await openThreadWorkspace({ projectId: 'p1' });
     enterProject.mockResolvedValueOnce({ held: true, repoPath: 'g/a', workBranch: null });
     await openThreadWorkspace({ projectId: 'p1' });
-    expect(loadRepo).toHaveBeenCalledTimes(1);
+    expect(loadRepo).toHaveBeenCalledTimes(2);
   });
 
   it('settleWorkspace swallows a failed settle', async () => {

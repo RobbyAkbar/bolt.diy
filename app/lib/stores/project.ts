@@ -5,7 +5,7 @@ import type { ChatMode } from '~/lib/common/chat-mode';
 import { LEASE_HEARTBEAT_MS, LEASE_TTL_MS } from '~/lib/common/projectLease';
 import { t } from '~/lib/i18n';
 import { getProject, lease, type ProjectView } from '~/lib/persistence/serverProjects';
-import { page } from '~/lib/runtime-adapter/choice';
+import { page, runtimeKind } from '~/lib/runtime-adapter/choice';
 
 export type OpenProject = ProjectView & { held: boolean };
 
@@ -205,6 +205,11 @@ export function sendBlock(chatMode: ChatMode): string | null {
   // Any write before the clone would make the repository impossible to clone into the workspace; discussing writes nothing.
   if (chatMode !== 'discuss' && project?.repoPath && !project.workBranch) {
     return 'repo.chat.blocked';
+  }
+
+  // The code exists only in the sandbox: on WebContainer the model would write into an empty folder that is never sent.
+  if (chatMode !== 'discuss' && project?.repoPath && runtimeKind.get() !== 'remote') {
+    return 'repo.chat.webcontainer';
   }
 
   return chatMode !== 'discuss' && project && !holdsLease() ? 'project.readonly.send' : null;
