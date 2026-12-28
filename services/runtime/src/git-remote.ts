@@ -284,8 +284,6 @@ async function steps(
       }
 
       await withToken('push', ['-C', relay, 'push', remote.url, `${head}:refs/heads/${request.branch}`]);
-      // What the host now has, for `git reset --soft origin/<branch>` (dropping commits that were never sent).
-      await ok('update-ref', sgit(['update-ref', `refs/remotes/origin/${request.branch}`, head]));
 
       return { op: 'push', head };
     }

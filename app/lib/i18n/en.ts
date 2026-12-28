@@ -324,6 +324,10 @@ export const en: Record<string, string> = {
     'Send cancelled: the secret scanner (gitleaks) is missing from the sandbox image. Ask an admin to rebuild the sandbox image, then send again.',
   'repo.error.host-ahead':
     'This branch on the Git host holds changes that are not here yet, and they conflict with yours. Fix the files below, finish the merge, then send again.',
+  'repo.error.host-merged':
+    'Not sent: this branch on the Git host holds changes that were not here yet, and they are now merged into the workspace. Check the result (files you deleted may be back), then send again.',
+  'repo.chat.webcontainer':
+    'This project uses code from the company Git host and runs on the Remote runtime only. Switch to Remote with the runtime button below the message box, then send again.',
   'repo.error.rejected': 'The Git host rejected the push (the branch changed there or is protected).',
   'repo.error.auth.user': 'Your personal token was rejected by the Git host. Update it on the Repo page.',
   'repo.error.auth.service': 'The service account token was rejected by the Git host. Contact an admin.',

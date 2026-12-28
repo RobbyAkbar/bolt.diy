@@ -318,7 +318,6 @@ describe('runRemote push', () => {
       TRUTH_T,
       SCAN,
       PUSH_T,
-      `S: update-ref refs/remotes/origin/rakit/demo/1 ${SHA}`,
     ]);
     checkInvariants(calls, [TRUTH_T, PUSH_T]);
     expect(PUSH_T).not.toMatch(/--force|\+/);

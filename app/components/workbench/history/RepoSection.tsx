@@ -32,6 +32,7 @@ const KNOWN = [
   'not-empty',
   'no-scanner',
   'host-ahead',
+  'host-merged',
   'busy',
   'pr-open',
   'pr-exists',
@@ -39,8 +40,7 @@ const KNOWN = [
   'not-running',
 ];
 
-/** `resetRef`: where the branch's unsent commits begin (what the host has of it, or the base before a first send). */
-function errorText(r: Extract<RepoOpResult, { ok: false }>, resetRef: string, cloned = false): string {
+function errorText(r: Extract<RepoOpResult, { ok: false }>, base: string, cloned = false): string {
   const { code, extra } = r;
 
   // Once a work branch exists, emptying the workspace is not on offer: the runtime's own text names the files.
@@ -59,7 +59,9 @@ function errorText(r: Extract<RepoOpResult, { ok: false }>, resetRef: string, cl
     return t('repo.error.secrets', {
       count: files.length,
       list: [...new Set(files)].slice(0, 3).join(', '),
-      ref: resetRef,
+
+      // Where the unsent commits begin, as the server found it on the host: resetting further back would rewrite what was sent.
+      ref: typeof extra.resetRef === 'string' ? extra.resetRef : `origin/${base}`,
     });
   }
 
@@ -101,9 +103,7 @@ export function RepoSection() {
   const mine = auto?.id === project?.id ? auto : null;
   const cloning = mine?.running === true;
 
-  // Resetting a branch that was sent to the base would leave it behind the host's copy, which then refuses the send.
-  const resetRef = `origin/${(pr && view.workBranch) || view.baseBranch || ''}`;
-  const shown = error ?? (mine?.failure && errorText(mine.failure, resetRef));
+  const shown = error ?? (mine?.failure && errorText(mine.failure, view.baseBranch ?? ''));
   const offerReplace = replace ?? (mine?.failure?.code === 'not-empty' ? 'offer' : undefined);
 
   /** Editor buffers go to the sandbox first (`save`); the tree reloads after a change that bypasses the file watcher. */
@@ -126,7 +126,7 @@ export function RepoSection() {
       const result = await action();
 
       if (!result.ok) {
-        setError(errorText(result, resetRef, !!view.workBranch));
+        setError(errorText(result, view.baseBranch ?? '', !!view.workBranch));
 
         // Before any work branch, files or edits in the way of the code (a folder used first, a `git init` by hand).
         setReplace(!view.workBranch && (result.code === 'not-empty' || result.code === 'dirty') ? 'offer' : undefined);
@@ -160,8 +160,9 @@ export function RepoSection() {
   // The file tree only learns of new files: the page is loaded again so the deleted ones leave it.
   const replaceAndReload = () => run('clone', cloneReplacing, { tree: true }).then((ok) => ok && page.reload());
 
+  // `tree`: a refused send may have merged the host's copy of the branch into the workspace.
   const send = (name: string, ttl: string, desc: string) =>
-    run(name, () => publishRepo(ttl, desc), { save: true, done: t('repo.published') });
+    run(name, () => publishRepo(ttl, desc), { save: true, tree: true, done: t('repo.published') });
 
   return (
     <section className="mb-4 border-b border-bolt-elements-borderColor pb-3">

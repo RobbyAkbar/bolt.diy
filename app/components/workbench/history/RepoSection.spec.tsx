@@ -183,12 +183,25 @@ describe('RepoSection', () => {
     expect(text.textContent).toContain('git reset --soft origin/main`');
   });
 
-  it('a secrets failure on a branch that was sent resets to what the host has, not to the base', async () => {
+  it('a secrets failure on a branch that was sent resets to what the server found on the host, not to the base', async () => {
+    mocks.op.mockResolvedValue({
+      ok: false,
+      code: 'secrets',
+      error: 'x',
+      extra: { findings: [], resetRef: 'origin/rakit/app/1' },
+    });
+    render(<RepoSection />);
+    fireEvent.click(screen.getByText(t('repo.sync')));
+    expect((await screen.findByRole('alert')).textContent).toContain('git reset --soft origin/rakit/app/1`');
+  });
+
+  it('a refused send reloads the file tree: the host branch may have been merged into the workspace', async () => {
     repoState.set(make({ pr: { id: '7', url: 'https://git.example/mr/7', state: 'open' } }));
-    mocks.publish.mockResolvedValue({ ok: false, code: 'secrets', error: 'x', extra: { findings: [] } });
+    mocks.publish.mockResolvedValue({ ok: false, code: 'host-merged', error: 'x', extra: {} });
     render(<RepoSection />);
     fireEvent.click(screen.getByText(t('repo.publish.again')));
-    expect((await screen.findByRole('alert')).textContent).toContain('git reset --soft origin/rakit/app/1`');
+    expect((await screen.findByRole('alert')).textContent).toBe(t('repo.error.host-merged'));
+    expect(mocks.loadTree).toHaveBeenCalled();
   });
 
   it.each(['no-scanner', 'host-ahead'])('%s has its own words, not the runtime text', async (code) => {
