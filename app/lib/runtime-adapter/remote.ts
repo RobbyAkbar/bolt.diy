@@ -41,6 +41,9 @@ type Options = {
   /** Where previews post their errors (the bolt window); see the runtime service's error reporter. */
   messages?: Pick<EventTarget, 'addEventListener'>;
   onPreviewError?: (error: PreviewError) => void;
+
+  /** Once: the runtime stopped this sandbox because its user opened another workspace. */
+  onEvicted?: () => void;
 };
 
 type Sandbox = { id: string; previewDomain: string; fresh?: boolean };
@@ -104,6 +107,7 @@ export function createRemoteRuntime(options: Options): Runtime {
 
   let sandbox: Promise<Sandbox> | undefined;
   let reconnectDelay = 1000;
+  let evicted = false;
 
   const waitForSandboxId = () =>
     new Promise<string>((resolve) => {
@@ -162,6 +166,21 @@ export function createRemoteRuntime(options: Options): Runtime {
 
     if (!res.ok) {
       const { error, code } = await errorBody(res);
+
+      /*
+       * Stopped because the user opened another workspace (one runs per user by default). Not opened again from here:
+       * that would stop the other one, whose page would take it back in turn. Loading the page again opens it.
+       */
+      if (code === 'evicted') {
+        if (!evicted) {
+          evicted = true;
+          options.onEvicted?.();
+        }
+
+        // Not a file error: callers must not read it as "no such file" (a snapshot would lose its binary files).
+        throw new RuntimeUnavailableError(error);
+      }
+
       throw fsError(error, code);
     }
 
@@ -221,6 +240,11 @@ export function createRemoteRuntime(options: Options): Runtime {
 
   function scheduleReopen() {
     setTimeout(() => {
+      // Evicted stays evicted until the page is loaded again: a dropped socket must not take the sandbox back either.
+      if (evicted) {
+        return;
+      }
+
       sandbox = undefined;
       open().catch(scheduleReopen);
     }, reconnectDelay);

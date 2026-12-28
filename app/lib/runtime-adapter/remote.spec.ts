@@ -49,6 +49,8 @@ function setup({
   openStatus = 200,
   failNextFs = 0,
   visibility = () => 'visible' as DocumentVisibilityState,
+  evicted = false,
+  onEvicted = undefined as (() => void) | undefined,
 } = {}) {
   let fsFailures = failNextFs;
 
@@ -65,6 +67,10 @@ function setup({
       return openStatus === 200
         ? json({ id: 'sb1', workdir: '/home/project', previewDomain: 'bolt.microo.dev', fresh: openFresh })
         : json({ error: 'All 3 sandboxes are busy. Try again in a few minutes.' }, openStatus);
+    }
+
+    if (url.pathname.startsWith('/runtime/sandboxes/sb1/fs') && evicted) {
+      return json({ error: 'Workspace stopped: its user opened another workspace', code: 'evicted' }, 409);
     }
 
     if (url.pathname.startsWith('/runtime/sandboxes/sb1/fs') && fsFailures > 0) {
@@ -118,6 +124,7 @@ function setup({
     fetch: fetchMock as typeof fetch,
     WebSocket: FakeSocket as unknown as typeof WebSocket,
     visibility,
+    onEvicted,
   });
   const setSandboxId = (id: string) => {
     currentSandboxId = id;
@@ -484,6 +491,29 @@ describe('createRemoteRuntime', () => {
 
     expect(await runtime.fs.readdir('.')).toEqual(['src', 'a.ts']);
     expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(2);
+  });
+
+  it("a sandbox stopped for the user's other workspace is not opened again: the page is told once and its calls fail", async () => {
+    const onEvicted = vi.fn();
+    const { runtime, fetchMock } = setup({ evicted: true, onEvicted });
+
+    // What the autosave poll does every 30 s, on a visible page too: it must not stop the workspace the user moved to.
+    await expect(runtime.fs.readdir('.')).rejects.toBeInstanceOf(RuntimeUnavailableError);
+    await expect(runtime.fs.readFile('a.ts')).rejects.toBeInstanceOf(RuntimeUnavailableError);
+
+    expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(1);
+    expect(onEvicted).toHaveBeenCalledTimes(1);
+
+    // A dropped events socket (network blip, service restart) does not take it back either.
+    vi.useFakeTimers();
+
+    try {
+      FakeSocket.all[0].close();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls(fetchMock, 'POST', '/runtime/sandboxes')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('surfaces a full service as RuntimeUnavailableError with its message', async () => {

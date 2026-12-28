@@ -26,7 +26,8 @@ export type RepoView = {
 };
 
 export type RepoOp = 'clone' | 'start' | 'sync' | 'merge-continue' | 'merge-abort' | 'refresh-pr';
-export type RepoOpResult = { ok: true } | { ok: false; code: string; error: string; extra: Record<string, unknown> };
+export type RepoOpResult =
+  { ok: true; adopted?: true } | { ok: false; code: string; error: string; extra: Record<string, unknown> };
 
 export const repoState = atom<RepoView | null>(null);
 
@@ -169,7 +170,10 @@ async function post(body: { op: string } & Record<string, unknown>): Promise<Rep
     return { ok: true };
   }
 
-  repoState.set(res.body);
+  // `adopted` is about this send, not part of the view.
+  const { adopted, ...view } = res.body;
+
+  repoState.set(view);
   loadedFor = id;
 
   // The chat guard reads the open project's work branch. (The caller reloads the file tree itself.)
@@ -179,7 +183,7 @@ async function post(body: { op: string } & Record<string, unknown>): Promise<Rep
 
   await loadSavePoints().catch((e) => console.warn('Reloading save points failed', e));
 
-  return { ok: true };
+  return adopted === true ? { ok: true, adopted } : { ok: true };
 }
 
 export const repoOp = (op: RepoOp) => post({ op });

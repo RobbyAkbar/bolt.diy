@@ -27,6 +27,10 @@ async function pickRuntime(): Promise<Runtime> {
       sandboxId: () => currentProject.get()?.sandboxId,
       onSandboxId: (cb) => currentProject.subscribe((project) => project?.sandboxId && cb(project.sandboxId)),
       onPreviewError: (error) => void reportPreviewError(error),
+      onEvicted: () =>
+        void Promise.all([import('react-toastify'), import('~/lib/i18n')]).then(([{ toast }, { t }]) =>
+          toast.warning(t('runtime.evicted'), { autoClose: false }),
+        ),
     });
   }
 

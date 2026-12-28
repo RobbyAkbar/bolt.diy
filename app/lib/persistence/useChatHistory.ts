@@ -751,7 +751,16 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       let snapshotFiles = files;
 
       if (container) {
-        const filled = await fillBinaryContents(files, container.fs, container.workdir);
+        let filled;
+
+        try {
+          filled = await fillBinaryContents(files, container.fs, container.workdir);
+        } catch (error) {
+          // The sandbox does not answer (stopped while this page is in the background): the stored snapshot stays as it is.
+          console.warn('Snapshot not saved: the workspace does not answer', error);
+          return;
+        }
+
         snapshotFiles = filled.files;
 
         if (filled.skipped.length > 0) {

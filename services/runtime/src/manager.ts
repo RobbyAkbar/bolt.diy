@@ -16,7 +16,7 @@ export interface ManagerConfig {
 export class CapacityError extends Error {}
 export class NotFoundError extends Error {}
 
-type Entry = { info: SandboxInfo; lastUsed: number; stoppedAt?: number };
+type Entry = { info: SandboxInfo; lastUsed: number; stoppedAt?: number; evicted?: true };
 
 export class SandboxManager {
   #entries = new Map<string, Entry>();
@@ -79,6 +79,14 @@ export class SandboxManager {
     return entry && { ...entry.info };
   }
 
+  /**
+   * Stopped to keep its owner within the per-user limit, and not opened since. Its page is told so instead of being
+   * left to open it again: that would stop the workspace the user moved to, whose page would do the same in turn.
+   */
+  evicted(id: string) {
+    return this.#entries.get(id)?.evicted === true;
+  }
+
   async stopById(id: string) {
     const entry = this.#entries.get(id);
 
@@ -101,7 +109,15 @@ export class SandboxManager {
       .sort((a, b) => a.lastUsed - b.lastUsed);
 
     for (const entry of mine.slice(0, Math.max(0, mine.length - this.config.maxPerUser + 1))) {
-      await this.#stop(entry);
+      // Before the stop: a call under way while the container goes down must already be answered as evicted.
+      entry.evicted = true;
+
+      try {
+        await this.#stop(entry);
+      } catch (error) {
+        delete entry.evicted;
+        throw error;
+      }
     }
 
     if (!this.#entries.get(id)?.info.running && running().length >= this.config.maxGlobal) {

@@ -19,7 +19,10 @@ import { parsePreviewHost, signToken, verifyToken, type PreviewClaims } from './
 import type { SandboxProvider } from './provider.js';
 import { createSandboxOps, type SandboxOps } from './sandbox-ops.js';
 
-type Manager = Pick<SandboxManager, 'openById' | 'has' | 'touch' | 'stopById' | 'assign' | 'settle'>;
+type Manager = Pick<
+  SandboxManager,
+  'openById' | 'has' | 'info' | 'evicted' | 'touch' | 'stopById' | 'assign' | 'settle'
+>;
 
 export interface ServerOptions {
   proxySecret: string;
@@ -131,6 +134,7 @@ class HttpError extends Error {
   }
 }
 
+const EVICTED = 'Workspace stopped: its user opened another workspace';
 const SANDBOX_ID = /^[0-9a-f]{16}$/;
 const WRITE_ROUTES = new Set(['PUT /fs', 'POST /fs/mkdir', 'POST /fs/rm', 'POST /deploy', 'DELETE ', 'POST /restored']);
 const SANDBOX_ROUTE = /^\/runtime\/sandboxes\/([0-9a-z]+)(\/.*)?$/;
@@ -630,6 +634,11 @@ export function createServer(
     const required = need(rest);
     await grantFor(user, match[1], required);
 
+    // Said with a code of its own, after the access check: a page that only saw a failed call would open the sandbox again.
+    if (manager.evicted(match[1])) {
+      throw new HttpError(409, EVICTED, 'evicted');
+    }
+
     return { user, id: match[1], rest };
   };
 
@@ -644,7 +653,8 @@ export function createServer(
       throw new HttpError(404, 'Not found');
     }
 
-    if (!manager.has(match[1])) {
+    // Stopped counts too (idle, or the holder opened another workspace): git in a stopped container is a server error.
+    if (!manager.info(match[1])?.running) {
       throw new HttpError(409, 'Sandbox is not running');
     }
 
@@ -834,6 +844,13 @@ export function createServer(
     handle(req, res).catch((error) => {
       if (error instanceof HttpError) {
         return send(res, error.status, { error: error.message, ...(error.code ? { code: error.code } : {}) });
+      }
+
+      // A call that was under way when its sandbox was stopped for the user's other workspace: not a plain failure, or the page opens it again.
+      const failed = SANDBOX_ROUTE.exec(new URL(req.url ?? '/', 'http://runtime').pathname)?.[1];
+
+      if (failed && manager.evicted(failed)) {
+        return send(res, 409, { error: EVICTED, code: 'evicted' });
       }
 
       if (error instanceof DeployRequestError) {

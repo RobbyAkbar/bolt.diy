@@ -419,7 +419,7 @@ describe('workflow', () => {
       hostApi.createPullRequest.mockRejectedValueOnce(new GitHostError('dup', 'conflict'));
       hostApi.findOpenPullRequest.mockResolvedValueOnce({ id: '9', url, state: 'open', title: 'lama' });
 
-      expect(await publish(env, ctx(), req(), input)).toEqual({ prUrl: url, created: false });
+      expect(await publish(env, ctx(), req(), input)).toEqual({ prUrl: url, created: false, adopted: true });
       expect(hostApi.findOpenPullRequest).toHaveBeenCalledWith('corp/shop', { source: branch(), target: 'main' });
 
       const stored = (await getProject(kit.db, project.id))!;

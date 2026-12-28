@@ -9,7 +9,7 @@ import { createGitHost } from '~/lib/.server/git/store';
 import { asRole, createOrgTestEnv, TEST_MASTER_KEY } from '~/lib/.server/org/llm-test-kit';
 import { loadMasterKey } from '~/lib/.server/settings/crypto';
 
-const host = vi.hoisted(() => ({ getRepo: vi.fn(), readFile: vi.fn(), listRepos: vi.fn() }));
+const host = vi.hoisted(() => ({ getRepo: vi.fn(), hasBranch: vi.fn(), readFile: vi.fn(), listRepos: vi.fn() }));
 
 vi.mock('~/lib/.server/git/hosts', async (orig) => ({
   ...(await orig<typeof import('~/lib/.server/git/hosts')>()),
@@ -76,6 +76,8 @@ describe('registered repos api', () => {
       })
     ).id;
     host.getRepo.mockResolvedValue(REPO);
+    host.hasBranch.mockReset();
+    host.hasBranch.mockResolvedValue(true);
   });
 
   afterEach(() => vi.unstubAllEnvs());
@@ -98,16 +100,38 @@ describe('registered repos api', () => {
     expect((await send('GET', '/api/git/hosts/nope/repos')).status).toBe(404);
   });
 
+  it('a base branch the host does not have is refused; the default branch is not asked about; blank means default', async () => {
+    const post = (baseBranch?: string) =>
+      send('POST', '/api/registered-repos', { gitHostId: hostId, repoPath: 'corp/shop', baseBranch });
+
+    host.hasBranch.mockResolvedValueOnce(false);
+
+    const missing = await post('rilis');
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toEqual({ error: 'Base branch not found on the host', code: 'no-branch' });
+    expect(host.hasBranch).toHaveBeenCalledWith('corp/shop', 'rilis');
+
+    host.hasBranch.mockRejectedValueOnce(new Error('down'));
+    expect((await post('rilis')).status).toBe(502);
+
+    host.hasBranch.mockClear();
+
+    const blank = await post('');
+    expect(blank.status).toBe(201);
+    expect(((await blank.json()) as { baseBranch: string }).baseBranch).toBe(REPO.defaultBranch);
+    expect(host.hasBranch).not.toHaveBeenCalled();
+  });
+
   it('unknown or invisible repository → 400; empty repository → 400; bad path or branch → 400', async () => {
     host.getRepo.mockResolvedValueOnce(null);
     expect(await register()).toEqual({ error: 'Repository not found or not visible to the service account' });
 
     host.getRepo.mockResolvedValueOnce({ ...REPO, defaultBranch: null, empty: true });
-    expect(await register()).toEqual({ error: 'Repository is empty' });
+    expect(await register()).toEqual({ error: 'Repository is empty', code: 'empty' });
 
     // GitLab still names a default branch for a repository without a commit.
     host.getRepo.mockResolvedValueOnce({ ...REPO, empty: true });
-    expect(await register()).toEqual({ error: 'Repository is empty' });
+    expect(await register()).toEqual({ error: 'Repository is empty', code: 'empty' });
 
     expect((await send('POST', '/api/registered-repos', { gitHostId: hostId, repoPath: '../x' })).status).toBe(400);
     expect(

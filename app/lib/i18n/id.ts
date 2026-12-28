@@ -283,6 +283,10 @@ export const id: Record<string, string> = {
   'repos.add.search': 'Cari repo',
   'repos.add.base': 'Branch induk',
   'repos.add.audience': 'Untuk siapa',
+  'repos.add.error.empty':
+    'Repo ini masih kosong di host Git. Isi dulu dengan setidaknya satu commit, lalu daftarkan lagi.',
+  'repos.add.error.no-branch':
+    'Branch induk "{branch}" tidak ada di host Git. Periksa namanya, atau buat branch itu di host dulu.',
   'repos.audience.developer': 'Developer',
   'repos.audience.business': 'Bisnis',
   'repos.audience.all': 'Semua',
@@ -310,6 +314,8 @@ export const id: Record<string, string> = {
   'repo.publish.title': 'Judul',
   'repo.publish.description': 'Keterangan (opsional)',
   'repo.published': 'Terkirim.',
+  'repo.published.adopted':
+    'Terkirim. Permintaan gabung untuk branch ini sudah ada di host Git, jadi itu yang dipakai; judul dan keterangan yang Anda ketik tidak dipakai.',
   'repo.pr.open': 'Permintaan gabung terbuka',
   'repo.pr.merged': 'Sudah digabung ke induk',
   'repo.pr.closed': 'Permintaan gabung ditutup',
@@ -353,6 +359,12 @@ export const id: Record<string, string> = {
   'repo.error.pr-exists': 'Permintaan gabung untuk branch ini sudah ada di host Git.',
   'repo.error.no-token': 'Token host Git belum bisa dibaca. Hubungi admin.',
   'repo.error.other': 'Gagal: {error}.',
-  'repo.unavailable': 'Status Git belum bisa dibaca: workspace belum berjalan.',
-  'repo.error.not-running': 'Workspace belum berjalan. Tunggu sampai workspace siap, lalu coba lagi.',
+  'repo.unavailable':
+    'Status Git belum bisa dibaca: workspace proyek ini sedang tidak berjalan. Bila Anda membuka proyek lain di tab lain, workspace ini dihentikan dulu. Muat ulang halaman ini untuk menjalankannya lagi.',
+  'repo.error.not-running':
+    'Workspace proyek ini sedang tidak berjalan (lama tidak dipakai, atau Anda membuka proyek lain di tab lain: hanya sejumlah terbatas workspace berjalan per pengguna). Muat ulang halaman ini, lalu coba lagi.',
+  'runtime.evicted':
+    'Workspace proyek ini dihentikan karena pemegangnya membuka proyek lain (jumlah workspace yang berjalan per pengguna dibatasi). Muat ulang halaman ini untuk menjalankannya lagi; workspace yang lain akan dihentikan.',
+  'repo.error.unavailable':
+    'Layanan workspace tidak menjawab. Coba lagi beberapa saat lagi; bila terus begini, hubungi admin.',
 };

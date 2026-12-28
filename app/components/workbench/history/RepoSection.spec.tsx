@@ -130,6 +130,22 @@ describe('RepoSection', () => {
     await waitFor(() => expect(mocks.publish).toHaveBeenCalledWith('Judul', ''));
   });
 
+  it('a send that used a merge request already on the host says the typed title was not used', async () => {
+    mocks.publish.mockResolvedValueOnce({ ok: true, adopted: true });
+    render(<RepoSection />);
+    fireEvent.click(screen.getByText(t('repo.publish')));
+    fireEvent.change(screen.getByLabelText(t('repo.publish.title')), { target: { value: 'Judul' } });
+    fireEvent.submit(screen.getByLabelText(t('repo.publish.title')).closest('form')!);
+    expect(await screen.findByText(t('repo.published.adopted'))).toBeTruthy();
+  });
+
+  it('a runtime that does not answer has its own text', async () => {
+    mocks.op.mockResolvedValue({ ok: false, code: 'unavailable', error: 'Runtime unavailable', extra: {} });
+    render(<RepoSection />);
+    fireEvent.click(screen.getByText(t('repo.sync')));
+    expect((await screen.findByRole('alert')).textContent).toBe(t('repo.error.unavailable'));
+  });
+
   it('merging: conflict text, files, both merge buttons and no publish/sync', () => {
     repoState.set(make({}, { merging: true, conflicts: ['src/a.ts', 'src/b.ts'] }));
     render(<RepoSection />);
