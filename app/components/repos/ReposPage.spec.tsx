@@ -1,0 +1,225 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ReposPage } from './ReposPage';
+import { t } from '~/lib/i18n';
+
+const host = (over: Record<string, unknown> = {}) => ({
+  id: 'h1',
+  name: 'Corp GitLab',
+  kind: 'gitlab',
+  baseUrl: 'https://git.corp.example',
+  allowUserTokens: true,
+  hasUserToken: false,
+  userTokenLast4: null,
+  ...over,
+});
+
+const repo = (over: Record<string, unknown> = {}) => ({
+  id: 'r1',
+  name: 'Gudang API',
+  description: null,
+  gitHostId: 'h1',
+  repoPath: 'team/gudang',
+  baseBranch: 'main',
+  audience: 'developer',
+  status: 'draft',
+  onboardedBy: 'u1',
+  updatedAt: 1,
+  ...over,
+});
+
+type Call = { url: string; method: string; body: any };
+
+let calls: Call[];
+
+function stub(
+  data: { hosts?: unknown[]; repos?: unknown[]; found?: unknown[]; reposFail?: boolean },
+  answer: (c: Call) => Response = () => new Response(null, { status: 204 }),
+) {
+  calls = [];
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET';
+
+    if (method === 'GET') {
+      if (url === '/api/git/hosts') {
+        return Response.json(data.hosts ?? []);
+      }
+
+      if (url === '/api/registered-repos') {
+        if (data.reposFail) {
+          return Response.json({ error: 'D1 down' }, { status: 500 });
+        }
+
+        return Response.json(data.repos ?? []);
+      }
+
+      calls.push({ url, method, body: undefined });
+
+      return Response.json(data.found ?? []);
+    }
+
+    const call = { url, method, body: init?.body ? JSON.parse(init.body as string) : undefined };
+    calls.push(call);
+
+    return answer(call);
+  });
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe('ReposPage', () => {
+  it('says there is no host when none is configured', async () => {
+    stub({});
+    render(<ReposPage />);
+    expect(await screen.findByText(t('repos.noHost'))).toBeTruthy();
+  });
+
+  it('shows the error, not the empty state, when the repository list fails to load', async () => {
+    stub({ hosts: [host()], reposFail: true });
+    render(<ReposPage />);
+    expect(await screen.findByText(t('admin.error', { error: 'D1 down' }))).toBeTruthy();
+    expect(screen.queryByText(t('repos.list.empty'))).toBeNull();
+  });
+
+  it('never pre-fills the token field, even when a token is saved', async () => {
+    stub({ hosts: [host({ hasUserToken: true, userTokenLast4: '9876' })] });
+    render(<ReposPage />);
+    await screen.findByText(t('repos.tokens.saved', { last4: '9876' }));
+    expect(((await screen.findByLabelText('Corp GitLab')) as HTMLInputElement).value).toBe('');
+  });
+
+  it('PUTs the token, clears the field and never shows the typed value', async () => {
+    stub({ hosts: [host()] }, () => new Response(null, { status: 204 }));
+    render(<ReposPage />);
+
+    const field = (await screen.findByLabelText('Corp GitLab')) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: 'glpat-secret' } });
+    fireEvent.click(screen.getByRole('button', { name: t('repos.tokens.save') }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toEqual({ url: '/api/git/hosts/h1/token', method: 'PUT', body: { token: 'glpat-secret' } });
+    await waitFor(() => expect(field.value).toBe(''));
+    expect(document.body.innerHTML).not.toContain('glpat-secret');
+  });
+
+  it('shows the last four of a saved token and can remove it', async () => {
+    stub({ hosts: [host({ hasUserToken: true, userTokenLast4: '9876' })] });
+    render(<ReposPage />);
+    expect(await screen.findByText(t('repos.tokens.saved', { last4: '9876' }))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: t('repos.tokens.remove') }));
+    await waitFor(() => expect(calls).toEqual([{ url: '/api/git/hosts/h1/token', method: 'DELETE', body: undefined }]));
+  });
+
+  it('disables the token field of a host that does not allow user tokens', async () => {
+    stub({ hosts: [host({ allowUserTokens: false })] });
+    render(<ReposPage />);
+    expect(((await screen.findByLabelText('Corp GitLab')) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText(t('repos.tokens.disabled'))).toBeTruthy();
+  });
+
+  it('registers a repository found by search, base branch pre-filled', async () => {
+    stub(
+      {
+        hosts: [host()],
+        found: [{ path: 'team/gudang', name: 'Gudang API', defaultBranch: 'develop', empty: false, webUrl: 'x' }],
+      },
+      () => Response.json(repo(), { status: 201 }),
+    );
+    render(<ReposPage />);
+    await screen.findByLabelText('Corp GitLab');
+    fireEvent.change(screen.getByLabelText(t('repos.add.host')), { target: { value: 'h1' } });
+    fireEvent.change(screen.getByLabelText(t('repos.add.search')), { target: { value: 'gud' } });
+
+    fireEvent.click(await screen.findByRole('button', { name: /team\/gudang/ }, { timeout: 2000 }));
+    expect(calls[0].url).toBe('/api/git/hosts/h1/repos?q=gud');
+    expect((screen.getByLabelText(t('repos.add.base')) as HTMLInputElement).value).toBe('develop');
+    fireEvent.change(screen.getByLabelText(t('repos.add.audience')), { target: { value: 'all' } });
+    fireEvent.click(screen.getByRole('button', { name: t('repos.add') }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
+    expect(calls.find((c) => c.method === 'POST')).toEqual({
+      url: '/api/registered-repos',
+      method: 'POST',
+      body: { gitHostId: 'h1', repoPath: 'team/gudang', baseBranch: 'develop', audience: 'all' },
+    });
+  });
+
+  it('explains a 409 not-onboarded answer to Aktifkan', async () => {
+    stub({ hosts: [host()], repos: [repo()] }, () =>
+      Response.json({ error: 'x', code: 'not-onboarded' }, { status: 409 }),
+    );
+    render(<ReposPage />);
+    fireEvent.click(await screen.findByRole('button', { name: t('repos.activate') }));
+    expect(await screen.findByText(t('repos.activate.notOnboarded'))).toBeTruthy();
+    expect(calls[0]).toEqual({ url: '/api/registered-repos/r1', method: 'PUT', body: { status: 'active' } });
+  });
+
+  it('hides a repository', async () => {
+    stub({ hosts: [host()], repos: [repo({ status: 'active' })] });
+    render(<ReposPage />);
+    fireEvent.click(await screen.findByRole('button', { name: t('repos.hide') }));
+    await waitFor(() =>
+      expect(calls[0]).toEqual({ url: '/api/registered-repos/r1', method: 'PUT', body: { status: 'hidden' } }),
+    );
+  });
+
+  describe('create a project from a repository', () => {
+    const assign = vi.fn();
+
+    const open = async () => {
+      vi.stubGlobal('location', { assign });
+      render(<ReposPage />);
+      fireEvent.click(await screen.findByRole('button', { name: t('repos.createProject') }));
+    };
+
+    it('POSTs the pre-filled name with registeredRepoId and opens the project', async () => {
+      stub({ hosts: [host()], repos: [repo({ status: 'active' })] }, () =>
+        Response.json({ id: 'p 1', name: 'Gudang API' }, { status: 201 }),
+      );
+      await open();
+      expect((screen.getByLabelText(t('repos.createProject.name')) as HTMLInputElement).value).toBe('Gudang API');
+      fireEvent.click(screen.getByRole('button', { name: t('repos.createProject.confirm') }));
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('/?project=p%201'));
+      expect(calls[0]).toEqual({
+        url: '/api/projects',
+        method: 'POST',
+        body: { name: 'Gudang API', registeredRepoId: 'r1' },
+      });
+    });
+
+    it('creates only one project on a double click', async () => {
+      stub({ hosts: [host()], repos: [repo({ status: 'active' })] }, () =>
+        Response.json({ id: 'p1', name: 'Gudang API' }, { status: 201 }),
+      );
+      await open();
+
+      const confirm = screen.getByRole('button', { name: t('repos.createProject.confirm') });
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+      await waitFor(() => expect(assign).toHaveBeenCalled());
+      expect(calls.filter((c) => c.url === '/api/projects')).toHaveLength(1);
+    });
+
+    it('shows the failure and does not navigate on a 400', async () => {
+      assign.mockClear();
+      stub({ hosts: [host()], repos: [repo({ status: 'draft' })] }, () =>
+        Response.json({ error: 'Repository not available' }, { status: 400 }),
+      );
+      await open();
+      fireEvent.click(screen.getByRole('button', { name: t('repos.createProject.confirm') }));
+      expect(
+        await screen.findByText(t('repos.createProject.failed', { error: 'Repository not available' })),
+      ).toBeTruthy();
+      expect(assign).not.toHaveBeenCalled();
+    });
+
+    it('offers no such button for a hidden repository', async () => {
+      stub({ hosts: [host()], repos: [repo({ status: 'hidden' })] });
+      render(<ReposPage />);
+      await screen.findByText('Gudang API');
+      expect(screen.queryByRole('button', { name: t('repos.createProject') })).toBeNull();
+    });
+  });
+});

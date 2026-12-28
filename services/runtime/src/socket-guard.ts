@@ -23,6 +23,7 @@ export interface GuardPolicy {
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const SANDBOX_NAME = /^bolt-sb-[a-z0-9-]+$/;
+const HELPER_NAME = /^bolt-sb-([a-z0-9-]+)-git$/;
 const ID = '[A-Za-z0-9_.-]+';
 
 type Check = (body: any, url: URL, policy: GuardPolicy) => string | undefined;
@@ -230,11 +231,19 @@ function mountProblem(m: any, allowed: (source: string) => boolean): string | un
   return extra || m.BindOptions != null || m.TmpfsOptions != null ? 'volume mounts take no driver or bind options' : undefined;
 }
 
-/** `NetworkingConfig.EndpointsConfig` attaches the container to every network it names (API 1.44+). */
+/**
+ * `NetworkingConfig.EndpointsConfig` attaches the container to every network it names (API 1.44+), and the daemon
+ * takes an endpoint's own `NetworkID` over the name it is listed under: so the settings must be empty.
+ */
 function endpointsProblem(body: any, allowed: string[]): string | undefined {
-  return Object.keys(body?.NetworkingConfig?.EndpointsConfig ?? {}).every((name) => allowed.includes(name))
+  const plain = (settings: unknown) =>
+    settings == null || (typeof settings === 'object' && !Array.isArray(settings) && !Object.keys(settings).length);
+
+  return Object.entries(body?.NetworkingConfig?.EndpointsConfig ?? {}).every(
+    ([name, settings]) => allowed.includes(name) && plain(settings),
+  )
     ? undefined
-    : 'the container may only join its own network';
+    : 'the container may only join its own network, without endpoint settings';
 }
 
 const isHost = (mode: unknown) => typeof mode === 'string' && (mode === 'host' || mode.startsWith('container:'));
@@ -292,13 +301,27 @@ function checkContainer(body: any, url: URL, policy: GuardPolicy): string | unde
     return problem;
   }
 
-  if (!SANDBOX_NAME.test(host.NetworkMode ?? '')) {
-    return 'network must be bolt-sb-*';
+  /*
+   * Every sandbox container gets the network and the volume of its own id, the names the provider derives
+   * (`bolt-sb-<id>`, `bolt-sb-<id>-home`); a git helper (`bolt-sb-<id>-git`) gets those of its sandbox, and
+   * exactly that volume. So no name can join another sandbox's network or mount its files.
+   */
+  const name = url.searchParams.get('name') ?? '';
+  const helperOf = HELPER_NAME.exec(name)?.[1];
+  const own = helperOf ? `bolt-sb-${helperOf}` : name;
+  const mounts: any[] = host.Mounts ?? [];
+
+  if (host.NetworkMode !== own) {
+    return `network must be ${own}`;
+  }
+
+  if (helperOf && mounts.length !== 1) {
+    return `a git helper mounts exactly ${own}-home`;
   }
 
   return (
-    (host.Mounts ?? []).map((m: any) => mountProblem(m, (source) => SANDBOX_NAME.test(source))).find(Boolean) ??
-    endpointsProblem(body, [host.NetworkMode])
+    mounts.map((m: any) => mountProblem(m, (source) => source === `${own}-home`)).find(Boolean) ??
+    endpointsProblem(body, [own])
   );
 }
 

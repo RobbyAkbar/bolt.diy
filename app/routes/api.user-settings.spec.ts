@@ -42,6 +42,11 @@ const setup = () => {
 };
 
 describe('user settings routes', () => {
+  it('PUT /api/user-secrets/git.* → 400', async () => {
+    const { put } = setup();
+    expect((await put('ann', 'git.abc', 'glpat-aaaaaaaaaaaa1234')).status).toBe(400);
+  });
+
   it('404 when AUTH_USER_HEADER is unset, with no-store', async () => {
     const { env, call } = setup();
     delete env.AUTH_USER_HEADER;

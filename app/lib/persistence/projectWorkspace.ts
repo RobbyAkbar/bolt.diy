@@ -6,6 +6,7 @@
 
 import type { UIMessage } from 'ai';
 import { getMessageAnnotations } from './messageMigration';
+import { loadRepo } from '~/lib/repo/client';
 import { runtime } from '~/lib/runtime-adapter';
 import { enterProject } from '~/lib/stores/project';
 
@@ -44,6 +45,11 @@ export async function openThreadWorkspace(chat: { projectId?: string; authorId?:
   const project = chat.projectId ? await enterProject(chat.projectId, chat.authorId) : undefined;
   const container = await runtime;
   const fresh = await container.remote?.fresh().catch(() => undefined);
+
+  // A repository project held here gets its code first: loading its view starts the clone (once per page load).
+  if (project?.held && project.repoPath && !project.workBranch) {
+    void loadRepo();
+  }
 
   const workspace: ThreadWorkspace = {
     runtimeKind: container.kind,
