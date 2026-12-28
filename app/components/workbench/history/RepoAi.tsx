@@ -75,20 +75,19 @@ export function ResolveWithAi({ files, base, busy, run }: { files: string[]; bas
   // Not `done`: the section hides its note while a merge is open.
   const resolve = async () => {
     setSent(false);
-    setSent(
-      await run('merge-ai', async () => taskResult(runAgentTask(conflictPrompt(files, base), 'B')), { save: true }),
-    );
+
+    const ok = await run('merge-ai', async () => taskResult(runAgentTask(conflictPrompt(files, base), 'B')), {
+      save: true,
+    });
+    setSent(ok);
   };
 
   return (
-    <div>
+    <>
       <button type="button" className={BUTTON} disabled={busy} onClick={resolve}>
         {t('repo.merge.ai')}
       </button>
-      {/* w-0 min-w-full: the text wraps under the button instead of widening its column in the row. */}
-      {sent && (
-        <p className="mt-2 w-0 min-w-full text-xs text-bolt-elements-textSecondary">{t('repo.merge.ai.sent')}</p>
-      )}
-    </div>
+      {sent && <p className="w-full text-xs text-bolt-elements-textSecondary">{t('repo.merge.ai.sent')}</p>}
+    </>
   );
 }

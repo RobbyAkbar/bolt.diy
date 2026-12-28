@@ -222,7 +222,7 @@ export function RepoSection() {
             ))}
           </ul>
           {held && (
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button className={BUTTON} disabled={!!busy} onClick={() => op('merge-continue', { save: true })}>
                 {t('repo.merge.continue')}
               </button>
