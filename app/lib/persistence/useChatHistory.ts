@@ -1020,8 +1020,8 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
           }
         }
 
-        if (!description.get() && firstArtifact?.title) {
-          description.set(firstArtifact?.title);
+        if (!description.get() && workbenchStore.chatTitle) {
+          description.set(workbenchStore.chatTitle);
         }
 
         // Ensure chatId.get() is used here as well

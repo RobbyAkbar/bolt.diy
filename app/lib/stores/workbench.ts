@@ -16,6 +16,7 @@ import type { ActionAlert, BoltAction, DeployAlert, SupabaseAlert } from '~/type
 import type { ITerminal } from '~/types/terminal';
 import { WORK_DIR } from '~/utils/constants';
 import { extractRelativePath } from '~/utils/diff';
+import { USER_UPDATE_TITLE } from '~/utils/fileUtils';
 import { createScopedLogger } from '~/utils/logger';
 import { path } from '~/utils/path';
 import { unreachable } from '~/utils/unreachable';
@@ -197,6 +198,13 @@ export class WorkbenchStore {
 
   get firstArtifact(): ArtifactState | undefined {
     return this.#getArtifact(this.artifactIdList[0]);
+  }
+
+  /** What names the chat: the first artifact the assistant made, never the user's own edits sent along as one. */
+  get chatTitle(): string | undefined {
+    return this.artifactIdList
+      .map((id) => this.#getArtifact(id)?.title)
+      .find((title) => title && title !== USER_UPDATE_TITLE);
   }
 
   get filesCount(): number {

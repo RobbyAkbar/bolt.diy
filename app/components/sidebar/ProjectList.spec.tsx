@@ -205,6 +205,15 @@ describe('ProjectList', () => {
     renderList();
     await userEvent.click(await screen.findByRole('button', { name: 'Utas baru' }));
     await waitFor(() => expect(mocks.setRuntimeChoice).toHaveBeenLastCalledWith('remote'));
+
+    // A repository project: Remote even before it has any thread.
+    mocks.listThreads.mockResolvedValue([]);
+    mocks.listProjects.mockResolvedValue([project({ repoPath: 'corp/shop' })]);
+    mocks.setRuntimeChoice.mockClear();
+    cleanup();
+    renderList();
+    await userEvent.click(await screen.findByRole('button', { name: 'Utas baru' }));
+    await waitFor(() => expect(mocks.setRuntimeChoice).toHaveBeenLastCalledWith('remote'));
     vi.unstubAllGlobals();
   });
 

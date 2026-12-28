@@ -200,6 +200,14 @@ describe('repo client', () => {
       await new Promise((r) => setTimeout(r, 10));
       expect(posts()).toEqual([]);
     });
+
+    it('a project that had its code (a work branch) is never cloned by itself: its files come back from its snapshot', async () => {
+      fetchMock.mockImplementation(() => json({ ...fresh, workBranch: 'rakit/a/1' }));
+      currentProject.set({ id: 'c8', held: true, repoPath: 'g/a', workBranch: 'rakit/a/1' } as unknown as OpenProject);
+      await loadRepo();
+      await new Promise((r) => setTimeout(r, 10));
+      expect(posts()).toEqual([]);
+    });
   });
 
   it('an open merge request is refreshed once when its view is loaded', async () => {

@@ -51,17 +51,31 @@ describe('gitlab host client', () => {
     expect(await client(reply(404)).getRepo('g/r')).toBeNull();
   });
 
-  it('listNamespaces maps full_path, name and kind', async () => {
-    const f = reply(200, [
-      { full_path: 'g', name: 'G', kind: 'group' },
-      { full_path: 'me', name: 'Me', kind: 'user' },
-    ]);
+  it('listNamespaces joins the namespaces with the groups the token works in, each once', async () => {
+    // A group access token (Developer): `/namespaces` is empty, its group shows only under `/groups`.
+    const f = vi.fn(async (url: string) =>
+      Response.json(
+        url.includes('/namespaces?')
+          ? [
+              { full_path: 'g', name: 'G', kind: 'group' },
+              { full_path: 'me', name: 'Me', kind: 'user' },
+            ]
+          : [
+              { full_path: 'g', name: 'G' },
+              { full_path: 'uji', name: 'Uji' },
+            ],
+      ),
+    );
 
-    expect(await client(f).listNamespaces()).toEqual([
+    expect(await client(f as never).listNamespaces()).toEqual([
       { path: 'g', name: 'G', kind: 'group' },
       { path: 'me', name: 'Me', kind: 'user' },
+      { path: 'uji', name: 'Uji', kind: 'group' },
     ]);
-    expect(call(f)[0]).toBe(`${BASE}/api/v4/namespaces?per_page=100`);
+    expect(f.mock.calls.map(([url]) => url)).toEqual([
+      `${BASE}/api/v4/namespaces?per_page=100`,
+      `${BASE}/api/v4/groups?min_access_level=30&per_page=100`,
+    ]);
   });
 
   it('readFile encodes the file, returns the raw body, null on 404, fails over 1 MiB', async () => {

@@ -249,6 +249,65 @@ function hostFailure(e: unknown, source: 'user' | 'service'): unknown {
     : new RepoFlowError(502, 'host-failed', 'Git host request failed');
 }
 
+/**
+ * A push refused as not fast-forward: the host's copy of the work branch holds commits the workspace lacks (history
+ * rewritten here, or a commit added there). They are merged into the workspace, never overwritten, and nothing is
+ * sent: the merge may bring back what was removed here, so the user looks first and sends again. Always throws.
+ */
+async function takeHostBranch(
+  env: ProjectEnv,
+  context: UsageContext,
+  remote: Remote,
+  branch: string,
+  rejected: RepoFlowError,
+): Promise<never> {
+  const before = await git<{ branch: string | null; head: string | null }>(env, context, { op: 'status' });
+
+  // Only the work branch itself is brought up to date: a branch checked out by hand keeps its refusal.
+  if (before.branch !== branch) {
+    throw rejected;
+  }
+
+  try {
+    await git(env, context, { op: 'fetch', remote, base: branch });
+  } catch (e) {
+    // The host has no such branch: the refusal has another cause (a protected name), and stays what it was.
+    throw e instanceof RepoFlowError && e.code === 'no-base' ? rejected : e;
+  }
+
+  const out = await git<{ merged: boolean; conflicts: string[]; head: string }>(env, context, {
+    op: 'merge',
+    base: branch,
+    author: gitAuthor(env.user),
+    onConflict: 'keep',
+  });
+
+  if (!out.merged) {
+    throw new RepoFlowError(409, 'host-ahead', 'The work branch on the host conflicts with the workspace', {
+      conflicts: out.conflicts,
+    });
+  }
+
+  // Nothing came in: the host is not ahead, it refused for a reason of its own.
+  if (out.head === before.head) {
+    throw rejected;
+  }
+
+  throw new RepoFlowError(409, 'host-merged', 'Changes on the host were merged into the workspace; nothing was sent');
+}
+
+/**
+ * What the hint after a secrets refusal measures the unsent commits against: the host's copy of the work branch
+ * (fetched now, so the name exists in the workspace), or the base when the branch was never sent. The hint resets to
+ * the common ancestor with it, never to its head: the host may hold commits the workspace has not merged.
+ */
+async function unsentFrom(env: ProjectEnv, context: UsageContext, remote: Remote, branch: string, base: string) {
+  return git(env, context, { op: 'fetch', remote, base: branch }).then(
+    () => `origin/${branch}`,
+    () => `origin/${base}`,
+  );
+}
+
 export async function publish(
   env: ProjectEnv,
   context: UsageContext,
@@ -294,9 +353,26 @@ export async function publish(
   try {
     pushed = await git<{ head: string }>(env, context, { op: 'push', remote, base: project.baseBranch, branch });
   } catch (e) {
-    throw e instanceof RepoFlowError && e.code === 'auth'
-      ? new RepoFlowError(409, 'auth', e.message, { tokenSource: source })
-      : e;
+    if (!(e instanceof RepoFlowError)) {
+      throw e;
+    }
+
+    if (e.code === 'auth') {
+      throw new RepoFlowError(409, 'auth', e.message, { tokenSource: source });
+    }
+
+    if (e.code === 'rejected') {
+      await takeHostBranch(env, context, readRemote, branch, e);
+    }
+
+    if (e.code === 'secrets') {
+      throw new RepoFlowError(409, 'secrets', e.message, {
+        ...e.extra,
+        resetRef: await unsentFrom(env, context, readRemote, branch, project.baseBranch),
+      });
+    }
+
+    throw e;
   }
 
   const entry = { targetType: 'project', targetId: project.id, projectId: project.id };

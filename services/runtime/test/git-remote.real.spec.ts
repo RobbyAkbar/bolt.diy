@@ -191,6 +191,51 @@ describe.skipIf(!hasHttpBackend)('remote git through the relay, against git http
     expect(git(bare, 'rev-parse', BRANCH)).toBe(theirs);
   });
 
+  // The way out the app takes after that refusal: the same fetch and merge, with the work branch in place of the base.
+  it('a branch whose sent history was rewritten here takes the host copy in by fetch and merge, and is then accepted', async () => {
+    await clone();
+    await local({ op: 'branch', name: BRANCH, base: 'main' });
+    await commit('c.txt');
+    await push();
+    const sent = git(project, 'rev-parse', 'HEAD');
+
+    // The hint that led to the dead end: every commit of the branch collapsed onto the base.
+    git(project, 'reset', '-q', '--soft', 'origin/main');
+    await commit('e.txt');
+    await expect(push()).rejects.toMatchObject({ code: 'rejected' });
+
+    expect(await remoteOp({ op: 'fetch', remote, base: BRANCH })).toEqual({ op: 'fetch', updated: true, baseHead: sent });
+    expect(git(project, 'rev-parse', `origin/${BRANCH}`)).toBe(sent);
+    expect(await local({ op: 'merge', base: BRANCH, author: AUTHOR, onConflict: 'keep' })).toMatchObject({ merged: true });
+
+    await push();
+    expect(git(bare, 'rev-parse', BRANCH)).toBe(git(project, 'rev-parse', 'HEAD'));
+    expect(git(bare, 'merge-base', BRANCH, sent)).toBe(sent);
+    expect(tokenOnDisk(project)).toBe(false);
+  });
+
+  // The hint after a secrets refusal: reset to the common ancestor with the host's copy, not to its head.
+  it("dropping unsent commits by that hint keeps a commit a colleague pushed to the branch", async () => {
+    await clone();
+    await local({ op: 'branch', name: BRANCH, base: 'main' });
+    await commit('c.txt');
+    await push();
+    otherParty(BRANCH, 'colleague.txt');
+    await commit('unsent.txt');
+
+    await remoteOp({ op: 'fetch', remote, base: BRANCH });
+    git(project, 'reset', '-q', '--soft', git(project, 'merge-base', 'HEAD', `origin/${BRANCH}`));
+    await commit('e.txt');
+
+    // Still behind the host: refused, then taken in by the same way out, and nothing of the colleague's is lost.
+    await expect(push()).rejects.toMatchObject({ code: 'rejected' });
+    expect(await local({ op: 'merge', base: BRANCH, author: AUTHOR, onConflict: 'keep' })).toMatchObject({ merged: true });
+    await push();
+    expect(git(bare, 'ls-tree', '-r', '--name-only', BRANCH).split('\n').sort()).toEqual(
+      ['a.txt', 'c.txt', 'colleague.txt', 'e.txt', 'unsent.txt'].sort(),
+    );
+  });
+
   it('a secret found by the scan stops the push', async () => {
     await clone();
     await local({ op: 'branch', name: BRANCH, base: 'main' });

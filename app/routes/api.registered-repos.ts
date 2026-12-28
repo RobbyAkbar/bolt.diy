@@ -70,7 +70,8 @@ export const action = (args: ActionFunctionArgs) =>
 
     const baseBranch = parsed.data.baseBranch ?? found.defaultBranch;
 
-    if (!baseBranch) {
+    // GitLab names a default branch for a repository that has no commit yet.
+    if (found.empty || !baseBranch) {
       return fail('Repository is empty');
     }
 

@@ -60,7 +60,8 @@ function ProjectRow({ project, myId, onOpenMembers, onArchived }: RowProps) {
       known = [];
     }
 
-    await setRuntimeChoice(hasRemoteThread(known) ? 'remote' : 'webcontainer');
+    // A repository project's code exists only in its sandbox.
+    await setRuntimeChoice(project.repoPath || hasRemoteThread(known) ? 'remote' : 'webcontainer');
     window.location.assign(`/?project=${encodeURIComponent(project.id)}`);
   };
 

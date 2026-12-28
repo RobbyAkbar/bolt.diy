@@ -319,7 +319,15 @@ export const en: Record<string, string> = {
   'repo.error.unresolved': 'Conflict markers remain in: {files}',
   'repo.error.conflict': 'Conflicts with the base. Press "Update from base" to resolve it.',
   'repo.error.secrets':
-    "Send cancelled: secrets found in {count} places ({list}). Replace the secrets, then remove them from this branch's history (developer: `git reset --soft origin/{base}` in the terminal, then save a version) before sending again.",
+    "Send cancelled: secrets found in {count} places ({list}). Replace the secrets, then remove them from this branch's history (developer: `git reset --soft $(git merge-base HEAD {ref})` in the terminal, then save a version) before sending again.",
+  'repo.error.no-scanner':
+    'Send cancelled: the secret scanner (gitleaks) is missing from the sandbox image. Ask an admin to rebuild the sandbox image, then send again.',
+  'repo.error.host-ahead':
+    'This branch on the Git host holds changes that are not here yet, and they conflict with yours. Fix the files below, finish the merge, then send again.',
+  'repo.error.host-merged':
+    'Not sent: this branch on the Git host holds changes that were not here yet, and they are now merged into the workspace. Check the result (files you deleted may be back), then send again.',
+  'repo.chat.webcontainer':
+    'This project uses code from the company Git host and runs on the Remote runtime only. Switch to Remote with the runtime button below the message box, then send again. If there is no such button, the Remote runtime is unreachable: contact an admin.',
   'repo.error.rejected': 'The Git host rejected the push (the branch changed there or is protected).',
   'repo.error.auth.user': 'Your personal token was rejected by the Git host. Update it on the Repo page.',
   'repo.error.auth.service': 'The service account token was rejected by the Git host. Contact an admin.',

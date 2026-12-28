@@ -110,10 +110,28 @@ export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fet
     },
 
     async listNamespaces() {
-      const res = await request('/namespaces?per_page=100', undefined, false);
-      const rows = await json<{ full_path: string; name: string; kind: HostNamespace['kind'] }[]>(res);
+      type Row = { full_path: string; name: string; kind?: HostNamespace['kind'] };
 
-      return rows.map((n) => ({ path: n.full_path, name: n.name, kind: n.kind }));
+      /*
+       * `/namespaces` holds only where the token may create projects (its own namespace, groups it maintains): none
+       * for a group access token with the Developer role. `/groups` adds the groups it works in (Developer and up,
+       * as `listRepos`).
+       */
+      const [own, groups] = await Promise.all(
+        ['/namespaces?per_page=100', '/groups?min_access_level=30&per_page=100'].map(async (path) =>
+          json<Row[]>(await request(path, undefined, false)),
+        ),
+      );
+
+      const seen = new Map<string, HostNamespace>();
+
+      for (const n of [...own, ...groups]) {
+        if (!seen.has(n.full_path)) {
+          seen.set(n.full_path, { path: n.full_path, name: n.name, kind: n.kind ?? 'group' });
+        }
+      }
+
+      return [...seen.values()];
     },
 
     async readFile(path, ref, file) {

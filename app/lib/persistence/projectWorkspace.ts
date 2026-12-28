@@ -46,8 +46,11 @@ export async function openThreadWorkspace(chat: { projectId?: string; authorId?:
   const container = await runtime;
   const fresh = await container.remote?.fresh().catch(() => undefined);
 
-  // A repository project held here gets its code first: loading its view starts the clone (once per page load).
-  if (project?.held && project.repoPath && !project.workBranch) {
+  /*
+   * Now that the sandbox is open, its Git state can be read (a look taken earlier found no workspace). For a
+   * repository project held here without its code, loading the view starts the clone (once per page load).
+   */
+  if (project?.repoPath) {
     void loadRepo();
   }
 

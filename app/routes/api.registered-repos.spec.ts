@@ -105,6 +105,10 @@ describe('registered repos api', () => {
     host.getRepo.mockResolvedValueOnce({ ...REPO, defaultBranch: null, empty: true });
     expect(await register()).toEqual({ error: 'Repository is empty' });
 
+    // GitLab still names a default branch for a repository without a commit.
+    host.getRepo.mockResolvedValueOnce({ ...REPO, empty: true });
+    expect(await register()).toEqual({ error: 'Repository is empty' });
+
     expect((await send('POST', '/api/registered-repos', { gitHostId: hostId, repoPath: '../x' })).status).toBe(400);
     expect(
       (await send('POST', '/api/registered-repos', { gitHostId: hostId, repoPath: 'corp/shop', baseBranch: 'a..b' }))

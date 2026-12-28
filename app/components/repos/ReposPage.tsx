@@ -3,6 +3,7 @@ import { card, cell, tableWrap } from '~/components/admin/llm/api';
 import { request, type Audience, type Host, type HostRepo, type RegisteredRepo } from '~/components/repos/api';
 import { t } from '~/lib/i18n';
 import { createProject } from '~/lib/persistence/serverProjects';
+import { setRuntimeChoice } from '~/lib/runtime-adapter/choice';
 
 const btn =
   'rounded border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 text-bolt-elements-textPrimary px-3 py-1 text-sm disabled:opacity-50';
@@ -149,6 +150,9 @@ export function ReposPage() {
 
     try {
       const project = await createProject(creating.name.trim(), creating.id);
+
+      // The code is taken into the project's sandbox: its first thread must run there, whatever was chosen last.
+      await setRuntimeChoice('remote');
       window.location.assign(`/?project=${encodeURIComponent(project.id)}`);
     } catch (error) {
       setCreateFailure(t('repos.createProject.failed', { error: msg(error) }));

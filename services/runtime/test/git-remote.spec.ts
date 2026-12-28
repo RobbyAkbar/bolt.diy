@@ -365,11 +365,19 @@ describe('runRemote push', () => {
     expect((await runRemote(provider, 'id', push).catch((e) => e)).findings).toHaveLength(20);
   });
 
-  it.each([[1], [127]])('gitleaks exit %i → plain error, and no push', async (code) => {
-    const { provider, keys } = fake(pushScript({ [SCAN]: { code, out: 'gitleaks: not found' } }));
+  it('gitleaks exit 1 → plain error, and no push', async () => {
+    const { provider, keys } = fake(pushScript({ [SCAN]: { code: 1, out: 'boom' } }));
     const error = await runRemote(provider, 'id', push).catch((e) => e);
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(GitRemoteError);
+    expect(keys()).not.toContain(PUSH_T);
+  });
+
+  it('gitleaks missing from the image (exit 127) → no-scanner with words an admin can act on, and no push', async () => {
+    const { provider, keys } = fake(pushScript({ [SCAN]: { code: 127, out: 'gitleaks: not found' } }));
+    const error = await runRemote(provider, 'id', push).catch((e) => e);
+    expect(error).toBeInstanceOf(GitRemoteError);
+    expect(error).toMatchObject({ code: 'no-scanner', message: expect.stringContaining('image sandbox') });
     expect(keys()).not.toContain(PUSH_T);
   });
 
