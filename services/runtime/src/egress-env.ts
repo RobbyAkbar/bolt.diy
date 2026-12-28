@@ -177,11 +177,51 @@ export function proxyEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   };
 }
 
+const mirrorUrl = (value: string | undefined) => (value && /^https?:\/\/\S+$/.test(value) ? value : undefined);
+
 /** Package mirrors of the client (RAKIT_NPM_REGISTRY, RAKIT_PIP_INDEX_URL) as the variables npm and pip read. */
 export function mirrorEnv(env: NodeJS.ProcessEnv): Record<string, string> {
-  const url = (value: string | undefined) => (value && /^https?:\/\/\S+$/.test(value) ? value : undefined);
-  const npm = url(env.RAKIT_NPM_REGISTRY);
-  const pip = url(env.RAKIT_PIP_INDEX_URL);
+  const npm = mirrorUrl(env.RAKIT_NPM_REGISTRY);
+  const pip = mirrorUrl(env.RAKIT_PIP_INDEX_URL);
 
   return { ...(npm && { npm_config_registry: npm }), ...(pip && { PIP_INDEX_URL: pip }) };
+}
+
+/** Variables that make every NuGet restore in a sandbox use the site source instead of the project's nuget.config. */
+export function nugetEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  // Both files are baked into the sandbox image.
+  if (mirrorUrl(env.RAKIT_NUGET_SOURCE)) {
+    return { RestoreConfigFile: '/root/.nuget/NuGet/NuGet.Config' };
+  }
+
+  // GATES_OFFLINE: the `deps` gate reports "skipped" (exit 3) instead of failing without a registry.
+  return env.RAKIT_OFFLINE_NUGET === '1'
+    ? { RestoreConfigFile: '/opt/rakit/feeds/NuGet.Config', GATES_OFFLINE: '1' }
+    : {};
+}
+
+/** Build args for "Deploy as container": where a Dockerfile that declares them gets its NuGet packages. */
+export function feedBuildArgs(env: NodeJS.ProcessEnv): Record<string, string> {
+  // The messages name the variable only: the value can hold a password.
+  const source = mirrorUrl(env.RAKIT_NUGET_SOURCE);
+
+  if (source) {
+    if (/^https?:\/\/[^/?#]*@/.test(source)) {
+      throw new Error('RAKIT_NUGET_SOURCE must not contain a user name or password');
+    }
+
+    return { NUGET_SOURCE: source };
+  }
+
+  const image = env.RAKIT_DOTNET_FEED_IMAGE;
+
+  if (env.RAKIT_OFFLINE_NUGET !== '1' || !image) {
+    return {};
+  }
+
+  if (!/^[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+$/.test(image)) {
+    throw new Error('RAKIT_DOTNET_FEED_IMAGE must be an image reference with a tag (name:tag)');
+  }
+
+  return { PACKAGE_FEED_IMAGE: image };
 }
