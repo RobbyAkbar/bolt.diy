@@ -204,11 +204,14 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
         completedAt = position;
       }
 
-      if (EDIT_TOOLS.includes(name)) {
-        if (
-          output.changed !== false &&
-          (output.written === true || output.patched === true || output.deleted === true)
-        ) {
+      if (
+        EDIT_TOOLS.includes(name) &&
+        (output.written === true || output.patched === true || output.deleted === true)
+      ) {
+        // A retry that found the content already right still ends the failed edit.
+        lastEditFailure = -1;
+
+        if (output.changed !== false) {
           lastEdit = position;
         }
       }
@@ -354,7 +357,7 @@ export function getAgentLoopInstructions(progress: ReturnType<typeof getAgentLoo
 
   if (progress.status === 'ready') {
     return progress.nothingToRun
-      ? 'The completion gate accepted this task. Summarize the relevant changed files and fulfilled criteria, and say plainly that nothing was run or checked because the task had nothing to run. Do not start unrelated work.'
+      ? 'The completion gate accepted this task. Summarize the relevant changed files and fulfilled criteria, and report only runs or checks that actually executed; if none did, say plainly that nothing was run or checked because the task had nothing to run. Do not start unrelated work.'
       : 'The completion gate accepted this task. Summarize the relevant changed files, passing checks, and fulfilled criteria. Do not start unrelated work.';
   }
 

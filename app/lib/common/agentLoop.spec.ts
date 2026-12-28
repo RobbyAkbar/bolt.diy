@@ -442,7 +442,7 @@ describe('a plan with nothing to run', () => {
   it('says in the final summary that nothing was run', () => {
     const done = getAgentLoopProgress([user, response(quiet, edited, complete)], true);
 
-    expect(getAgentLoopInstructions(done, true)).toContain('nothing was run or checked');
+    expect(getAgentLoopInstructions(done, true)).toContain('if none did, say plainly that nothing was run or checked');
     expect(getAgentLoopInstructions(getAgentLoopProgress([...verifiedMessages, response(complete)], true))).toContain(
       'passing checks',
     );
@@ -455,6 +455,15 @@ describe('a plan with nothing to run', () => {
     expect(getAgentLoopInstructions(getAgentLoopProgress([user, response(planned, edited)], true), true)).toContain(
       'smoke check',
     );
+  });
+
+  it('counts a retry that changed nothing as the repair of a failed edit', () => {
+    const failedPatch = result('project_patch_file', { isError: true }, 'bad-patch');
+    const sameContent = result('project_write_file', { written: true, changed: false }, 'same');
+    const messages = [user, response(quiet, edited, failedPatch, sameContent)];
+
+    expect(getAgentCompletionProblems(getAgentLoopProgress(messages, true))).toEqual([]);
+    expect(getAgentLoopProgress([...messages, response(complete)], true).status).toBe('ready');
   });
 
   it('is ignored when the plan requires a preview', () => {
