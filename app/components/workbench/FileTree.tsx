@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 import { toast } from 'react-toastify';
 import type { FileMap } from '~/lib/stores/files';
 import { workbenchStore } from '~/lib/stores/workbench';
+import { protectedBlock } from '~/lib/templates/protected';
 import type { FileHistory } from '~/types/actions';
 import { classNames } from '~/utils/classNames';
 import { createScopedLogger, renderLogger } from '~/utils/logger';
@@ -325,9 +326,9 @@ function FileContextMenu({
         const file = item.getAsFile();
 
         if (file) {
-          try {
-            const filePath = path.join(fullPath, file.name);
+          const filePath = path.join(fullPath, file.name);
 
+          try {
             // Convert file to binary data (Uint8Array)
             const arrayBuffer = await file.arrayBuffer();
             const binaryContent = new Uint8Array(arrayBuffer);
@@ -340,7 +341,7 @@ function FileContextMenu({
               toast.error(`Failed to upload file ${file.name}`);
             }
           } catch (error) {
-            toast.error(`Error uploading ${file.name}`);
+            toast.error(protectedBlock(filePath) ?? `Error uploading ${file.name}`);
             logger.error(error);
           }
         }
@@ -353,28 +354,40 @@ function FileContextMenu({
 
   const handleCreateFile = async (fileName: string) => {
     const newFilePath = path.join(targetPath, fileName);
-    const success = await workbenchStore.createFile(newFilePath, '');
 
-    if (success) {
-      toast.success('File created successfully');
-    } else {
-      toast.error('Failed to create file');
+    try {
+      const success = await workbenchStore.createFile(newFilePath, '');
+
+      if (success) {
+        toast.success('File created successfully');
+      } else {
+        toast.error('Failed to create file');
+      }
+    } catch (error) {
+      toast.error(protectedBlock(newFilePath) ?? 'Failed to create file');
+      logger.error(error);
+    } finally {
+      setIsCreatingFile(false);
     }
-
-    setIsCreatingFile(false);
   };
 
   const handleCreateFolder = async (folderName: string) => {
     const newFolderPath = path.join(targetPath, folderName);
-    const success = await workbenchStore.createFolder(newFolderPath);
 
-    if (success) {
-      toast.success('Folder created successfully');
-    } else {
-      toast.error('Failed to create folder');
+    try {
+      const success = await workbenchStore.createFolder(newFolderPath);
+
+      if (success) {
+        toast.success('Folder created successfully');
+      } else {
+        toast.error('Failed to create folder');
+      }
+    } catch (error) {
+      toast.error(protectedBlock(newFolderPath, true) ?? 'Failed to create folder');
+      logger.error(error);
+    } finally {
+      setIsCreatingFolder(false);
     }
-
-    setIsCreatingFolder(false);
   };
 
   const handleDelete = async () => {
@@ -397,7 +410,7 @@ function FileContextMenu({
         toast.error(`Failed to delete ${isFolder ? 'folder' : 'file'}`);
       }
     } catch (error) {
-      toast.error(`Error deleting ${isFolder ? 'folder' : 'file'}`);
+      toast.error(protectedBlock(fullPath, isFolder) ?? `Error deleting ${isFolder ? 'folder' : 'file'}`);
       logger.error(error);
     }
   };

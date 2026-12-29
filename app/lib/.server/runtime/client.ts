@@ -1,5 +1,8 @@
 import { readEnv, type UsageContext } from '~/lib/.server/usage/identity';
 
+/** The message of a call that got no answer (timeout, network), so its outcome is unknown. */
+export const RUNTIME_UNREACHABLE = 'Runtime unreachable';
+
 export class RuntimeError extends Error {
   constructor(
     message: string,
@@ -39,7 +42,7 @@ export async function callRuntime<T>(
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
-    throw new RuntimeError('Runtime unreachable', 503);
+    throw new RuntimeError(RUNTIME_UNREACHABLE, 503);
   }
 
   if (!res.ok) {

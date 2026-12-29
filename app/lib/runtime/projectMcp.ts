@@ -10,6 +10,7 @@ import { chatId } from '~/lib/persistence/useChatHistory';
 import { parseRunStatus, runCommand } from '~/lib/run/types';
 import { runtime, type RuntimeProcess } from '~/lib/runtime-adapter';
 import { workbenchStore } from '~/lib/stores/workbench';
+import { assertNotProtected } from '~/lib/templates/protected';
 import { WORK_DIR } from '~/utils/constants';
 import { path } from '~/utils/path';
 import type { ProjectCommands } from '~/utils/projectCommands';
@@ -70,6 +71,8 @@ function projectPath(input: unknown, allowRoot = false): { relative: string; abs
 }
 
 function assertUnlocked(filePath: string, directory = false) {
+  assertNotProtected(filePath, directory);
+
   const locked = directory ? workbenchStore.isFolderLocked(filePath) : workbenchStore.isFileLocked(filePath);
 
   if ('locked' in locked && locked.locked) {

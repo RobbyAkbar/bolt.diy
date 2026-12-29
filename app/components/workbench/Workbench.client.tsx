@@ -27,6 +27,7 @@ import { chatStore } from '~/lib/stores/chat';
 import { usePreviewStore } from '~/lib/stores/previews';
 import { streamingState } from '~/lib/stores/streaming';
 import { workbenchStore, type WorkbenchViewType } from '~/lib/stores/workbench';
+import { protectedBlock } from '~/lib/templates/protected';
 import type { FileHistory } from '~/types/actions';
 import { classNames } from '~/utils/classNames';
 import { debounce } from '~/utils/debounce';
@@ -387,6 +388,8 @@ export const Workbench = memo(
     }, []);
 
     const onFileSave = useCallback(() => {
+      const filePath = workbenchStore.currentDocument.get()?.filePath ?? '';
+
       workbenchStore
         .saveCurrentDocument()
         .then(() => {
@@ -395,7 +398,7 @@ export const Workbench = memo(
           previewStore.refreshAllPreviews();
         })
         .catch(() => {
-          toast.error('Failed to update file content');
+          toast.error(protectedBlock(filePath) ?? 'Failed to update file content');
         });
     }, []);
 
