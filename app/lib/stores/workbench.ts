@@ -12,7 +12,7 @@ import { description } from '~/lib/persistence';
 import { ActionRunner } from '~/lib/runtime/action-runner';
 import type { ActionCallbackData, ArtifactCallbackData } from '~/lib/runtime/message-parser';
 import { runtime } from '~/lib/runtime-adapter';
-import { assertNotProtected } from '~/lib/templates/protected';
+import { assertNotProtected, protectedBlock } from '~/lib/templates/protected';
 import type { ActionAlert, BoltAction, DeployAlert, SupabaseAlert } from '~/types/actions';
 import type { ITerminal } from '~/types/terminal';
 import { WORK_DIR } from '~/utils/constants';
@@ -872,6 +872,12 @@ export class WorkbenchStore {
 
       if (relativePath === '..' || relativePath.startsWith('../') || path.isAbsolute(relativePath)) {
         throw new Error(`Cannot update file outside the project directory: ${data.action.filePath}`);
+      }
+
+      // The runner refuses and marks the action; nothing below may touch the store or the editor.
+      if (protectedBlock(fullPath)) {
+        await artifact.runner.runAction(data, isStreaming);
+        return;
       }
 
       /*
