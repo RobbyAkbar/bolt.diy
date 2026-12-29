@@ -31,7 +31,7 @@ function Output({ text }: { text: string }) {
   );
 }
 
-export function TemplateProgress() {
+export function TemplateProgress({ chatStarted = false }: { chatStarted?: boolean }) {
   const state = useStore(templateState);
   const project = useStore(currentProject);
   const [retrying, setRetrying] = useState(false);
@@ -58,6 +58,15 @@ export function TemplateProgress() {
       <div role="alert" className={PANEL}>
         <p>{t('template.setupFailed', { command: view.setupFailed.command })}</p>
         <Output text={view.setupFailed.tail} />
+      </div>
+    );
+  }
+
+  // Until the first message nothing else on the page shows that the project now has its files.
+  if (view?.state === 'applied' && view.template && !chatStarted) {
+    return (
+      <div role="status" className={PANEL}>
+        {t('template.ready', { project: project.name, template: view.template.name })}
       </div>
     );
   }

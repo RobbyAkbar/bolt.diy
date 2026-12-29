@@ -13,10 +13,10 @@ vi.mock('~/lib/templates/client', async (importOriginal) => ({ ...(await importO
 const project = { id: 'p1', name: 'Cuti', role: 'owner', held: true } as unknown as OpenProject;
 const RETRY = 'Kosongkan workspace & pakai kerangka ini';
 
-function show(view: Partial<TemplateView>) {
+function show(view: Partial<TemplateView>, chatStarted = false) {
   templateState.set({ projectId: 'p1', view: { template: null, state: 'none', protectedPaths: [], ...view } });
 
-  return render(<TemplateProgress />).container;
+  return render(<TemplateProgress chatStarted={chatStarted} />).container;
 }
 
 const fail = (code: string, rest: { error?: string; detail?: string; key?: string } = {}) =>
@@ -47,7 +47,19 @@ describe('TemplateProgress', () => {
     expect(screen.getByText('Menyiapkan kerangka aplikasi…')).toBeTruthy();
   });
 
-  it('shows nothing for a finished template or another project', () => {
+  it('before the first message, says that the project is ready and from which template', () => {
+    const template = { id: 't1', slug: 'web', name: 'Web Internal' };
+
+    show({ state: 'applied', template });
+    expect(screen.getByRole('status').textContent).toBe(
+      'Proyek "Cuti" siap dari template Web Internal. Tulis apa yang ingin Anda buat.',
+    );
+    cleanup();
+
+    expect(show({ state: 'applied', template }, true).innerHTML).toBe('');
+  });
+
+  it('shows nothing for a finished template without its row or another project', () => {
     expect(show({ state: 'applied' }).innerHTML).toBe('');
     cleanup();
     templateState.set({

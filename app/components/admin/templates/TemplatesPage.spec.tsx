@@ -76,12 +76,19 @@ afterEach(() => {
 
 describe('TemplatesPage', () => {
   it('lists source, short SHA and counts', async () => {
-    stub([synced, unsynced, { ...synced, id: 't3', name: 'Bawaan', gitHostId: null, repoPath: null, ref: null }]);
+    stub([
+      synced,
+      unsynced,
+      { ...synced, id: 't3', name: 'Bawaan', gitHostId: null, repoPath: null, ref: null, syncedSha: 'builtin-1' },
+    ]);
     render(<TemplatesPage />);
     expect(await screen.findByText('Web Internal')).toBeTruthy();
     expect(screen.getAllByText('corp/web@main')).toHaveLength(2);
     expect(screen.getByText(t('admin.templates.builtinSource'))).toBeTruthy();
-    expect(screen.getAllByText('abcdef01')).toHaveLength(2);
+    expect(screen.getAllByText('abcdef01')).toHaveLength(1);
+
+    // A built-in version is no commit: shown whole.
+    expect(screen.getByText('builtin-1')).toBeTruthy();
     expect(screen.getByText(t('admin.templates.unsynced'))).toBeTruthy();
     expect(
       screen.getAllByText(
@@ -125,6 +132,16 @@ describe('TemplatesPage', () => {
     render(<TemplatesPage />);
     await add();
     expect(await screen.findByText('.rakit/template.json tidak valid: version must be 1')).toBeTruthy();
+  });
+
+  it('the status checkbox always says what ticking it means', async () => {
+    stub([synced, { ...synced, id: 't4', slug: 'on', name: 'On', status: 'active' }]);
+    render(<TemplatesPage />);
+    await screen.findByText('Web Internal');
+
+    const boxes = screen.getAllByLabelText(t('admin.templates.status.active')) as HTMLInputElement[];
+    expect(boxes.map((box) => box.checked)).toEqual([false, true]);
+    expect(screen.queryByText('Tersembunyi')).toBeNull();
   });
 
   it('activating an unsynced row shows the not-synced message', async () => {
