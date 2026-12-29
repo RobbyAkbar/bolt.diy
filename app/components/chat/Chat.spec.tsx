@@ -1,4 +1,5 @@
 import { act, cleanup, render } from '@testing-library/react';
+import type { ChatTransport, UIMessage } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatImpl } from './Chat.client';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
@@ -6,6 +7,7 @@ import { currentProject, type OpenProject } from '~/lib/stores/project';
 const mocks = vi.hoisted(() => ({
   baseChatProps: undefined as Record<string, any> | undefined,
   sendMessage: vi.fn(),
+  transport: undefined as ChatTransport<UIMessage> | undefined,
   selectStarterTemplate: vi.fn(),
   getTemplates: vi.fn(),
   templateGate: vi.fn(),
@@ -18,15 +20,19 @@ vi.mock('./BaseChat', () => ({
   },
 }));
 vi.mock('@ai-sdk/react', () => ({
-  useChat: () => ({
-    messages: [],
-    status: 'ready',
-    stop: vi.fn(),
-    sendMessage: mocks.sendMessage,
-    setMessages: vi.fn(),
-    error: undefined,
-    addToolOutput: vi.fn(),
-  }),
+  useChat: ({ transport }: { transport: ChatTransport<UIMessage> }) => {
+    mocks.transport = transport;
+
+    return {
+      messages: [],
+      status: 'ready',
+      stop: vi.fn(),
+      sendMessage: mocks.sendMessage,
+      setMessages: vi.fn(),
+      error: undefined,
+      addToolOutput: vi.fn(),
+    };
+  },
 }));
 vi.mock('framer-motion', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -125,6 +131,53 @@ describe('ChatImpl first message', () => {
     expect(mocks.sendMessage).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(mocks.sendMessage.mock.calls[0][0])).toContain('buat aplikasi');
     expect(mocks.selectStarterTemplate).not.toHaveBeenCalled();
+  });
+
+  it('the request carries the project open at send time, or none', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response('{}', { status: 500 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    // As the real useChat does: the request goes out before the chat renders again.
+    mocks.sendMessage.mockImplementation((message: UIMessage) =>
+      mocks
+        .transport!.sendMessages({
+          trigger: 'submit-message',
+          chatId: 'c1',
+          messageId: undefined,
+          messages: [message],
+          abortSignal: undefined,
+        })
+        .catch(() => undefined),
+    );
+
+    const sentBody = async () => {
+      fetchMock.mockClear();
+      await act(async () => {
+        await mocks.baseChatProps!.sendMessage({}, 'buat aplikasi');
+      });
+
+      const calls = fetchMock.mock.calls.filter(([url]) => url === '/api/chat');
+      expect(calls).toHaveLength(1);
+
+      return JSON.parse(calls[0][1]!.body as string);
+    };
+
+    try {
+      mocks.selectStarterTemplate.mockResolvedValue({ template: 'blank', title: '' });
+      renderChat();
+      expect(await sentBody()).not.toHaveProperty('projectId');
+      cleanup();
+
+      mocks.templateGate.mockImplementation(async () => {
+        currentProject.set(project);
+        return 'proceed';
+      });
+      renderChat();
+      expect(await sentBody()).toMatchObject({ projectId: 'p1' });
+    } finally {
+      mocks.sendMessage.mockReset();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('does not ask the template gate in discuss mode', async () => {

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TemplateConfirm } from './TemplateConfirm';
 import type { CatalogEntry, Suggestion } from '~/lib/templates/client';
-import { templateAsk } from '~/lib/templates/gate';
+import { templateAsk, templateChoosing } from '~/lib/templates/gate';
 
 const entry = (id: string, name: string, whenToUse: string) => ({ id, name, whenToUse }) as unknown as CatalogEntry;
 const one = entry('t1', 'Aplikasi internal', 'Formulir dan persetujuan');
@@ -31,11 +31,22 @@ const name = () => screen.getByLabelText('Nama aplikasi') as HTMLInputElement;
 afterEach(() => {
   cleanup();
   templateAsk.set(null);
+  templateChoosing.set(false);
 });
 
 describe('TemplateConfirm', () => {
   it('renders nothing without a question', () => {
     expect(render(<TemplateConfirm />).container.innerHTML).toBe('');
+  });
+
+  it('says that it is choosing until the question is there', () => {
+    templateChoosing.set(true);
+    render(<TemplateConfirm />);
+    expect(screen.getByRole('status').textContent).toBe('Memilih kerangka yang cocok…');
+    cleanup();
+
+    show([one, two], suggestion);
+    expect(screen.queryByRole('status')).toBeNull();
   });
 
   it('names the suggested one with its reason and resolves the answer', () => {

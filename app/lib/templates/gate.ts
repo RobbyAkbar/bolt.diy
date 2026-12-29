@@ -17,6 +17,9 @@ export type TemplateAsk = {
 /** TemplateConfirm renders it and calls `resolve`. */
 export const templateAsk = atom<TemplateAsk | null>(null);
 
+/** The suggestion is being asked for; TemplateConfirm says so until the question is there. */
+export const templateChoosing = atom(false);
+
 const RAKIT_DIR = `${WORK_DIR}/.rakit`;
 
 /** The server refuses a longer text. */
@@ -53,7 +56,9 @@ async function ask(messageText: string): Promise<'proceed' | 'stop'> {
     return 'proceed';
   }
 
-  const { suggestion } = await suggestTemplate(suggestionText(messageText));
+  templateChoosing.set(true);
+
+  const { suggestion } = await suggestTemplate(suggestionText(messageText)).finally(() => templateChoosing.set(false));
 
   if (currentProject.get()?.id !== id) {
     return 'stop';

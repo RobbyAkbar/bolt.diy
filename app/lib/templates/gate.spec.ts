@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CatalogEntry } from './client';
-import { templateAsk, templateGate } from './gate';
+import { templateAsk, templateChoosing, templateGate } from './gate';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
 import { sessionStore, type Me } from '~/lib/stores/session';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -102,6 +102,25 @@ describe('templateGate', () => {
 
     templateAsk.get()!.resolve(null);
     await gate;
+  });
+
+  it('says that it is choosing only while the suggestion is pending', async () => {
+    let answerSuggest!: (value: unknown) => void;
+    mocks.suggestTemplate.mockReturnValue(new Promise((resolve) => (answerSuggest = resolve)));
+
+    const gate = templateGate('buat');
+    await vi.waitFor(() => expect(mocks.suggestTemplate).toHaveBeenCalled());
+    expect(templateChoosing.get()).toBe(true);
+
+    answerSuggest({ suggestion, count: 2 });
+    await asked();
+    expect(templateChoosing.get()).toBe(false);
+    templateAsk.get()!.resolve(null);
+    await gate;
+
+    mocks.suggestTemplate.mockRejectedValue(new Error('mati'));
+    await expect(templateGate('buat')).rejects.toThrow('mati');
+    expect(templateChoosing.get()).toBe(false);
   });
 
   it('applies the answer and proceeds', async () => {

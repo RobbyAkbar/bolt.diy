@@ -344,6 +344,7 @@ export const ChatImpl = memo(
 
             return {
               ...settings,
+              projectId: currentProject.get()?.id,
               projectContext: takeRequirementsEdited(projectContext, settings.chatMode),
               files: getChatRequestFiles(
                 workbenchStore.files.get(),

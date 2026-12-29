@@ -443,6 +443,7 @@ export const en: Record<string, string> = {
   'template.confirm.useBecause': 'RakIT will use the {name} skeleton because {reason}',
   'template.confirm.use': 'RakIT will use the {name} skeleton.',
   'template.confirm.choose': 'Choose a skeleton for your app:',
+  'template.confirm.choosing': 'Choosing a suitable skeleton…',
   'template.confirm.name': 'App name',
   'template.confirm.next': 'Continue',
   'template.confirm.cancel': 'Cancel',

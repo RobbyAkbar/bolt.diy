@@ -2,13 +2,22 @@ import { useStore } from '@nanostores/react';
 import { useState } from 'react';
 import { BUTTON, FIELD, PANEL } from './TemplateProgress';
 import { t } from '~/lib/i18n';
-import { templateAsk, type TemplateAsk } from '~/lib/templates/gate';
+import { templateAsk, templateChoosing, type TemplateAsk } from '~/lib/templates/gate';
 
 /** The template question in front of a business user's first build message. */
 export function TemplateConfirm() {
   const ask = useStore(templateAsk);
+  const choosing = useStore(templateChoosing);
 
-  return ask && <Card ask={ask} />;
+  if (ask) {
+    return <Card ask={ask} />;
+  }
+
+  return choosing ? (
+    <div role="status" className={PANEL}>
+      {t('template.confirm.choosing')}
+    </div>
+  ) : null;
 }
 
 function Card({ ask: { catalog, suggestion, resolve } }: { ask: TemplateAsk }) {

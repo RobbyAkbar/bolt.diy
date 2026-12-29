@@ -448,6 +448,7 @@ export const id: Record<string, string> = {
   'template.confirm.useBecause': 'RakIT akan memakai kerangka {name} karena {reason}',
   'template.confirm.use': 'RakIT akan memakai kerangka {name}.',
   'template.confirm.choose': 'Pilih kerangka untuk aplikasi Anda:',
+  'template.confirm.choosing': 'Memilih kerangka yang cocok…',
   'template.confirm.name': 'Nama aplikasi',
   'template.confirm.next': 'Lanjutkan',
   'template.confirm.cancel': 'Batal',
