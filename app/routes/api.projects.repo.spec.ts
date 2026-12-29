@@ -162,12 +162,9 @@ describe('/api/projects/:id/repo', () => {
 
     await call('dev-eko', 'POST', repo, { op: 'clone' });
 
-    expect(await saved('start')).toEqual(['Titik simpan sebelum siklus baru', 'Tambah formulir cuti']);
-    expect(await saved('sync')).toEqual(['Titik simpan sebelum memperbarui dari induk', 'Tambah formulir cuti']);
-    expect(await saved('publish', { title: 'Judul' })).toEqual([
-      'Titik simpan sebelum dikirim',
-      'Tambah formulir cuti',
-    ]);
+    expect(await saved('start')).toEqual(['Save point before the next change', 'Tambah formulir cuti']);
+    expect(await saved('sync')).toEqual(['Save point before updating from base', 'Tambah formulir cuti']);
+    expect(await saved('publish', { title: 'Title' })).toEqual(['Save point before sending', 'Tambah formulir cuti']);
   });
 });
 

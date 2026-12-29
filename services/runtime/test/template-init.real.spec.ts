@@ -79,7 +79,7 @@ describe.skipIf(!hasGit || !hasHttpBackend)('runTemplateInit with real git', () 
     expect(read('b.txt')).toBe('{{APP_NAME}}');
     expect(committed()).toEqual(['.rakit/rules.md', 'README.md', 'b.txt']);
     expect(existsSync(join(project, '.rakit/template.json'))).toBe(false);
-    expect(git(project, 'log', '--format=%H|%s|%an|%ae')).toBe(`${head}|Dari template tpl@${sha}|Ana|ana@x`);
+    expect(git(project, 'log', '--format=%H|%s|%an|%ae')).toBe(`${head}|From template tpl@${sha}|Ana|ana@x`);
     expect(readdirSync(helperDir)).toEqual([]);
     expect(readFileSync(join(project, '.git/config'), 'utf8')).not.toContain('url');
   });
@@ -175,7 +175,7 @@ describe.skipIf(!hasGit || !hasHttpBackend)('runTemplateInit with real git', () 
     await init({ slug: 'gen', generator, setup: ['echo ok > setup.txt'] });
     expect(read('app.txt')).toBe('CutiKaryawan');
     expect(committed()).toEqual(['app.txt', 'setup.txt']);
-    expect(git(project, 'log', '--format=%s')).toBe('Dari template gen@builtin-1');
+    expect(git(project, 'log', '--format=%s')).toBe('From template gen@builtin-1');
   });
 
   it.each([
@@ -196,7 +196,7 @@ describe.skipIf(!hasGit || !hasHttpBackend)('runTemplateInit with real git', () 
     const own = `const git = (...a) => require("child_process").execFileSync("git", ["-c", "user.name=G", "-c", "user.email=g@x", ...a]);
       require("fs").writeFileSync("app.txt", "x"); git("init", "-q"); git("add", "-A"); git("commit", "-qm", "scaffold");`;
     const { head } = await init({ slug: 'gen', generator: ['node', '-e', own] });
-    expect(git(project, 'log', '--all', '--format=%H|%s|%an|%ae')).toBe(`${head}|Dari template gen@builtin-1|Ana|ana@x`);
+    expect(git(project, 'log', '--all', '--format=%H|%s|%an|%ae')).toBe(`${head}|From template gen@builtin-1|Ana|ana@x`);
     expect(committed()).toEqual(['app.txt']);
   });
 

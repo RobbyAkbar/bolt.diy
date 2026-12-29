@@ -25,8 +25,8 @@ function show(catalog: CatalogEntry[], suggested: Suggestion | null) {
   return resolve;
 }
 
-const next = () => screen.getByRole('button', { name: 'Lanjutkan' }) as HTMLButtonElement;
-const name = () => screen.getByLabelText('Nama aplikasi') as HTMLInputElement;
+const next = () => screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement;
+const name = () => screen.getByLabelText('App name') as HTMLInputElement;
 
 afterEach(() => {
   cleanup();
@@ -42,7 +42,7 @@ describe('TemplateConfirm', () => {
   it('says that it is choosing until the question is there', () => {
     templateChoosing.set(true);
     render(<TemplateConfirm />);
-    expect(screen.getByRole('status').textContent).toBe('Memilih kerangka yang cocok…');
+    expect(screen.getByRole('status').textContent).toBe('Choosing a suitable skeleton…');
     cleanup();
 
     show([one, two], suggestion);
@@ -51,7 +51,7 @@ describe('TemplateConfirm', () => {
 
   it('names the suggested one with its reason and resolves the answer', () => {
     const resolve = show([one, two], suggestion);
-    expect(screen.getByText('RakIT akan memakai kerangka Aplikasi internal karena ada alur persetujuan')).toBeTruthy();
+    expect(screen.getByText('RakIT will use the Aplikasi internal skeleton because ada alur persetujuan')).toBeTruthy();
     expect(name().value).toBe('Cuti');
 
     fireEvent.change(name(), { target: { value: ' ' } });
@@ -63,12 +63,12 @@ describe('TemplateConfirm', () => {
 
   it('leaves the reason out when there is none', () => {
     show([one, two], { ...suggestion, reason: '' });
-    expect(screen.getByText('RakIT akan memakai kerangka Aplikasi internal.')).toBeTruthy();
+    expect(screen.getByText('RakIT will use the Aplikasi internal skeleton.')).toBeTruthy();
   });
 
   it('names the only one, even without a suggestion', () => {
     const resolve = show([one], null);
-    expect(screen.getByText('RakIT akan memakai kerangka Aplikasi internal.')).toBeTruthy();
+    expect(screen.getByText('RakIT will use the Aplikasi internal skeleton.')).toBeTruthy();
     expect(next().disabled).toBe(true);
     fireEvent.change(name(), { target: { value: 'Cuti' } });
     fireEvent.click(next());
@@ -77,7 +77,7 @@ describe('TemplateConfirm', () => {
 
   it('offers a choice without a suggestion', () => {
     const resolve = show([one, two], null);
-    expect(screen.getByText('Pilih kerangka untuk aplikasi Anda:')).toBeTruthy();
+    expect(screen.getByText('Choose a skeleton for your app:')).toBeTruthy();
     fireEvent.change(name(), { target: { value: 'Cuti' } });
     expect(next().disabled).toBe(true);
     fireEvent.click(screen.getByRole('radio', { name: 'Situs publik — Halaman untuk umum' }));
@@ -85,9 +85,9 @@ describe('TemplateConfirm', () => {
     expect(resolve).toHaveBeenCalledWith({ templateId: 't2', projectName: 'Cuti' });
   });
 
-  it('Batal resolves null', () => {
+  it('Cancel resolves null', () => {
     const resolve = show([one, two], suggestion);
-    fireEvent.click(screen.getByRole('button', { name: 'Batal' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(resolve.mock.calls).toEqual([[null]]);
   });
 });

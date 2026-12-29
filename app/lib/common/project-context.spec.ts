@@ -93,9 +93,9 @@ describe('readProjectContext requirements', () => {
         title: 't',
         story: 'é'.repeat(300),
         acceptance: Array(10).fill('é'.repeat(150)),
-        priority: 'wajib' as const,
-        status: 'usulan' as const,
-        origin: 'wawancara' as const,
+        priority: 'must' as const,
+        status: 'proposed' as const,
+        origin: 'interview' as const,
       })),
     };
 

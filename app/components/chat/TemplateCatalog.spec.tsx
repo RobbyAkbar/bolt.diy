@@ -37,10 +37,10 @@ afterEach(() => {
 async function openForm() {
   render(<TemplateCatalog />);
   fireEvent.click(await screen.findByRole('button', { name: /\.NET \+ React/ }));
-  fireEvent.change(screen.getByLabelText('Nama proyek'), { target: { value: 'Cuti karyawan' } });
+  fireEvent.change(screen.getByLabelText('Project name'), { target: { value: 'Cuti karyawan' } });
 }
 
-const submit = () => screen.getByRole('button', { name: 'Buat proyek' }) as HTMLButtonElement;
+const submit = () => screen.getByRole('button', { name: 'Create project' }) as HTMLButtonElement;
 
 describe('TemplateCatalog', () => {
   it('renders nothing for a business user', async () => {
@@ -62,10 +62,10 @@ describe('TemplateCatalog', () => {
 
   it('shows what a template is and needs', async () => {
     render(<TemplateCatalog />);
-    expect(await screen.findByText('Mulai dari template perusahaan')).toBeTruthy();
+    expect(await screen.findByText('Start from a company template')).toBeTruthy();
     expect(screen.getByText('Aplikasi internal')).toBeTruthy();
     expect(screen.getByText('react')).toBeTruthy();
-    expect(screen.getByText('Butuh: dotnet')).toBeTruthy();
+    expect(screen.getByText('Needs: dotnet')).toBeTruthy();
   });
 
   it('derives APP_NAME as a placeholder and does not send an empty field', async () => {
@@ -109,6 +109,6 @@ describe('TemplateCatalog', () => {
     mocks.applyTemplate.mockResolvedValue({ ok: false, code: 'webcontainer', error: 'x' });
     await openForm();
     fireEvent.click(submit());
-    expect(await screen.findByText('Template hanya bisa dipakai di runtime Remote.')).toBeTruthy();
+    expect(await screen.findByText('Templates can only be used on the Remote runtime.')).toBeTruthy();
   });
 });

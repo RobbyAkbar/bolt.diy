@@ -95,7 +95,7 @@ describe('ProjectList', () => {
   it('shows projects and who holds them', async () => {
     renderList();
     expect(await screen.findByText('Gudang')).toBeInTheDocument();
-    expect(screen.getByText('Sedang dikerjakan Budi')).toBeInTheDocument();
+    expect(screen.getByText('Budi is working here')).toBeInTheDocument();
     expect(screen.getByText('Toko')).toBeInTheDocument();
   });
 
@@ -124,7 +124,7 @@ describe('ProjectList', () => {
     expect(screen.getByRole('button', { name: 'Gudang' })).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('gives viewers no "Utas baru" and only owners "Arsipkan"', async () => {
+  it('gives viewers no "New thread" and only owners "Archive"', async () => {
     mocks.listProjects.mockResolvedValue([
       project({ role: 'viewer' }),
       project({ id: 'p2', name: 'Toko', role: 'editor', lease: null }),
@@ -132,26 +132,26 @@ describe('ProjectList', () => {
     renderList();
     await screen.findByText('Gudang');
 
-    expect(screen.getAllByRole('button', { name: 'Utas baru' })).toHaveLength(1);
-    expect(screen.queryByRole('button', { name: 'Arsipkan' })).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'New thread' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
   });
 
-  it('shows "Arsipkan" for an owner', async () => {
+  it('shows "Archive" for an owner', async () => {
     mocks.listProjects.mockResolvedValue([project()]);
     renderList();
-    expect(await screen.findByRole('button', { name: 'Arsipkan' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Archive' })).toBeInTheDocument();
   });
 
   it('archiving calls archiveProject and removes the row', async () => {
     mocks.listProjects.mockResolvedValue([project()]);
     renderList();
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Arsipkan' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Archive' }));
 
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText(/Arsipkan proyek Gudang\?/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Archive project Gudang\?/)).toBeInTheDocument();
     expect(mocks.archiveProject).not.toHaveBeenCalled();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Arsipkan' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Archive' }));
 
     expect(mocks.archiveProject).toHaveBeenCalledWith('p1');
     await waitFor(() => expect(screen.queryByText('Gudang')).toBeNull());
@@ -161,8 +161,8 @@ describe('ProjectList', () => {
     mocks.listProjects.mockResolvedValue([project()]);
     renderList();
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Arsipkan' }));
-    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Batal' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Archive' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
 
     expect(mocks.archiveProject).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -180,11 +180,11 @@ describe('ProjectList', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Gudang' }));
     await screen.findByRole('link', { name: /Catatan stok/ });
 
-    const buttons = screen.getAllByRole('button', { name: 'Hapus utas' });
+    const buttons = screen.getAllByRole('button', { name: 'Delete thread' });
     expect(buttons).toHaveLength(1);
 
     await userEvent.click(buttons[0]);
-    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Hapus utas' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete thread' }));
 
     expect(mocks.deleteById).toHaveBeenCalledWith({}, 't-me');
     await waitFor(() => expect(screen.queryByRole('link', { name: /Catatan stok/ })).toBeNull());
@@ -196,14 +196,14 @@ describe('ProjectList', () => {
     mocks.listProjects.mockResolvedValue([project()]);
     renderList();
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Utas baru' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'New thread' }));
     await waitFor(() => expect(assign).toHaveBeenCalledWith('/?project=p1'));
     expect(mocks.setRuntimeChoice).toHaveBeenLastCalledWith('webcontainer');
 
     mocks.listThreads.mockResolvedValue([thread({ metadata: { runtime: 'remote' } })]);
     cleanup();
     renderList();
-    await userEvent.click(await screen.findByRole('button', { name: 'Utas baru' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'New thread' }));
     await waitFor(() => expect(mocks.setRuntimeChoice).toHaveBeenLastCalledWith('remote'));
 
     // A repository project: Remote even before it has any thread.
@@ -212,7 +212,7 @@ describe('ProjectList', () => {
     mocks.setRuntimeChoice.mockClear();
     cleanup();
     renderList();
-    await userEvent.click(await screen.findByRole('button', { name: 'Utas baru' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'New thread' }));
     await waitFor(() => expect(mocks.setRuntimeChoice).toHaveBeenLastCalledWith('remote'));
     vi.unstubAllGlobals();
   });
@@ -226,13 +226,13 @@ describe('ProjectList', () => {
       </MemoryRouter>,
     );
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Anggota' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Members' }));
     expect(onOpenMembers).toHaveBeenCalledWith(expect.objectContaining({ id: 'p1' }));
   });
 
   it('shows the empty state', async () => {
     mocks.listProjects.mockResolvedValue([]);
     renderList();
-    expect(await screen.findByText('Belum ada proyek')).toBeInTheDocument();
+    expect(await screen.findByText('No projects yet')).toBeInTheDocument();
   });
 });

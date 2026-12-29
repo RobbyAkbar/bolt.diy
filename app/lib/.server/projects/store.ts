@@ -1,5 +1,5 @@
 import { CAN } from './access';
-import { randomSandboxId, slugify, uniqueSlug, UNTITLED } from './ids';
+import { randomSandboxId, slugify, uniqueSlug, LEGACY_UNTITLED, UNTITLED } from './ids';
 import { migrate } from '~/lib/.server/db/migrations';
 import { matchesAdminUsers, type Role } from '~/lib/.server/org/auth';
 import { readEnv, type UsageContext } from '~/lib/.server/usage/identity';
@@ -294,8 +294,8 @@ export async function adoptProjectName(db: D1Database, id: string, name: string)
   const slug = await uniqueSlug(db, slugify(name, id.slice(0, 6)));
 
   await db
-    .prepare('UPDATE projects SET name = ?, slug = ?, updated_at = ? WHERE id = ? AND name = ?')
-    .bind(name, slug, new Date().toISOString(), id, UNTITLED)
+    .prepare('UPDATE projects SET name = ?, slug = ?, updated_at = ? WHERE id = ? AND name IN (?, ?)')
+    .bind(name, slug, new Date().toISOString(), id, UNTITLED, LEGACY_UNTITLED)
     .run();
 }
 

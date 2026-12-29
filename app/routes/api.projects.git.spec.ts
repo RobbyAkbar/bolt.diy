@@ -74,7 +74,7 @@ describe('/api/projects/:id/git', () => {
     const fallbackGiven = () => describeMock.mock.calls.at(-1)![3];
 
     expect((await call('budi', 'POST', git, { op: 'commit' })).status).toBe(200);
-    expect(fallbackGiven()).toBe('Titik simpan');
+    expect(fallbackGiven()).toBe('Save point');
     expect(sent()).toEqual({
       op: 'commit',
       message: 'Tambah formulir cuti',
@@ -82,7 +82,7 @@ describe('/api/projects/:id/git', () => {
     });
 
     await call('budi', 'POST', git, { op: 'commit', reason: 'agent' });
-    expect(fallbackGiven()).toBe('Titik simpan otomatis');
+    expect(fallbackGiven()).toBe('Automatic save point');
     expect(sent().message).toBe('Tambah formulir cuti');
 
     describeMock.mockClear();

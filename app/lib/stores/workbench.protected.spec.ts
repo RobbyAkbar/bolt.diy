@@ -93,7 +93,7 @@ describe('model file actions on protected paths', () => {
     await modelWrites('eng/gates.sh', 'new');
 
     const { description, content } = workbenchStore.actionAlert.get()!;
-    expect(description).toMatch(/dikelola tim IT.*eng\/gates\.sh/);
+    expect(description).toMatch(/managed by the IT team.*eng\/gates\.sh/);
     expect(content).toContain('eng/gates.sh was NOT changed');
     expect(content).toContain(description);
   });
@@ -131,7 +131,7 @@ describe('workbench write methods on protected paths', () => {
   ])('%s refuses a business user and touches nothing', async (_name, call) => {
     signIn('business');
 
-    await expect(call()).rejects.toThrow('dikelola tim IT');
+    await expect(call()).rejects.toThrow('managed by the IT team');
     expect(fs.writeFile).not.toHaveBeenCalled();
     expect(fs.mkdir).not.toHaveBeenCalled();
     expect(fs.rm).not.toHaveBeenCalled();

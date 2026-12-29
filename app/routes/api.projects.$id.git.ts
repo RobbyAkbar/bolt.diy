@@ -114,7 +114,7 @@ export async function action(args: ActionFunctionArgs) {
           env,
           args.context as UsageContext,
           args.request,
-          body.reason === 'agent' ? 'Titik simpan otomatis' : 'Titik simpan',
+          body.reason === 'agent' ? 'Automatic save point' : 'Save point',
         ));
       req = { op, message: message.slice(0, 200).trim(), author };
     } else {

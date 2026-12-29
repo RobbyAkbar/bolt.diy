@@ -7,26 +7,26 @@ import { WORK_DIR } from '~/utils/constants';
  */
 export const RAKIT_FILES: Record<'.rakit/overview.md' | '.rakit/gates.json' | '.rakit/rules.md', string> = {
   '.rakit/gates.json': '{"version":1,"gates":[]}\n',
-  '.rakit/rules.md': `# Aturan proyek
+  '.rakit/rules.md': `# Project rules
 
-Tulis aturan yang harus diikuti saat mengubah kode: bahasa, susunan folder, penamaan, dan tes.
+Write the rules to follow when changing the code: language, folder layout, naming and tests.
 `,
-  '.rakit/overview.md': `# Ringkasan aplikasi
+  '.rakit/overview.md': `# App overview
 
-Tulis untuk apa aplikasi ini dan siapa pemakainya.
+Write what this app is for and who uses it.
 
-## Arsitektur
+## Architecture
 
-Tulis bagian-bagian utamanya dan bagaimana mereka berhubungan.
+Write its main parts and how they relate.
 
-## Modul
+## Modules
 
-Tulis tiap modul atau folder penting beserta tugasnya.
+Write each important module or folder and what it does.
 
-## Cara menjalankan
+## How to run
 
-Tulis yang perlu disiapkan dan perintah untuk menjalankannya.
-Berkas .rakit/run.json ditulis dengan bantuan chat saat aplikasi pertama kali dijalankan.
+Write what needs to be set up and the commands to run it.
+The file .rakit/run.json is written with help from the chat when the app is first run.
 `,
 };
 

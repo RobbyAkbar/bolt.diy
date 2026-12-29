@@ -858,7 +858,7 @@ describe('template protected paths', () => {
     ] as const) {
       const result = await bridge.callTool(tool, args);
       expect(result.isError).toBe(true);
-      expect(result.content).toEqual([{ type: 'text', text: expect.stringContaining('dikelola tim IT') }]);
+      expect(result.content).toEqual([{ type: 'text', text: expect.stringContaining('managed by the IT team') }]);
     }
 
     expect(saveFileContent).not.toHaveBeenCalled();

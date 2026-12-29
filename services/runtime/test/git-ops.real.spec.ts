@@ -128,7 +128,7 @@ describe.skipIf(!hasGit)('git operations on a real repository', () => {
     write('a.txt', 'both\n');
     const done = (await run({ op: 'merge-continue', author: AUTHOR })) as any;
     expect(sh('rev-list', '--parents', '-n', '1', done.head).split(' ')).toHaveLength(3);
-    expect(sh('log', '-1', '--format=%s')).toBe('Gabung main terbaru');
+    expect(sh('log', '-1', '--format=%s')).toBe('Merge latest main');
     expect(await status()).toMatchObject({ merging: false, conflicts: [], dirty: false });
   });
 

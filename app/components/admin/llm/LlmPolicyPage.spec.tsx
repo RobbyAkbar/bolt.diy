@@ -88,22 +88,22 @@ describe('LlmPolicyPage', () => {
 
   it('saving a provider without typing a key sends no key field', async () => {
     render(<LlmPolicyPage />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Simpan penyedia OpenAILike' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save provider OpenAILike' }));
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].url).toBe('/api/admin/llm/providers/OpenAILike');
     expect('key' in calls[0].body).toBe(false);
   });
 
-  it('typing a key sends it once and clears the field; Hapus sends key null', async () => {
+  it('typing a key sends it once and clears the field; Delete sends key null', async () => {
     state.providers = [{ ...oai, hasKey: false, last4: '' }, anth];
     render(<LlmPolicyPage />);
-    await screen.findByRole('button', { name: 'Simpan penyedia OpenAILike' });
+    await screen.findByRole('button', { name: 'Save provider OpenAILike' });
     fireEvent.change(document.getElementById('provider-OpenAILike-key')!, { target: { value: 'sk-new-1234' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Simpan penyedia OpenAILike' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save provider OpenAILike' }));
     await waitFor(() => expect(calls[0]?.body.key).toBe('sk-new-1234'));
     expect((document.getElementById('provider-OpenAILike-key') as HTMLInputElement).value).toBe('');
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Hapus' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0]);
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(calls[1].body.key).toBeNull();
   });
@@ -111,7 +111,7 @@ describe('LlmPolicyPage', () => {
   it('with noEgress on, saving an enabled cloud provider sends it as disabled and keeps the key untouched', async () => {
     state.policy.noEgress = true;
     render(<LlmPolicyPage />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Simpan penyedia Anthropic' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save provider Anthropic' }));
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].body.enabled).toBe(false);
     expect('key' in calls[0].body).toBe(false);
@@ -119,7 +119,7 @@ describe('LlmPolicyPage', () => {
 
   it('default selects offer only allowed models', async () => {
     render(<LlmPolicyPage />);
-    fireEvent.keyDown(await screen.findByLabelText('Model default: agen'), { key: 'ArrowDown' });
+    fireEvent.keyDown(await screen.findByLabelText('Default model: agent'), { key: 'ArrowDown' });
     expect(screen.getAllByRole('menuitemradio').map((o) => o.textContent)).toEqual([
       'OpenAILike / corp-coder',
       'OpenAILike / corp-small',
@@ -131,18 +131,18 @@ describe('LlmPolicyPage', () => {
     state.policy.noEgress = true;
     render(<LlmPolicyPage />);
 
-    const sw = await screen.findByRole('switch', { name: 'Penyedia Anthropic aktif' });
+    const sw = await screen.findByRole('switch', { name: 'Provider Anthropic enabled' });
     expect(sw.hasAttribute('disabled')).toBe(true);
-    expect(screen.getByText('Diblokir: kode tidak keluar jaringan')).toBeTruthy();
-    expect(screen.getByRole('switch', { name: 'Penyedia OpenAILike aktif' }).hasAttribute('disabled')).toBe(false);
+    expect(screen.getByText('Blocked: code stays inside the network')).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'Provider OpenAILike enabled' }).hasAttribute('disabled')).toBe(false);
   });
 
   it('turning noEgress on asks for confirmation in a dialog', async () => {
     render(<LlmPolicyPage />);
-    fireEvent.click(await screen.findByRole('switch', { name: 'Kode tidak keluar jaringan' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Code stays inside the network' }));
     expect(screen.getByRole('dialog')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Aktifkan' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Simpan kebijakan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save policy' }));
     await waitFor(() => expect(calls[0]?.body.noEgress).toBe(true));
     expect(calls[0].url).toBe('/api/admin/llm');
   });
@@ -150,7 +150,7 @@ describe('LlmPolicyPage', () => {
   it('keeps model ids with slash, colon and capitals in the JSON body, not in the URL', async () => {
     state.models = [model('OpenAILike', 'Org/Llama:70B')];
     render(<LlmPolicyPage />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Hapus model Org/Llama:70B' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete model Org/Llama:70B' }));
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0]).toMatchObject({
       method: 'DELETE',
@@ -163,8 +163,8 @@ describe('LlmPolicyPage', () => {
     state.quotas = [{ scope: 'global', scopeId: '*', tokenLimit: 1000 }] as any;
     render(<LlmPolicyPage />);
 
-    const limit = await screen.findByRole('spinbutton', { name: 'Batas token Global' });
-    const save = screen.getByRole('button', { name: 'Simpan kuota Global' }) as HTMLButtonElement;
+    const limit = await screen.findByRole('spinbutton', { name: 'Token limit of Global' });
+    const save = screen.getByRole('button', { name: 'Save quota of Global' }) as HTMLButtonElement;
 
     fireEvent.change(limit, { target: { value: '' } });
     expect(save.disabled).toBe(true);
@@ -188,7 +188,7 @@ describe('LlmPolicyPage', () => {
         : new Response(JSON.stringify(state), { status: 200 }),
     );
     render(<LlmPolicyPage />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Simpan kebijakan' }));
-    expect((await screen.findByRole('alert')).textContent).toBe('Gagal: Nope');
+    fireEvent.click(await screen.findByRole('button', { name: 'Save policy' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Failed: Nope');
   });
 });

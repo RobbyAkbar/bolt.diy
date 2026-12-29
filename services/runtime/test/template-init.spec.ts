@@ -126,7 +126,7 @@ describe('runTemplateInit check', () => {
     const f = fake();
     expect(await failure(f.init({ ...generated, requires: ['node', 'python', 'dotnet', 'java'] }))).toMatchObject({
       code: 'missing-toolchain',
-      message: 'Template ini butuh toolchain yang tidak ada di image sandbox: dotnet, java. Hubungi admin RakIT.',
+      message: 'This template needs toolchains missing from the sandbox image: dotnet, java. Contact the RakIT admin.',
     });
     expect(f.keys()).toEqual([PROBE]);
   });
@@ -159,7 +159,7 @@ describe('runTemplateInit from a source', () => {
 
     const keys = f.keys();
     const commit = keys.findIndex((k) => k.startsWith(COMMIT));
-    expect(keys[commit]).toBe(`${COMMIT} Dari template tpl@${SHA}`);
+    expect(keys[commit]).toBe(`${COMMIT} From template tpl@${SHA}`);
     expect(keys.indexOf(FETCH)).toBeLessThan(commit);
     expect(keys.indexOf('S: bash -lc one')).toBeGreaterThan(commit);
     expect(keys.at(-1)).toBe('S: bash -lc two');
@@ -221,7 +221,7 @@ describe('runTemplateInit from a source', () => {
   it('nothing to commit → empty', async () => {
     const f = fake({ 'S: diff --cached --quiet': { code: 0 } });
     expect(await failure(f.init(sourced))).toMatchObject({
-      code: 'empty', message: 'Template tidak menghasilkan berkas apa pun.',
+      code: 'empty', message: 'The template did not produce any files.',
     });
     expect(f.keys().slice(-2)).toEqual(EMPTY);
   });
@@ -245,7 +245,7 @@ describe('runTemplateInit from a generator', () => {
   it('exit 1 → generator-failed with the tail, and the folder is emptied', async () => {
     const f = fake({ [GEN]: { code: 1, out: 'no such template' } });
     expect(await failure(f.init(generated))).toMatchObject({
-      code: 'generator-failed', message: 'Generator template gagal.', detail: 'no such template',
+      code: 'generator-failed', message: 'The template generator failed.', detail: 'no such template',
     });
     expect(f.keys().slice(-3)).toEqual([GEN, ...EMPTY]);
   });
@@ -253,7 +253,7 @@ describe('runTemplateInit from a generator', () => {
   it('a failed setup → setup-failed, and the folder is emptied without a commit', async () => {
     const f = fake({ 'S: bash -lc one': { code: 1, out: 'boom' } });
     expect(await failure(f.init({ ...generated, setup: ['one', 'two'] }))).toMatchObject({
-      code: 'setup-failed', message: 'Penyiapan template gagal: one', detail: 'boom',
+      code: 'setup-failed', message: 'Template setup failed: one', detail: 'boom',
     });
     expect(f.keys().slice(-3)).toEqual(['S: bash -lc one', ...EMPTY]);
   });
@@ -270,7 +270,7 @@ describe('runTemplateInit from a generator', () => {
   it('one that never exits is killed at the deadline, and the folder is emptied after that', async () => {
     const f = fake({ [GEN]: { hang: true, out: 'waiting for input' } });
     expect(await failure(f.init(generated, { deadlineMs: 200 }))).toMatchObject({
-      code: 'timeout', message: 'Penyiapan template melewati batas waktu.', detail: 'waiting for input',
+      code: 'timeout', message: 'Template setup timed out.', detail: 'waiting for input',
     });
     expect(f.kill).toHaveBeenCalledTimes(1);
     expect(f.keys().slice(-3)).toEqual([GEN, ...EMPTY]);

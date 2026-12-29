@@ -2,7 +2,6 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TemplateProgress } from './TemplateProgress';
 import { en } from '~/lib/i18n/en';
-import { id } from '~/lib/i18n/id';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
 import { templateState, type TemplateView } from '~/lib/templates/client';
 
@@ -11,7 +10,7 @@ const mocks = vi.hoisted(() => ({ retryTemplate: vi.fn() }));
 vi.mock('~/lib/templates/client', async (importOriginal) => ({ ...(await importOriginal<object>()), ...mocks }));
 
 const project = { id: 'p1', name: 'Cuti', role: 'owner', held: true } as unknown as OpenProject;
-const RETRY = 'Kosongkan workspace & pakai kerangka ini';
+const RETRY = 'Empty the workspace & use this skeleton';
 
 function show(view: Partial<TemplateView>) {
   templateState.set({ projectId: 'p1', view: { template: null, state: 'none', protectedPaths: [], ...view } });
@@ -38,13 +37,13 @@ afterEach(() => {
 describe('TemplateProgress', () => {
   it('names the running step', () => {
     show({ state: 'running', step: 'setup' });
-    expect(screen.getByText('Menyiapkan kerangka aplikasi… (memasang dependensi)')).toBeTruthy();
+    expect(screen.getByText('Setting up the app skeleton… (installing dependencies)')).toBeTruthy();
   });
 
   it('shows progress while the start is still in flight', () => {
     currentProject.set({ ...project, templateId: 't1' });
     render(<TemplateProgress />);
-    expect(screen.getByText('Menyiapkan kerangka aplikasi…')).toBeTruthy();
+    expect(screen.getByText('Setting up the app skeleton…')).toBeTruthy();
   });
 
   it('shows nothing for a finished template or another project', () => {
@@ -58,13 +57,13 @@ describe('TemplateProgress', () => {
   });
 
   it.each([
-    ['auth', {}, 'Kerangka tidak bisa diambil dari server perusahaan. Hubungi admin RakIT.'],
-    ['no-sha', { error: 'Host Git menolak' }, 'Kerangka ini perlu disiapkan ulang oleh admin RakIT.'],
-    ['timeout', {}, 'Penyiapan kerangka melewati batas waktu.'],
-    ['bad-variable', { key: 'APP_NAME' }, 'Nilai APP_NAME tidak sesuai aturan kerangka.'],
-    ['bad-variable', { error: 'Nilai variabel template tidak valid.' }, 'Nilai variabel template tidak valid.'],
+    ['auth', {}, 'The skeleton could not be fetched from the company server. Contact the RakIT admin.'],
+    ['no-sha', { error: 'Host Git menolak' }, 'This skeleton needs to be set up again by the RakIT admin.'],
+    ['timeout', {}, 'Setting up the skeleton took too long.'],
+    ['bad-variable', { key: 'APP_NAME' }, "The value of APP_NAME does not follow the skeleton's rules."],
+    ['bad-variable', { error: 'Invalid template variable value.' }, 'Invalid template variable value.'],
     ['missing-toolchain', { error: 'Butuh dotnet' }, 'Butuh dotnet'],
-    ['brand-new-code', {}, 'Kerangka tidak bisa dipasang. Coba lagi.'],
+    ['brand-new-code', {}, 'The skeleton could not be set up. Try again.'],
   ])('%s %j', (code, rest, text) => {
     fail(code, rest);
     expect(screen.getByText(text)).toBeTruthy();
@@ -74,7 +73,7 @@ describe('TemplateProgress', () => {
   const GIT_WORDS = /git|repo|token|template\.json/i;
 
   it('no failure text speaks of Git', () => {
-    const codes = Object.keys(id)
+    const codes = Object.keys(en)
       .filter((key) => key.startsWith('template.fail.'))
       .map((key) => key.slice('template.fail.'.length));
 
@@ -100,22 +99,8 @@ describe('TemplateProgress', () => {
     }
   });
 
-  // The texts themselves: there is no localStorage here, so setLang cannot switch the rendered language.
-  it('no English failure text speaks of Git', () => {
-    const texts = Object.entries(en).filter(([key]) => key.startsWith('template.fail.'));
-
-    expect(texts.map(([key]) => key)).toEqual(
-      expect.arrayContaining(['template.fail.failed', 'template.fail.repo-project']),
-    );
-
-    for (const [, text] of texts) {
-      expect(text).toBeTruthy();
-      expect(text).not.toMatch(GIT_WORDS);
-    }
-  });
-
   it('keeps the output of a failed generator collapsed', () => {
-    const container = fail('generator-failed', { error: 'Generator template gagal.', detail: 'NU1101' });
+    const container = fail('generator-failed', { error: 'The template generator failed.', detail: 'NU1101' });
     expect(container.querySelector('details')!.open).toBe(false);
     expect(container.querySelector('details pre')!.textContent).toBe('NU1101');
   });
@@ -135,7 +120,7 @@ describe('TemplateProgress', () => {
 
   it('tells that the setup of an applied template failed', () => {
     const container = show({ state: 'applied', setupFailed: { command: 'npm ci', tail: 'ERR' } });
-    expect(screen.getByText('Kerangka terpasang, tetapi penyiapan gagal: npm ci')).toBeTruthy();
+    expect(screen.getByText('The skeleton is in place, but its setup failed: npm ci')).toBeTruthy();
     expect(container.querySelector('details pre')!.textContent).toBe('ERR');
   });
 });

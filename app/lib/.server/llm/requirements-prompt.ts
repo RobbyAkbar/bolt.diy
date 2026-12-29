@@ -10,7 +10,7 @@ export function buildRequirementsPrompt(doc: Requirements | undefined, edited: b
 
   if (doc) {
     lines.push(
-      `These are the project's written requirements. Plan and build against items with status "disepakati"; reference their ids in agent_plan.`,
+      `These are the project's written requirements. Plan and build against items with status "agreed"; reference their ids in agent_plan.`,
 
       // < keeps the JSON valid but stops any text inside from opening or closing a tag.
       JSON.stringify(doc).replaceAll('<', '\\u003c'),
@@ -25,7 +25,7 @@ export function buildRequirementsPrompt(doc: Requirements | undefined, edited: b
 
   if (!interview) {
     lines.push(
-      'You have no tool that changes these requirements in this mode. When the user asks to add, change or remove one, never say or report that it was done: tell them to edit it in the Requirements panel or to switch to Wawancara mode, and if that was all they asked, close the task as blocked, not complete.',
+      'You have no tool that changes these requirements in this mode. When the user asks to add, change or remove one, never say or report that it was done: tell them to edit it in the Requirements panel or to switch to Interview mode, and if that was all they asked, close the task as blocked, not complete.',
     );
   }
 

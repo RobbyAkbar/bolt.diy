@@ -42,9 +42,9 @@ const item = (id: string, status: Item['status'], extra: Partial<Item> = {}): It
   title: `Butir ${id}`,
   story: 'Sebagai admin, saya ingin mencatat stok.',
   acceptance: ['Stok tersimpan'],
-  priority: 'wajib',
+  priority: 'must',
   status,
-  origin: 'wawancara',
+  origin: 'interview',
   ...extra,
 });
 
@@ -75,7 +75,7 @@ describe('readRequirements', () => {
   });
 
   it('returns the parsed document', () => {
-    const d = doc([item('K-1', 'usulan')]);
+    const d = doc([item('K-1', 'proposed')]);
     expect(readRequirements(filesWith(serializeRequirements(d)))).toEqual({ doc: d });
   });
 
@@ -88,8 +88,8 @@ describe('readRequirements', () => {
 
 describe('applyModelUpdate', () => {
   it('returns serialized JSON whose statuses follow mergeModelUpdate', () => {
-    const current = doc([item('K-1', 'disepakati'), item('K-2', 'dibangun')]);
-    const proposed = doc([item('K-1', 'diterima'), item('K-3', 'disepakati')]);
+    const current = doc([item('K-1', 'agreed'), item('K-2', 'built')]);
+    const proposed = doc([item('K-1', 'accepted'), item('K-3', 'agreed')]);
 
     const r = applyModelUpdate(filesWith(serializeRequirements(current)), { document: proposed, done: false });
 
@@ -100,18 +100,18 @@ describe('applyModelUpdate', () => {
     }
 
     const statuses = Object.fromEntries(r.doc.items.map((i) => [i.id, i.status]));
-    expect(statuses).toEqual({ 'K-1': 'disepakati', 'K-2': 'dibangun', 'K-3': 'usulan' });
+    expect(statuses).toEqual({ 'K-1': 'agreed', 'K-2': 'built', 'K-3': 'proposed' });
     expect(r.content).toBe(serializeRequirements(r.doc));
     expect(JSON.parse(r.content)).toEqual(r.doc);
   });
 
   it('creates the document when there is no file yet', () => {
-    const r = applyModelUpdate({}, { document: doc([item('K-1', 'disepakati')]), done: true });
-    expect(r.ok && r.doc.items.map((i) => i.status)).toEqual(['usulan']);
+    const r = applyModelUpdate({}, { document: doc([item('K-1', 'agreed')]), done: true });
+    expect(r.ok && r.doc.items.map((i) => i.status)).toEqual(['proposed']);
   });
 
   it('refuses to overwrite a broken existing file and tells the model the user must fix it', () => {
-    const r = applyModelUpdate(filesWith('{ nope'), { document: doc([item('K-1', 'usulan')]), done: false });
+    const r = applyModelUpdate(filesWith('{ nope'), { document: doc([item('K-1', 'proposed')]), done: false });
 
     expect(r.ok).toBe(false);
     expect(!r.ok && r.error).toContain('invalid');
@@ -121,7 +121,7 @@ describe('applyModelUpdate', () => {
 
   it('refuses an input over the size limit', () => {
     const big = Array.from({ length: 12 }, (_, n) =>
-      item(`K-${n + 1}`, 'usulan', {
+      item(`K-${n + 1}`, 'proposed', {
         story: 's'.repeat(600),
         acceptance: Array.from({ length: 10 }, () => 'a'.repeat(300)),
       }),
@@ -135,8 +135,8 @@ describe('applyModelUpdate', () => {
   });
 
   it('checks the limits on the merged document: kept agreed items plus new ones over 40 items', () => {
-    const agreed = Array.from({ length: 30 }, (_, n) => item(`K-${n + 1}`, 'disepakati', { acceptance: [] }));
-    const fresh = Array.from({ length: 15 }, (_, n) => item(`K-${n + 101}`, 'usulan', { acceptance: [] }));
+    const agreed = Array.from({ length: 30 }, (_, n) => item(`K-${n + 1}`, 'agreed', { acceptance: [] }));
+    const fresh = Array.from({ length: 15 }, (_, n) => item(`K-${n + 101}`, 'proposed', { acceptance: [] }));
 
     const r = applyModelUpdate(filesWith(serializeRequirements(doc(agreed))), { document: doc(fresh), done: false });
 
@@ -145,7 +145,7 @@ describe('applyModelUpdate', () => {
   });
 
   it('refuses an input failing the schema and names the first issue path', () => {
-    const bad = doc([item('K-1', 'usulan')]);
+    const bad = doc([item('K-1', 'proposed')]);
 
     const r = applyModelUpdate(
       {},
@@ -183,7 +183,7 @@ describe('writeRequirements', () => {
 });
 
 describe('runRequirementsTool', () => {
-  const input = { document: doc([item('K-1', 'usulan')]), done: true };
+  const input = { document: doc([item('K-1', 'proposed')]), done: true };
 
   it('writes the merged document and reports it saved', async () => {
     await expect(runRequirementsTool(input)).resolves.toEqual({ saved: true, items: 1, done: true });
@@ -192,10 +192,10 @@ describe('runRequirementsTool', () => {
 
   it('tells the model which built items it tried to change, because they stay as stored', async () => {
     mocks.files.get.mockReturnValue(
-      filesWith(serializeRequirements(doc([item('K-1', 'dibangun'), item('K-2', 'usulan')]))),
+      filesWith(serializeRequirements(doc([item('K-1', 'built'), item('K-2', 'proposed')]))),
     );
 
-    const changed = doc([item('K-1', 'dibangun', { title: 'Lihat semua' }), item('K-2', 'usulan', { title: 'Baru' })]);
+    const changed = doc([item('K-1', 'built', { title: 'Lihat semua' }), item('K-2', 'proposed', { title: 'Baru' })]);
     const output = await runRequirementsTool({ document: changed, done: false });
 
     expect(output).toMatchObject({ saved: true, locked: ['K-1'] });
@@ -244,7 +244,7 @@ describe('recordBuiltRequirements', () => {
 
   it('marks the referenced agreed items built and writes the file', async () => {
     mocks.files.get.mockReturnValue(
-      filesWith(serializeRequirements(doc([item('K-1', 'disepakati'), item('K-2', 'disepakati')]))),
+      filesWith(serializeRequirements(doc([item('K-1', 'agreed'), item('K-2', 'agreed')]))),
     );
 
     await recordBuiltRequirements(completion(['K-1']));
@@ -252,11 +252,11 @@ describe('recordBuiltRequirements', () => {
     expect(mocks.saveFileContent).toHaveBeenCalledTimes(1);
 
     const written = JSON.parse(mocks.saveFileContent.mock.calls[0][1]) as Requirements;
-    expect(written.items.map((i) => i.status)).toEqual(['dibangun', 'disepakati']);
+    expect(written.items.map((i) => i.status)).toEqual(['built', 'agreed']);
   });
 
   it('writes nothing when nothing changes, without a completion, or without a usable file', async () => {
-    mocks.files.get.mockReturnValue(filesWith(serializeRequirements(doc([item('K-1', 'dibangun')]))));
+    mocks.files.get.mockReturnValue(filesWith(serializeRequirements(doc([item('K-1', 'built')]))));
     await recordBuiltRequirements(completion(['K-1']));
     await recordBuiltRequirements([{ type: 'text', text: 'halo' }]);
     await recordBuiltRequirements(undefined);
@@ -271,7 +271,7 @@ describe('recordBuiltRequirements', () => {
   });
 
   it('writes nothing in a project whose lease this tab does not hold', async () => {
-    mocks.files.get.mockReturnValue(filesWith(serializeRequirements(doc([item('K-1', 'disepakati')]))));
+    mocks.files.get.mockReturnValue(filesWith(serializeRequirements(doc([item('K-1', 'agreed')]))));
     mocks.currentProject.get.mockReturnValue({ id: 'p1' });
     mocks.holdsLease.mockReturnValue(false);
 
@@ -283,7 +283,7 @@ describe('recordBuiltRequirements', () => {
 
 describe('takeRequirementsEdited', () => {
   it('flags the next request once after a human edit, then clears the flag', () => {
-    const context = { requirements: doc([item('K-1', 'usulan')]) };
+    const context = { requirements: doc([item('K-1', 'proposed')]) };
 
     expect(takeRequirementsEdited(context, 'build')).toBe(context);
 
@@ -300,7 +300,7 @@ describe('takeRequirementsEdited', () => {
   });
 
   it('keeps the flag through a discuss request, which carries no requirements block', () => {
-    const context = { requirements: doc([item('K-1', 'usulan')]) };
+    const context = { requirements: doc([item('K-1', 'proposed')]) };
     requirementsEdited.set(true);
 
     expect(takeRequirementsEdited(context, 'discuss')).toBe(context);
@@ -311,15 +311,15 @@ describe('takeRequirementsEdited', () => {
 });
 
 describe('agreeRequirements', () => {
-  it('writes every proposed item as disepakati, leaving the others alone', async () => {
+  it('writes every proposed item as agreed, leaving the others alone', async () => {
     mocks.files.get.mockReturnValue(
-      filesWith(serializeRequirements(doc([item('K-1', 'usulan'), item('K-2', 'dibangun')]))),
+      filesWith(serializeRequirements(doc([item('K-1', 'proposed'), item('K-2', 'built')]))),
     );
 
     await expect(agreeRequirements()).resolves.toBe(true);
 
     const written = JSON.parse(mocks.saveFileContent.mock.calls[0][1]) as Requirements;
-    expect(written.items.map((i) => i.status)).toEqual(['disepakati', 'dibangun']);
+    expect(written.items.map((i) => i.status)).toEqual(['agreed', 'built']);
   });
 
   it('returns false and writes nothing for a broken or missing file', async () => {
@@ -333,7 +333,7 @@ describe('agreeRequirements', () => {
   });
 
   it('returns false and writes nothing when a build could not be sent (no lease)', async () => {
-    mocks.files.get.mockReturnValue(filesWith(serializeRequirements(doc([item('K-1', 'usulan')]))));
+    mocks.files.get.mockReturnValue(filesWith(serializeRequirements(doc([item('K-1', 'proposed')]))));
     mocks.sendBlock.mockReturnValue('project.readonly.send');
 
     await expect(agreeRequirements()).resolves.toBe(false);

@@ -127,16 +127,16 @@ describe('RepoSection', () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(mocks.publish).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByLabelText(t('repo.publish.title')), { target: { value: 'Judul' } });
+    fireEvent.change(screen.getByLabelText(t('repo.publish.title')), { target: { value: 'Title' } });
     fireEvent.submit(screen.getByLabelText(t('repo.publish.title')).closest('form')!);
-    await waitFor(() => expect(mocks.publish).toHaveBeenCalledWith('Judul', ''));
+    await waitFor(() => expect(mocks.publish).toHaveBeenCalledWith('Title', ''));
   });
 
   it('a send that used a merge request already on the host says the typed title was not used', async () => {
     mocks.publish.mockResolvedValueOnce({ ok: true, adopted: true });
     render(<RepoSection />);
     fireEvent.click(screen.getByText(t('repo.publish')));
-    fireEvent.change(screen.getByLabelText(t('repo.publish.title')), { target: { value: 'Judul' } });
+    fireEvent.change(screen.getByLabelText(t('repo.publish.title')), { target: { value: 'Title' } });
     fireEvent.submit(screen.getByLabelText(t('repo.publish.title')).closest('form')!);
     expect(await screen.findByText(t('repo.published.adopted'))).toBeTruthy();
   });
@@ -177,7 +177,7 @@ describe('RepoSection', () => {
     expect(screen.queryByText(t('repo.sync'))).toBeNull();
   });
 
-  it('an open PR links out and sends "Kirim perubahan terbaru" with the title Pembaruan', async () => {
+  it('an open PR links out and sends "Send latest changes" with the title Pembaruan', async () => {
     repoState.set(make({ pr: { id: '7', url: 'https://git.example/mr/7', state: 'open' } }));
     render(<RepoSection />);
 

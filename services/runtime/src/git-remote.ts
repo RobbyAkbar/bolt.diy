@@ -25,7 +25,7 @@ export const HELPER_GIT = [
   '-c', 'gc.auto=0', '-c', 'safe.directory=*',
 ];
 export const HELPER_ENV = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', HOME: '/tmp', GIT_TERMINAL_PROMPT: '0' };
-const UNREACHABLE = 'Host Git tidak terjangkau dari jaringan sandbox. Periksa RAKIT_EGRESS_ALLOW.';
+const UNREACHABLE = 'The Git host is not reachable from the sandbox network. Check RAKIT_EGRESS_ALLOW.';
 
 /** The header, its value and its credential part (for Basic also the decoded pair and password) → '***'. */
 export function scrub(text: string, remote: GitRemote): string {
@@ -63,7 +63,7 @@ export function remoteFailure(what: string, r: Run, remote: GitRemote) {
 
   // GitLab answers 404 (`repository '…' not found`) to a token without access to the project.
   if (/Authentication failed|HTTP 401|HTTP 403|returned error: 40[13]|could not read Username|repository '.*' not found/.test(out)) {
-    return new GitRemoteError('auth', 'Server Git menolak token. Periksa token Git.');
+    return new GitRemoteError('auth', 'The Git server rejected the token. Check the Git token.');
   }
 
   if (/Could not resolve host|Failed to connect|Connection timed out|SSL certificate problem|unable to access/.test(out)) {
@@ -71,11 +71,11 @@ export function remoteFailure(what: string, r: Run, remote: GitRemote) {
   }
 
   if (/! \[rejected\]|\[remote rejected\]|non-fast-forward|protected branch/.test(out)) {
-    return new GitRemoteError('rejected', 'Server Git menolak push: branch di server sudah berubah atau dilindungi.');
+    return new GitRemoteError('rejected', 'The Git server rejected the push: the branch changed on the server or is protected.');
   }
 
   if (/couldn't find remote ref|not found in upstream/.test(out)) {
-    return new GitRemoteError('no-base', 'Branch induk tidak ada di server Git');
+    return new GitRemoteError('no-base', 'The base branch does not exist on the Git server');
   }
 
   return failed(what, { code: r.code, out });
@@ -157,7 +157,7 @@ async function steps(
       const occupied = async () =>
         (await ok('ls', sandbox(['ls', '-A', project]))).out.split('\n').some((name) => name && name !== '.rakit');
       const notEmpty = () =>
-        new GitRemoteError('not-empty', 'Folder proyek sudah berisi file, jadi repositori tidak bisa diambil ke dalamnya.');
+        new GitRemoteError('not-empty', 'The project folder already contains files, so the repository cannot be fetched into it.');
 
       // Without `replace` this is answered before anything touches the network.
       if (!request.replace && (await occupied())) {
@@ -236,12 +236,12 @@ async function steps(
       }
 
       if ((await sgit(['rev-parse', '-q', '--verify', 'MERGE_HEAD'])).code === 0) {
-        throw new GitStateError('merging', 'Penggabungan belum selesai');
+        throw new GitStateError('merging', 'The merge is not finished');
       }
 
       // A planted fsmonitor would print into the output and read as a dirty tree.
       if ((await ok('status', sgit(['-c', 'core.fsmonitor=false', 'status', '--porcelain']))).out !== '') {
-        throw new GitStateError('dirty', 'Ada perubahan yang belum disimpan');
+        throw new GitStateError('dirty', 'There are unsaved changes');
       }
 
       const head = await sha('rev-parse', sgit(['rev-parse', 'HEAD']));
@@ -258,7 +258,7 @@ async function steps(
 
       // Nothing here that the base lacks: a merge request from it would be empty.
       if ((await ok('rev-list', hgit(['-C', relay, 'rev-list', '--count', `refs/truth/base..${head}`]))).out.trim() === '0') {
-        throw new GitStateError('nothing', 'Tidak ada perubahan di luar branch induk, jadi tidak ada yang dikirim');
+        throw new GitStateError('nothing', 'There are no changes beyond the base branch, so nothing was sent');
       }
 
       const report = `${scratch}/leaks.json`;
@@ -272,7 +272,7 @@ async function steps(
 
         throw new GitRemoteError(
           'secrets',
-          'Ada rahasia (token, kunci, kata sandi) dalam perubahan, jadi tidak dikirim ke server Git.',
+          'The changes contain secrets (tokens, keys, passwords), so they were not sent to the Git server.',
           leaks.slice(0, 20).map((l) => ({
             rule: String(l.RuleID),
             file: scrub(String(l.File), remote),
@@ -285,7 +285,7 @@ async function steps(
       if (scan.code === 127) {
         throw new GitRemoteError(
           'no-scanner',
-          'Pemindai rahasia (gitleaks) tidak ada di image sandbox, jadi tidak ada yang dikirim. Admin perlu membangun ulang image sandbox.',
+          'The secret scanner (gitleaks) is missing from the sandbox image, so nothing was sent. An admin needs to rebuild the sandbox image.',
         );
       }
 

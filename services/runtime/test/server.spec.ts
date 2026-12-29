@@ -221,7 +221,7 @@ describe('runtime server', () => {
         { op: 'commit', message: 'm', author: { name: 'A', email: 'a@b' } },
       );
       expect(res.status).toBe(409);
-      expect(await res.json()).toEqual({ error: 'Penggabungan belum selesai', code: 'merging' });
+      expect(await res.json()).toEqual({ error: 'The merge is not finished', code: 'merging' });
     });
 
     it('changes waits for an in-flight commit', async () => {
@@ -267,7 +267,7 @@ describe('runtime server', () => {
         await vi.advanceTimersByTimeAsync(1_000);
         await changes;
         expect(status).toBe(500);
-        expect(await (await commit).json()).toEqual({ error: 'Penggabungan belum selesai', code: 'merging' });
+        expect(await (await commit).json()).toEqual({ error: 'The merge is not finished', code: 'merging' });
       } finally {
         vi.useRealTimers();
       }
@@ -291,7 +291,7 @@ describe('runtime server', () => {
 
         const res = await changes;
         expect(res.status).toBe(409);
-        expect(await res.json()).toEqual({ error: 'Git sedang dipakai proses lain', code: 'busy' });
+        expect(await res.json()).toEqual({ error: 'Git is in use by another process', code: 'busy' });
         expect(provider.exec).toHaveBeenCalledTimes(1);
 
         release(0);

@@ -58,13 +58,13 @@ export async function action(args: ActionFunctionArgs) {
       const parsed = createSchema.safeParse(body);
       const slug = parsed.success ? (parsed.data.slug ?? slugify(parsed.data.name, '')) : '';
 
-      // With no fallback, a name too short for a slug comes back as "proyek-".
+      // With no fallback, a name too short for a slug comes back as "project-".
       if (!parsed.success || !SLUG.test(slug) || (!parsed.data.slug && slug.endsWith('-'))) {
-        return templateFail('Data template tidak valid.', 400);
+        return templateFail('Invalid template data.', 400);
       }
 
       if (!(await getGitHost(env.db, parsed.data.gitHostId, null))) {
-        return templateFail('Host Git tidak ditemukan.', 404);
+        return templateFail('Git host not found.', 404);
       }
 
       const { description = null, whenToUse = null, stackTags = [], subdir = '', audience = 'developer' } = parsed.data;
@@ -76,7 +76,7 @@ export async function action(args: ActionFunctionArgs) {
       );
 
       if (created === 'duplicate') {
-        return templateFail('Template dengan slug ini sudah ada.', 409, 'duplicate');
+        return templateFail('A template with this slug already exists.', 409, 'duplicate');
       }
     }
 

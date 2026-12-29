@@ -8,9 +8,9 @@ import {
   resolveVariables,
 } from './template-manifest';
 
-const BASELINE = String.raw`{ "version": 1, "name": "Aplikasi internal .NET + React",
-  "whenToUse": "Aplikasi internal dengan form, tabel, persetujuan, dan laporan",
-  "variables": [{ "key": "APP_NAME", "label": "Nama aplikasi", "pattern": "^[A-Z][A-Za-z0-9]*(\\.[A-Z][A-Za-z0-9]*)*$" }],
+const BASELINE = String.raw`{ "version": 1, "name": "Internal .NET + React app",
+  "whenToUse": "Internal apps with forms, tables, approvals and reports",
+  "variables": [{ "key": "APP_NAME", "label": "App name", "pattern": "^[A-Z][A-Za-z0-9]*(\\.[A-Z][A-Za-z0-9]*)*$" }],
   "generator": { "command": "dotnet new microo-api -n {{APP_NAME}} -o . --rakit", "requires": ["dotnet"] },
   "setup": ["dotnet restore"],
   "protectedPaths": [".rakit/gates.json", ".rakit/gates.env", ".rakit/run.json", ".rakit/rules.md", "coverage.config", "packages/**", "eng/**", "src/04.WebApi/Program.cs", "**/*.csproj",
@@ -18,7 +18,7 @@ const BASELINE = String.raw`{ "version": 1, "name": "Aplikasi internal .NET + Re
     "tests/Architecture.Tests/**", "tests/**/Platform*"] }`;
 
 const PARENT = `{ "version": 1, "name": "Web internal .NET + Vue", "whenToUse": "Aplikasi internal dengan form, tabel, dan approval",
-  "variables": [{ "key": "APP_NAME", "label": "Nama aplikasi", "default": "" }],
+  "variables": [{ "key": "APP_NAME", "label": "App name", "default": "" }],
   "variableFiles": ["README.md", "src/appsettings.json"],
   "setup": ["dotnet restore"], "protectedPaths": ["ci/**", "src/Auth/**", ".rakit/gates.json"] }`;
 

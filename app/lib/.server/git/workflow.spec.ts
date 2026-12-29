@@ -142,7 +142,7 @@ describe('workflow', () => {
     await withProject({ prState: 'merged' });
     await startCycle(env, ctx(), req());
     expect(reqOf('branch').name).toBe(`rakit/${project.slug}/2`);
-    expect(describeMock.mock.calls[0][3]).toBe('Titik simpan sebelum siklus baru');
+    expect(describeMock.mock.calls[0][3]).toBe('Save point before the next change');
     expect(reqOf('commit').message).toBe('Tambah formulir cuti');
 
     const stored = (await getProject(kit.db, project.id))!;
@@ -158,7 +158,7 @@ describe('workflow', () => {
   it('syncBase commits, fetches, merges and passes the runtime result through', async () => {
     expect(await syncBase(env, ctx(), req(), 'keep')).toEqual({ merged: false, conflicts: ['a'] });
     expect(reqs()).toEqual(['commit', 'fetch', 'merge']);
-    expect(describeMock.mock.calls[0][3]).toBe('Titik simpan sebelum memperbarui dari induk');
+    expect(describeMock.mock.calls[0][3]).toBe('Save point before updating from base');
     expect(reqOf('commit').message).toBe('Tambah formulir cuti');
     expect(reqOf('merge')).toMatchObject({ base: 'main', onConflict: 'keep' });
   });
@@ -236,7 +236,7 @@ describe('workflow', () => {
         created: true,
       });
       expect(reqs()).toEqual(['commit', 'fetch', 'merge', 'push']);
-      expect(describeMock.mock.calls[0][3]).toBe('Titik simpan sebelum dikirim');
+      expect(describeMock.mock.calls[0][3]).toBe('Save point before sending');
       expect(reqOf('commit').message).toBe('Tambah formulir cuti');
       expect(reqOf('merge')).toMatchObject({ base: 'main', onConflict: 'abort' });
       expect(reqOf('push')).toEqual({
@@ -249,7 +249,7 @@ describe('workflow', () => {
         source: branch(),
         target: 'main',
         title: 'Fitur stok',
-        body: `Isi\n\n---\nDiajukan lewat RakIT oleh ${env.user.name}.\nProyek: Gudang\nBranch: ${branch()} → main`,
+        body: `Isi\n\n---\nSubmitted through RakIT by ${env.user.name}.\nProject: Gudang\nBranch: ${branch()} → main`,
       });
 
       const stored = (await getProject(kit.db, project.id))!;

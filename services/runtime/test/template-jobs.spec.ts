@@ -67,7 +67,7 @@ describe('template jobs', () => {
   it.each([
     [new TemplateInitError('not-empty', 'x'), { state: 'failed', code: 'not-empty', error: 'x' }],
     [new TemplateInitError('setup-failed', 'x', 'tail'), { state: 'failed', code: 'setup-failed', error: 'x', detail: 'tail' }],
-    [new GitStateError('busy', 'Git sedang dipakai proses lain'), { state: 'failed', code: 'failed', error: 'Git sedang dipakai proses lain' }],
+    [new GitStateError('busy', 'Git is in use by another process'), { state: 'failed', code: 'failed', error: 'Git is in use by another process' }],
   ])('rejecting with %s → failed', async (error, job) => {
     const t = setup();
     await t.start();
@@ -84,7 +84,7 @@ describe('template jobs', () => {
     t.reject(new Error('Authorization: Bearer abc'));
     await t.settled();
 
-    expect(t.jobs.status(t.id)).toEqual({ state: 'failed', code: 'failed', error: 'Penyiapan template gagal.' });
+    expect(t.jobs.status(t.id)).toEqual({ state: 'failed', code: 'failed', error: 'Template setup failed.' });
     expect(warn.mock.calls).toEqual([['[template] init failed: error']]);
   });
 
@@ -92,10 +92,10 @@ describe('template jobs', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const t = setup();
     await t.start();
-    t.reject(new TemplateInitError('failed', 'Penyiapan template gagal.', 'Authorization: Bearer abc'));
+    t.reject(new TemplateInitError('failed', 'Template setup failed.', 'Authorization: Bearer abc'));
     await t.settled();
 
-    expect(t.jobs.status(t.id)).toStrictEqual({ state: 'failed', code: 'failed', error: 'Penyiapan template gagal.' });
+    expect(t.jobs.status(t.id)).toStrictEqual({ state: 'failed', code: 'failed', error: 'Template setup failed.' });
     expect(warn.mock.calls).toEqual([['[template] init failed: failed']]);
   });
 

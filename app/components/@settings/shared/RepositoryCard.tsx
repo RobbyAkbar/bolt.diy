@@ -120,7 +120,7 @@ export function RepositoryCard<T extends Repository = Repository>({ repo, onClon
 
             <span className="flex items-center gap-1" title="Last Updated">
               <div className="i-ph:clock w-3.5 h-3.5" />
-              {new Date(repo.updated_at).toLocaleDateString(undefined, {
+              {new Date(repo.updated_at).toLocaleDateString('en-US', {
                 year: 'numeric',
                 month: 'short',
                 day: 'numeric',

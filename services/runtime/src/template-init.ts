@@ -74,7 +74,7 @@ process.stdin.setEncoding('utf8').on('data', (d) => (input += d)).on('end', () =
   }
 });`;
 
-const commitMessage = (slug: string, sha: string) => `Dari template ${slug}@${sha}`;
+const commitMessage = (slug: string, sha: string) => `From template ${slug}@${sha}`;
 
 /** Throws GitRequestError (HTTP 400). */
 export function parseTemplateInit(body: unknown): TemplateInitRequest {
@@ -120,9 +120,9 @@ export function parseTemplateInit(body: unknown): TemplateInitRequest {
   };
 }
 
-const timedOut = (detail?: string) => new TemplateInitError('timeout', 'Penyiapan template melewati batas waktu.', detail);
+const timedOut = (detail?: string) => new TemplateInitError('timeout', 'Template setup timed out.', detail);
 const notEmpty = () =>
-  new TemplateInitError('not-empty', 'Workspace sudah berisi berkas, jadi template tidak bisa dipasang ke dalamnya.');
+  new TemplateInitError('not-empty', 'The workspace already contains files, so the template cannot be installed into it.');
 
 /** Like execUntil for a command of the template's own, which may print without end: only the end of its output is kept. */
 async function runStep(
@@ -183,7 +183,7 @@ function asInitError(error: unknown, remote: GitRemote | undefined) {
   // These two are written for the user (a nested repository, git in use by another process).
   return error instanceof GitRequestError || error instanceof GitStateError
     ? new TemplateInitError('failed', message)
-    : new TemplateInitError('failed', 'Penyiapan template gagal.', message);
+    : new TemplateInitError('failed', 'Template setup failed.', message);
 }
 
 /**
@@ -240,7 +240,7 @@ export async function runTemplateInit(
     if (missing.length) {
       throw new TemplateInitError(
         'missing-toolchain',
-        `Template ini butuh toolchain yang tidak ada di image sandbox: ${missing.join(', ')}. Hubungi admin RakIT.`,
+        `This template needs toolchains missing from the sandbox image: ${missing.join(', ')}. Contact the RakIT admin.`,
       );
     }
 
@@ -248,7 +248,7 @@ export async function runTemplateInit(
 
     if (repo.code === 0) {
       throw request.replace
-        ? new TemplateInitError('has-repo', 'Workspace ini sudah punya riwayat versi, jadi tidak bisa dikosongkan untuk template.')
+        ? new TemplateInitError('has-repo', 'This workspace already has a version history, so it cannot be emptied for a template.')
         : notEmpty();
     }
 
@@ -289,7 +289,7 @@ export async function runTemplateInit(
       const r = await step(generator);
 
       if (r.code !== 0) {
-        throw new TemplateInitError('generator-failed', 'Generator template gagal.', r.tail);
+        throw new TemplateInitError('generator-failed', 'The template generator failed.', r.tail);
       }
 
       // The check found none, so it is the generator's own; the project starts with RakIT's first commit.
@@ -329,7 +329,7 @@ export async function runTemplateInit(
       );
 
       if (r.op !== 'commit' || !r.committed) {
-        throw new TemplateInitError('empty', 'Template tidak menghasilkan berkas apa pun.');
+        throw new TemplateInitError('empty', 'The template did not produce any files.');
       }
 
       if (!r.head) {
@@ -350,7 +350,7 @@ export async function runTemplateInit(
     const broken = await setup();
 
     if (broken) {
-      throw new TemplateInitError('setup-failed', `Penyiapan template gagal: ${broken.command}`, broken.tail);
+      throw new TemplateInitError('setup-failed', `Template setup failed: ${broken.command}`, broken.tail);
     }
 
     return { head: await commit() };
@@ -399,7 +399,7 @@ async function fetchSource(
       if (/not our ref|unadvertised object|no such remote ref/i.test(fetched.out)) {
         throw new TemplateInitError(
           'no-sha',
-          'Host Git tidak mengizinkan pengambilan commit yang disinkronkan. Tekan Sinkronkan lagi di konsol admin.',
+          'The Git host does not allow fetching the synced commit. Press Sync again in the admin console.',
         );
       }
 
@@ -424,7 +424,7 @@ async function fetchSource(
     const inside = dir === clone || (dir.startsWith(`${clone}/`) && SUBDIR.test(dir.slice(clone.length + 1)));
 
     if (real.code !== 0 || !inside || (await h(['test', '-d', dir])).code !== 0) {
-      throw new TemplateInitError('no-subdir', `Subfolder template tidak ada di repositori: ${subdir}`);
+      throw new TemplateInitError('no-subdir', `The template subfolder does not exist in the repository: ${subdir}`);
     }
 
     // Before the copy, so nothing is removed through a symlink the template brings: the manifest, requirements (the

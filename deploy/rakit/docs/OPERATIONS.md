@@ -152,7 +152,7 @@ deploy images together; a git checkout rebuilds only what you tell it to. After 
 3. Check the image where it will run:
    `DOCKER_HOST=unix://<sandbox socket> sh services/runtime/image/check-image.sh bolt-sandbox:latest "node"`.
    Every line must say `PASS`. An image built before a tool was added lacks it: without `gitleaks`, every send to the
-   company Git host is refused with "Pemindai rahasia (gitleaks) tidak ada di image sandbox".
+   company Git host is refused with "The secret scanner (gitleaks) is missing from the sandbox image".
 4. Recreate the services: `docker compose --profile production up -d`.
 
 A running sandbox keeps the image it was started from; it picks up the new one the next time it starts.

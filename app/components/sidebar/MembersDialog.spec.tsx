@@ -41,20 +41,20 @@ describe('MembersDialog', () => {
     render(<MembersDialog project={project()} onClose={vi.fn()} />);
     expect(await screen.findByText('Budi')).toBeInTheDocument();
     expect(screen.getByText('budi@x.id')).toBeInTheDocument();
-    expect(screen.getByText('Hanya orang yang sudah pernah masuk ke RakIT yang bisa ditambahkan.')).toBeInTheDocument();
+    expect(screen.getByText('Only people who have signed in to RakIT can be added.')).toBeInTheDocument();
 
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Peran Budi' }), 'viewer');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Role of Budi' }), 'viewer');
     expect(mocks.setMember).toHaveBeenCalledWith('p1', 'u-budi', 'viewer');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Hapus Budi' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Budi' }));
     expect(mocks.removeMember).toHaveBeenCalledWith('p1', 'u-budi');
 
     mocks.listMembers.mockResolvedValue({ members: [ANI, BUDI, SARI], candidates: [CITRA] });
-    await userEvent.type(screen.getByRole('searchbox', { name: 'Cari orang (minimal 2 huruf)' }), 'ci');
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search people (at least 2 letters)' }), 'ci');
     await waitFor(() => expect(mocks.listMembers).toHaveBeenCalledWith('p1', 'ci'));
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Pilih orang' }), 'u-citra');
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Peran anggota baru' }), 'editor');
-    await userEvent.click(screen.getByRole('button', { name: 'Tambah' }));
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Choose a person' }), 'u-citra');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Role of the new member' }), 'editor');
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }));
     expect(mocks.setMember).toHaveBeenLastCalledWith('p1', 'u-citra', 'editor');
   });
 
@@ -65,36 +65,36 @@ describe('MembersDialog', () => {
     expect(mocks.listMembers).toHaveBeenCalledTimes(1);
   });
 
-  it('disables Pemeriksa for business users; a 409 shows the last-owner message and a 400 the reviewer message', async () => {
+  it('disables Reviewer for business users; a 409 shows the last-owner message and a 400 the reviewer message', async () => {
     render(<MembersDialog project={project()} onClose={vi.fn()} />);
     await screen.findByText('Sari');
 
-    const sari = screen.getByRole('combobox', { name: 'Peran Sari' });
+    const sari = screen.getByRole('combobox', { name: 'Role of Sari' });
     expect(sari.querySelector('option[value="reviewer"]')).toBeDisabled();
     expect(
-      screen.getByRole('combobox', { name: 'Peran Budi' }).querySelector('option[value="reviewer"]'),
+      screen.getByRole('combobox', { name: 'Role of Budi' }).querySelector('option[value="reviewer"]'),
     ).toBeEnabled();
 
     mocks.setMember.mockRejectedValueOnce(
       Object.assign(new Error('A project needs at least one owner'), { status: 409 }),
     );
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Peran Ani' }), 'editor');
-    expect(await screen.findByRole('alert')).toHaveTextContent('Proyek harus punya minimal satu pemilik.');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Role of Ani' }), 'editor');
+    expect(await screen.findByRole('alert')).toHaveTextContent('A project needs at least one owner.');
 
     mocks.removeMember.mockRejectedValueOnce(
       Object.assign(new Error('Business users cannot be reviewers'), { status: 400 }),
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Hapus Sari' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Pengguna bisnis tidak bisa menjadi pemeriksa.');
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Sari' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Business users cannot be reviewers.');
   });
 
   it('non-owner: list only, no search box, roles disabled, no remove or add', async () => {
     render(<MembersDialog project={project('editor')} onClose={vi.fn()} />);
     await screen.findByText('Budi');
     expect(screen.queryByRole('searchbox')).toBeNull();
-    expect(screen.getByRole('combobox', { name: 'Peran Budi' })).toBeDisabled();
-    expect(screen.queryByRole('button', { name: 'Hapus Budi' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Tambah' })).toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Role of Budi' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Remove Budi' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
   });
 
   it('renders nothing for a null project and closes via the close button', async () => {
@@ -103,7 +103,7 @@ describe('MembersDialog', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     view.rerender(<MembersDialog project={project()} onClose={onClose} />);
     await screen.findByText('Budi');
-    await userEvent.click(screen.getByRole('button', { name: 'Tutup' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalled();
   });
 });

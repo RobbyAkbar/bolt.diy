@@ -101,7 +101,7 @@ describe('admin templates api', () => {
       {
         templates: [created],
         hosts: [{ id: input.gitHostId, name: 'GL' }],
-        builtins: [{ slug: 'dotnet-react', name: 'Aplikasi internal .NET + React', installed: false }],
+        builtins: [{ slug: 'dotnet-react', name: 'Internal .NET + React app', installed: false }],
       },
     ]);
 
@@ -131,7 +131,7 @@ describe('admin templates api', () => {
     ]);
     expect((await send('POST', BASE, { builtin: 'nope' })).status).toBe(404);
     expect(((await (await send('GET', BASE)).json()) as any).builtins).toEqual([
-      { slug: 'dotnet-react', name: 'Aplikasi internal .NET + React', installed: true },
+      { slug: 'dotnet-react', name: 'Internal .NET + React app', installed: true },
     ]);
 
     const path = `${BASE}/${(created as any).id}`;

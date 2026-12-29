@@ -231,7 +231,7 @@ describe('runRemote clone', () => {
   it('the unreachable message names the egress allow list', async () => {
     const { provider } = fake({ [CLONE]: { code: 128, out: 'Failed to connect to x' } });
     await expect(runRemote(provider, 'id', clone)).rejects.toThrow(
-      'Host Git tidak terjangkau dari jaringan sandbox. Periksa RAKIT_EGRESS_ALLOW.',
+      'The Git host is not reachable from the sandbox network. Check RAKIT_EGRESS_ALLOW.',
     );
   });
 
@@ -387,7 +387,7 @@ describe('runRemote push', () => {
     const { provider, keys } = fake(pushScript({ [SCAN]: { code: 127, out: 'gitleaks: not found' } }));
     const error = await runRemote(provider, 'id', push).catch((e) => e);
     expect(error).toBeInstanceOf(GitRemoteError);
-    expect(error).toMatchObject({ code: 'no-scanner', message: expect.stringContaining('image sandbox') });
+    expect(error).toMatchObject({ code: 'no-scanner', message: expect.stringContaining('sandbox image') });
     expect(keys()).not.toContain(PUSH_T);
   });
 

@@ -31,7 +31,7 @@ const PATTERNS = [
 ];
 
 const refusal = (path: string) =>
-  `Bagian ini dikelola tim IT dan tidak bisa diubah dari sini: ${path}. Pakai "Minta bantuan IT" bila perlu diubah.`;
+  `This part is managed by the IT team and cannot be changed from here: ${path}. Use "Ask IT for help" if it needs to change.`;
 
 function open(role: Me['role'], held = true, state: 'applied' | 'running' = 'applied') {
   sessionStore.set({ status: 'ready', me: { userId: 'u', role } as Me });

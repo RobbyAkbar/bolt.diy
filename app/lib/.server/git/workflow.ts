@@ -185,7 +185,7 @@ export async function startCycle(env: ProjectEnv, context: UsageContext, request
 
   // No work branch yet means a fresh clone: a save point would only commit untracked files onto the local base.
   if (project.workBranch) {
-    await savePoint(env, context, request, 'Titik simpan sebelum siklus baru');
+    await savePoint(env, context, request, 'Save point before the next change');
   }
 
   await git(env, context, { op: 'fetch', remote, base: project.baseBranch });
@@ -221,7 +221,7 @@ export async function syncBase(
   const project = connected(env.project);
   const remote = await remoteOf(env, context);
 
-  await savePoint(env, context, request, 'Titik simpan sebelum memperbarui dari induk');
+  await savePoint(env, context, request, 'Save point before updating from base');
   await git(env, context, { op: 'fetch', remote, base: project.baseBranch });
 
   const out = await git<{ merged: boolean; conflicts: string[] }>(env, context, {
@@ -365,7 +365,7 @@ export async function publish(
     throw e;
   };
 
-  await savePoint(env, context, request, 'Titik simpan sebelum dikirim');
+  await savePoint(env, context, request, 'Save point before sending');
   await git(env, context, { op: 'fetch', remote: readRemote, base: project.baseBranch }).catch(readRefused);
 
   const merged = await git<{ merged: boolean; conflicts: string[] }>(env, context, {
@@ -424,8 +424,8 @@ export async function publish(
   }
 
   const body =
-    `${input.description}\n\n---\nDiajukan lewat RakIT oleh ${env.user.name}.\n` +
-    `Proyek: ${project.name}\nBranch: ${branch} → ${project.baseBranch}`;
+    `${input.description}\n\n---\nSubmitted through RakIT by ${env.user.name}.\n` +
+    `Project: ${project.name}\nBranch: ${branch} → ${project.baseBranch}`;
 
   try {
     const pr = await client.createPullRequest(project.repoPath, {

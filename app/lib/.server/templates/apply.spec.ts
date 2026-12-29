@@ -174,7 +174,7 @@ describe('startTemplateInit', () => {
 
   it('the typed name names the app of an untitled project, and the project', async () => {
     const { id: templateId } = await seedTemplate(kit.db, 'net', { manifest });
-    const env = await projectEnv('ani', undefined, 'Proyek baru');
+    const env = await projectEnv('ani', undefined, 'New project');
 
     await start(env, { templateId, projectName: 'Cuti karyawan' });
     expect(sentBody()).toMatchObject({
@@ -306,7 +306,7 @@ describe('templateView', () => {
   const interrupted = () => ({
     template: brief(template),
     state: 'failed',
-    failure: { code: 'interrupted', error: 'Penyiapan template terhenti sebelum selesai.' },
+    failure: { code: 'interrupted', error: 'Template setup stopped before it finished.' },
     protectedPaths: [],
   });
 
@@ -369,7 +369,7 @@ describe('templateView', () => {
   });
 
   it('no job and no template commit → interrupted, the claim gone', async () => {
-    forgotten('Awal', `Dari template net-lain@${SHA}`, `Bukan Dari template net@${SHA}`);
+    forgotten('Awal', `From template net-lain@${SHA}`, `Not From template net@${SHA}`);
     expect(await view(env)).toEqual(interrupted());
     expect(runtime.mock.calls[1].slice(1, 3)).toEqual([
       `/runtime/internal/sandboxes/${env.project.sandboxId}/git`,
@@ -393,9 +393,9 @@ describe('templateView', () => {
     expect((await fresh(env)).templateId).toBe(template.id);
   });
 
-  it('no job but the template commit is there → applied with the sha of the commit', async () => {
+  it.each(['From', 'Dari'])('no job but the "%s template" commit is there → applied with its sha', async (from) => {
     const old = 'c'.repeat(40);
-    forgotten('Ubah judul', `Dari template net@${old}`);
+    forgotten('Ubah judul', `${from} template net@${old}`);
     expect(await view(env)).toMatchObject({ state: 'applied', sha: old, protectedPaths: manifest.protectedPaths });
     expect(await applied()).toEqual([{ slug: 'net', sha: old }]);
   });

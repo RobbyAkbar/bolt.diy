@@ -400,9 +400,9 @@ describe('chatRequestSchema requirements', () => {
       title: 't',
       story: 'é'.repeat(300),
       acceptance: Array(10).fill('é'.repeat(150)),
-      priority: 'wajib',
-      status: 'usulan',
-      origin: 'wawancara',
+      priority: 'must',
+      status: 'proposed',
+      origin: 'interview',
     }));
     expect(
       chatRequestSchema.safeParse({ ...body, projectContext: { requirements: { ...req, items: many } } }).success,

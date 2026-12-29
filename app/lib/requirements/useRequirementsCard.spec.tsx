@@ -70,7 +70,7 @@ describe('useRequirementsCard', () => {
 
     rerender({ chatMode: 'build', isLoading: false });
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send).toHaveBeenCalledWith('Bangun aplikasi sesuai kebutuhan yang disepakati.');
+    expect(send).toHaveBeenCalledWith('Build the app from the agreed requirements.');
 
     rerender({ chatMode: 'build', isLoading: true });
     rerender({ chatMode: 'build', isLoading: false });
@@ -91,7 +91,7 @@ describe('useRequirementsCard', () => {
     expect(mocks.toastError).toHaveBeenCalledWith(expect.stringContaining('.rakit/requirements.json'));
 
     // M4: the panel cannot edit a broken file, so the copy points at the code editor.
-    expect(mocks.toastError).toHaveBeenCalledWith(expect.stringContaining('editor kode'));
+    expect(mocks.toastError).toHaveBeenCalledWith(expect.stringContaining('code editor'));
     expect(mocks.toastError).not.toHaveBeenCalledWith(expect.stringContaining('panel'));
     expect(setModes).not.toHaveBeenCalled();
 
@@ -115,7 +115,7 @@ describe('useRequirementsCard', () => {
 
     await expect(requirementsCardActions.get()!.build()).resolves.toBe(false);
     expect(mocks.sendBlock).toHaveBeenCalledWith('build');
-    expect(mocks.toastError).toHaveBeenCalledWith('Workspace hanya-baca. Mulai mengedit dulu untuk membangun.');
+    expect(mocks.toastError).toHaveBeenCalledWith('The workspace is read-only. Start editing before building.');
     expect(setModes).not.toHaveBeenCalled();
   });
 

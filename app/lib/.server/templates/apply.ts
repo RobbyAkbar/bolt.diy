@@ -104,7 +104,7 @@ export async function catalogFor(env: OrgEnv): Promise<CatalogEntry[]> {
 }
 
 const badVariable = (key?: string) =>
-  new TemplateError(400, 'bad-variable', 'Nilai variabel template tidak valid.', { key });
+  new TemplateError(400, 'bad-variable', 'Invalid template variable value.', { key });
 
 function checkedArgv(manifest: TemplateManifest, command: string, values: Record<string, string>): string[] {
   const argv = generatorArgv(command, values);
@@ -125,13 +125,13 @@ async function remoteSource(env: ProjectEnv, context: UsageContext, template: Te
   const host = template.gitHostId ? await getGitHost(env.db, template.gitHostId, await loadMasterKey(context)) : null;
 
   if (!host) {
-    throw new TemplateError(409, 'no-host', 'Host Git template ini sudah dihapus.');
+    throw new TemplateError(409, 'no-host', "This template's Git host has been deleted.");
   }
 
   const auth = await resolveGitAuth(env, context, host, 'read');
 
   if (!auth) {
-    throw new TemplateError(503, 'no-token', 'Token layanan host Git tidak ada atau tidak bisa dibaca.');
+    throw new TemplateError(503, 'no-token', 'The Git host service token is missing or cannot be read.');
   }
 
   const client = hostClient(host, auth.token);
@@ -148,12 +148,12 @@ const outcomeUnknown = (error: unknown) => !(error instanceof RuntimeError) || e
 /** Fixed messages: the runtime's own text is never forwarded. */
 function startFailure({ status }: RuntimeError): TemplateError {
   if (status === 409) {
-    return new TemplateError(409, 'not-running', 'Workspace belum berjalan.');
+    return new TemplateError(409, 'not-running', 'The workspace is not running yet.');
   }
 
   return status === 400
-    ? new TemplateError(400, 'invalid', 'Template ditolak oleh layanan sandbox.')
-    : new TemplateError(503, 'unavailable', 'Layanan sandbox tidak bisa dihubungi.');
+    ? new TemplateError(400, 'invalid', 'The sandbox service refused the template.')
+    : new TemplateError(503, 'unavailable', 'The sandbox service is unreachable.');
 }
 
 export async function startTemplateInit(
@@ -164,17 +164,17 @@ export async function startTemplateInit(
   const { db, project, user } = env;
 
   if (project.templateSha) {
-    throw new TemplateError(409, 'already-applied', 'Proyek ini sudah memakai template.');
+    throw new TemplateError(409, 'already-applied', 'This project already uses a template.');
   }
 
   if (project.repoPath) {
-    throw new TemplateError(409, 'repo-project', 'Proyek dari repositori tidak bisa memakai template.');
+    throw new TemplateError(409, 'repo-project', 'A project from a repository cannot use a template.');
   }
 
   const template = await getTemplate(db, input.templateId);
 
   if (!template || !inCatalog(template, user.role)) {
-    throw new TemplateError(404, 'not-in-catalog', 'Template tidak ada di katalog.');
+    throw new TemplateError(404, 'not-in-catalog', 'The template is not in the catalog.');
   }
 
   const manifest = template.manifest ?? EMPTY_MANIFEST;
@@ -210,7 +210,7 @@ export async function startTemplateInit(
       return started;
     }
 
-    throw new TemplateError(409, 'busy', 'Proyek ini sedang disiapkan dengan template lain.');
+    throw new TemplateError(409, 'busy', 'This project is being set up with another template.');
   }
 
   try {
@@ -258,12 +258,17 @@ async function readJob(env: ProjectEnv, context: UsageContext, slug: string): Pr
   }
 
   const { commits } = logAnswer.parse(await callRuntime(context, sandboxPath(env, 'git'), { op: 'log', limit: 50 }));
-  const prefix = `Dari template ${slug}@`;
-  const sha = commits.find(({ subject }) => subject.startsWith(prefix))?.subject.slice(prefix.length);
+
+  // "Dari template": commits made before the app was English only.
+  const prefixes = [`From template ${slug}@`, `Dari template ${slug}@`];
+
+  const sha = commits.flatMap(({ subject }) =>
+    prefixes.filter((prefix) => subject.startsWith(prefix)).map((prefix) => subject.slice(prefix.length)),
+  )[0];
 
   return sha
     ? { state: 'done', head: '', sha }
-    : { state: 'failed', code: 'interrupted', error: 'Penyiapan template terhenti sebelum selesai.' };
+    : { state: 'failed', code: 'interrupted', error: 'Template setup stopped before it finished.' };
 }
 
 export async function templateView(env: ProjectEnv, context: UsageContext, request: Request): Promise<TemplateView> {

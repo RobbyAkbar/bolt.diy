@@ -160,7 +160,7 @@ export function completedRequirementIds(output: unknown): string[] {
     : [];
 }
 
-/** After a passing `agent_complete`, its agreed items become `dibangun`. Writes only on a change. */
+/** After a passing `agent_complete`, its agreed items become `built`. Writes only on a change. */
 export async function recordBuiltRequirements(parts: unknown[] | undefined): Promise<void> {
   const ids = (parts ?? [])
     .filter((part) => getToolName(part) === 'agent_complete')
@@ -183,7 +183,7 @@ export async function recordBuiltRequirements(parts: unknown[] | undefined): Pro
   }
 }
 
-/** [Bangun aplikasinya]: every proposed item becomes agreed. False when there is no usable file or no build may be sent. */
+/** [Build the app]: every proposed item becomes agreed. False when there is no usable file or no build may be sent. */
 export async function agreeRequirements(): Promise<boolean> {
   const { doc } = readRequirements(workbenchStore.files.get());
 

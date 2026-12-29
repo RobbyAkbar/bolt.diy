@@ -24,7 +24,7 @@ export class SandboxManager {
   // open() reads and changes the running set across awaits; serialise it so limits cannot be raced past.
   #queue: Promise<unknown> = Promise.resolve();
 
-  // shortcut: himpunan "baru" hanya di memori; restart service di tengah pemulihan membuat volume setengah pulih dianggap utuh — simpan penanda di volume bila itu terjadi.
+  // shortcut: the "fresh" set is in memory only; a service restart during a restore makes a half-restored volume count as whole — keep a marker on the volume if that happens.
   #fresh = new Set<string>();
 
   constructor(

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TemplatesPage } from './TemplatesPage';
 import { t } from '~/lib/i18n';
 
-// The full `Template` shape, as `GET /api/admin/templates` sends it.
+// The full `Templates` shape, as `GET /api/admin/templates` sends it.
 const synced = {
   id: 't1',
   slug: 'web-internal',
@@ -20,7 +20,7 @@ const synced = {
   status: 'hidden',
   manifest: {
     version: 1,
-    variables: [{ key: 'APP_NAME', label: 'Nama aplikasi' }],
+    variables: [{ key: 'APP_NAME', label: 'App name' }],
     variableFiles: [],
     generator: { command: 'dotnet new x -n {{APP_NAME}}', requires: ['dotnet'] },
     setup: [],
@@ -32,7 +32,7 @@ const synced = {
 };
 
 const unsynced = { ...synced, id: 't2', slug: 'api', name: 'API', manifest: null, syncedSha: null };
-const builtin = { slug: 'dotnet-react', name: 'Aplikasi internal .NET + React' };
+const builtin = { slug: 'dotnet-react', name: 'Internal .NET + React app' };
 
 type Call = { url: string; method: string; body: any };
 
@@ -90,7 +90,7 @@ describe('TemplatesPage', () => {
     ).toHaveLength(2);
   });
 
-  it('Tambah posts the typed fields, then syncs the new id', async () => {
+  it('Add posts the typed fields, then syncs the new id', async () => {
     stub([], (c) => Response.json(synced, { status: c.url === '/api/admin/templates' ? 201 : 200 }));
     render(<TemplatesPage />);
     await add();
@@ -113,7 +113,7 @@ describe('TemplatesPage', () => {
     expect((screen.getByLabelText(t('admin.templates.repoPath')) as HTMLInputElement).value).toBe('');
   });
 
-  it('shows the manifest detail of a failed sync after Tambah', async () => {
+  it('shows the manifest detail of a failed sync after Add', async () => {
     stub([], (c) => {
       if (c.url === '/api/admin/templates') {
         state.templates = [unsynced];
@@ -124,27 +124,27 @@ describe('TemplatesPage', () => {
     });
     render(<TemplatesPage />);
     await add();
-    expect(await screen.findByText('.rakit/template.json tidak valid: version must be 1')).toBeTruthy();
+    expect(await screen.findByText('.rakit/template.json is invalid: version must be 1')).toBeTruthy();
   });
 
   it('activating an unsynced row shows the not-synced message', async () => {
     stub([unsynced], () => Response.json({ error: 'x', code: 'not-synced' }, { status: 409 }));
     render(<TemplatesPage />);
     fireEvent.click(await screen.findByRole('checkbox'));
-    expect(await screen.findByText('Sinkronkan dulu sebelum mengaktifkan')).toBeTruthy();
+    expect(await screen.findByText('Sync it before activating')).toBeTruthy();
     expect(calls).toEqual([{ url: '/api/admin/templates/t2', method: 'PATCH', body: { status: 'active' } }]);
   });
 
   it('changes the audience; an unmapped code shows the server error', async () => {
-    stub([synced], () => Response.json({ error: 'Template tidak ditemukan.', code: 'missing' }, { status: 404 }));
+    stub([synced], () => Response.json({ error: 'Template not found.', code: 'missing' }, { status: 404 }));
     render(<TemplatesPage />);
     await screen.findByText('Web Internal');
     type(`${t('admin.templates.audience')}: Web Internal`, 'business');
-    expect(await screen.findByText('Template tidak ditemukan.')).toBeTruthy();
+    expect(await screen.findByText('Template not found.')).toBeTruthy();
     expect(calls[0]).toMatchObject({ url: '/api/admin/templates/t1', method: 'PATCH', body: { audience: 'business' } });
   });
 
-  it('Hapus asks first, then deletes', async () => {
+  it('Delete asks first, then deletes', async () => {
     const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
     vi.stubGlobal('confirm', confirm);
     stub([synced], () => Response.json({ error: 'x', code: 'in-use' }, { status: 409 }));

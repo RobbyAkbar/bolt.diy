@@ -25,8 +25,8 @@ describe('RulesPage', () => {
     const box = await screen.findByRole('textbox');
     fireEvent.change(box, { target: { value: 'é'.repeat(4097) } });
 
-    expect(screen.getByText('8194 / 8192 byte')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Simpan' })).toHaveProperty('disabled', true);
+    expect(screen.getByText('8194 / 8192 bytes')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
   });
 
   it('saves rules and the switch with one PUT', async () => {
@@ -34,9 +34,9 @@ describe('RulesPage', () => {
 
     fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'Pakai TypeScript.' } });
     fireEvent.click(screen.getByRole('checkbox'));
-    fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    await waitFor(() => expect(screen.getByText('Tersimpan.')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Saved.')).toBeTruthy());
 
     const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')!;
     expect(put[0]).toBe('/api/admin/rules');
@@ -60,7 +60,7 @@ describe('RulesPage', () => {
     fetchMock.mockImplementation(async () => {
       throw new Error('offline');
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('offline');
@@ -76,7 +76,7 @@ describe('RulesPage', () => {
       () => new Promise<Response>((resolve) => (release = () => resolve(new Response('{"ok":true}', { status: 200 })))),
     );
 
-    const button = screen.getByRole('button', { name: 'Simpan' });
+    const button = screen.getByRole('button', { name: 'Save' });
     fireEvent.click(button);
     fireEvent.click(button);
 
@@ -84,6 +84,6 @@ describe('RulesPage', () => {
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
 
     release();
-    await waitFor(() => expect(screen.getByText('Tersimpan.')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Saved.')).toBeTruthy());
   });
 });
