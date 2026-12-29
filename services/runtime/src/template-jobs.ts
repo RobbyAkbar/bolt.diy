@@ -11,7 +11,14 @@ export type TemplateJob =
 
 function failure(error: unknown): TemplateJob {
   if (error instanceof TemplateInitError) {
-    const { code, message, detail } = error;
+    const { code, message } = error;
+
+    // `failed` wraps any unexpected error, so its detail is that error's raw text.
+    const detail = code === 'failed' ? undefined : error.detail;
+
+    if (code === 'failed') {
+      console.warn('[template] init failed: failed');
+    }
 
     return { state: 'failed', code, error: message, ...(detail === undefined ? {} : { detail }) };
   }

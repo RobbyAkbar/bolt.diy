@@ -88,6 +88,17 @@ describe('template jobs', () => {
     expect(warn.mock.calls).toEqual([['[template] init failed: error']]);
   });
 
+  it("drops the detail of a 'failed' init error, which holds the raw text", async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const t = setup();
+    await t.start();
+    t.reject(new TemplateInitError('failed', 'Penyiapan template gagal.', 'Authorization: Bearer abc'));
+    await t.settled();
+
+    expect(t.jobs.status(t.id)).toStrictEqual({ state: 'failed', code: 'failed', error: 'Penyiapan template gagal.' });
+    expect(warn.mock.calls).toEqual([['[template] init failed: failed']]);
+  });
+
   it('runs once while running, and again after a failure', async () => {
     const t = setup();
     await t.start();
