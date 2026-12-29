@@ -115,6 +115,25 @@ describe('templates client', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('a failure without a failed view of the server is still shown in the open project', async () => {
+    const { applyTemplate, templateState, currentProject } = await load();
+    currentProject.set({ ...open, held: false } as any);
+    await applyTemplate(input);
+    expect(templateState.get()).toMatchObject({
+      projectId: 'p1',
+      view: { state: 'failed', failure: { code: 'not-held' } },
+    });
+
+    currentProject.set({ ...open } as any);
+    mocks.remote.sandboxId.mockRejectedValueOnce(new Error('mati'));
+    await applyTemplate(input);
+    expect(templateState.get()!.view.failure).toEqual({ code: 'other', error: 'mati' });
+
+    views = [view('none', { template: null })];
+    await finish(applyTemplate(input));
+    expect(templateState.get()!.view).toMatchObject({ state: 'failed', failure: { code: 'interrupted' } });
+  });
+
   it('follows the views to applied, then reloads the workspace once', async () => {
     const { applyTemplate, templateState, currentProject, protectedPaths } = await load();
     currentProject.set({ ...open } as any);

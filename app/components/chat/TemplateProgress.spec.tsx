@@ -1,0 +1,95 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TemplateProgress } from './TemplateProgress';
+import { currentProject, type OpenProject } from '~/lib/stores/project';
+import { templateState, type TemplateView } from '~/lib/templates/client';
+
+const mocks = vi.hoisted(() => ({ retryTemplate: vi.fn() }));
+
+vi.mock('~/lib/templates/client', async (importOriginal) => ({ ...(await importOriginal<object>()), ...mocks }));
+
+const project = { id: 'p1', name: 'Cuti', role: 'owner', held: true } as unknown as OpenProject;
+const RETRY = 'Kosongkan workspace & pakai kerangka ini';
+
+function show(view: Partial<TemplateView>) {
+  templateState.set({ projectId: 'p1', view: { template: null, state: 'none', protectedPaths: [], ...view } });
+
+  return render(<TemplateProgress />).container;
+}
+
+const fail = (code: string, rest: { error?: string; detail?: string; key?: string } = {}) =>
+  show({ state: 'failed', failure: { code, error: '', ...rest } });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.retryTemplate.mockResolvedValue({ ok: true });
+  currentProject.set(project);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  templateState.set(null);
+  currentProject.set(undefined);
+});
+
+describe('TemplateProgress', () => {
+  it('names the running step', () => {
+    show({ state: 'running', step: 'setup' });
+    expect(screen.getByText('Menyiapkan kerangka aplikasi… (memasang dependensi)')).toBeTruthy();
+  });
+
+  it('shows progress while the start is still in flight', () => {
+    currentProject.set({ ...project, templateId: 't1' });
+    render(<TemplateProgress />);
+    expect(screen.getByText('Menyiapkan kerangka aplikasi…')).toBeTruthy();
+  });
+
+  it('shows nothing for a finished template or another project', () => {
+    expect(show({ state: 'applied' }).innerHTML).toBe('');
+    cleanup();
+    templateState.set({
+      projectId: 'p2',
+      view: { template: null, state: 'running', step: 'check', protectedPaths: [] },
+    });
+    expect(render(<TemplateProgress />).container.innerHTML).toBe('');
+  });
+
+  it.each([
+    ['auth', {}, 'Server Git menolak token layanan. Hubungi admin RakIT.'],
+    ['timeout', {}, 'Penyiapan kerangka melewati batas waktu.'],
+    ['bad-variable', { key: 'APP_NAME' }, 'Nilai APP_NAME tidak sesuai aturan kerangka.'],
+    ['bad-variable', { error: 'Nilai variabel template tidak valid.' }, 'Nilai variabel template tidak valid.'],
+    ['missing-toolchain', { error: 'Butuh dotnet' }, 'Butuh dotnet'],
+    ['brand-new-code', {}, 'Kerangka tidak bisa dipasang. Coba lagi.'],
+  ])('%s %j', (code, rest, text) => {
+    fail(code, rest);
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: RETRY })).toBeNull();
+  });
+
+  it('keeps the output of a failed generator collapsed', () => {
+    const container = fail('generator-failed', { error: 'Generator template gagal.', detail: 'NU1101' });
+    expect(container.querySelector('details')!.open).toBe(false);
+    expect(container.querySelector('details pre')!.textContent).toBe('NU1101');
+  });
+
+  it('empties the workspace only after a confirmation', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    fail('not-empty');
+    fireEvent.click(screen.getByRole('button', { name: RETRY }));
+    expect(mocks.retryTemplate).not.toHaveBeenCalled();
+
+    confirm.mockReturnValue(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: RETRY }));
+    });
+    expect(mocks.retryTemplate).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells that the setup of an applied template failed', () => {
+    const container = show({ state: 'applied', setupFailed: { command: 'npm ci', tail: 'ERR' } });
+    expect(screen.getByText('Kerangka terpasang, tetapi penyiapan gagal: npm ci')).toBeTruthy();
+    expect(container.querySelector('details pre')!.textContent).toBe('ERR');
+  });
+});

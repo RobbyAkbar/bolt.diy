@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   sendMessage: vi.fn(),
   selectStarterTemplate: vi.fn(),
   getTemplates: vi.fn(),
+  templateGate: vi.fn(),
 }));
 
 vi.mock('./BaseChat', () => ({
@@ -41,6 +42,11 @@ vi.mock('~/utils/selectStarterTemplate', () => ({
   getTemplates: mocks.getTemplates,
 }));
 
+vi.mock('~/lib/templates/gate', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  templateGate: mocks.templateGate,
+}));
+
 const project = { id: 'p1', name: 'Gudang', role: 'editor', held: true } as unknown as OpenProject;
 
 const renderChat = () =>
@@ -60,6 +66,7 @@ describe('ChatImpl first message', () => {
     vi.clearAllMocks();
     mocks.selectStarterTemplate.mockResolvedValue({ template: 'Vite React', title: 'App' });
     mocks.getTemplates.mockResolvedValue(null);
+    mocks.templateGate.mockResolvedValue('proceed');
   });
 
   afterEach(() => {
@@ -89,5 +96,45 @@ describe('ChatImpl first message', () => {
     });
 
     expect(mocks.selectStarterTemplate).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing when the template gate stops the message', async () => {
+    mocks.templateGate.mockResolvedValue('stop');
+    renderChat();
+
+    await act(async () => {
+      await mocks.baseChatProps!.sendMessage({}, 'buat aplikasi');
+    });
+
+    expect(mocks.templateGate.mock.calls).toEqual([['buat aplikasi']]);
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+    expect(mocks.selectStarterTemplate).not.toHaveBeenCalled();
+  });
+
+  it('sends the message into the project the gate has just created, without a public starter', async () => {
+    mocks.templateGate.mockImplementation(async () => {
+      currentProject.set(project);
+      return 'proceed';
+    });
+    renderChat();
+
+    await act(async () => {
+      await mocks.baseChatProps!.sendMessage({}, 'buat aplikasi');
+    });
+
+    expect(mocks.sendMessage).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(mocks.sendMessage.mock.calls[0][0])).toContain('buat aplikasi');
+    expect(mocks.selectStarterTemplate).not.toHaveBeenCalled();
+  });
+
+  it('does not ask the template gate in discuss mode', async () => {
+    renderChat();
+    act(() => mocks.baseChatProps!.setChatMode('discuss'));
+
+    await act(async () => {
+      await mocks.baseChatProps!.sendMessage({}, 'apa itu cuti?');
+    });
+
+    expect(mocks.templateGate).not.toHaveBeenCalled();
   });
 });

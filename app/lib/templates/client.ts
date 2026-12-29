@@ -228,7 +228,7 @@ async function start(
   return { refused };
 }
 
-export async function applyTemplate(input: ApplyInput): Promise<ApplyResult> {
+async function apply(input: ApplyInput): Promise<ApplyResult> {
   const run = { input, projectId: currentProject.get()?.id };
   last = run;
 
@@ -301,6 +301,23 @@ export async function applyTemplate(input: ApplyInput): Promise<ApplyResult> {
   }
 
   return failed(currentProject.get()?.id === id ? 'timeout' : 'left');
+}
+
+export async function applyTemplate(input: ApplyInput): Promise<ApplyResult> {
+  const result = await apply(input);
+  const open = currentProject.get();
+
+  // A failure before the POST, a timeout or a lost job leaves no failed view; the open project must still show it.
+  if (!result.ok && result.code !== 'left' && open) {
+    const shown = templateState.get()?.view;
+
+    if (shown?.state !== 'failed' || shown.failure?.code !== result.code) {
+      const { ok, ...failure } = result;
+      templateState.set({ projectId: open.id, view: { template: null, state: 'failed', failure, protectedPaths: [] } });
+    }
+  }
+
+  return result;
 }
 
 /** The last `applyTemplate` (or, after a reload, the kept failure) again, emptying the workspace of its own project. */
