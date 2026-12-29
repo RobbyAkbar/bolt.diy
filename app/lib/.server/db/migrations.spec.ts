@@ -213,3 +213,22 @@ describe('migration 6 (git)', () => {
     expect(await cols('git_hosts')).toContain('svc_last4');
   });
 });
+
+describe('migration 5 (templates)', () => {
+  it('runs on a database already at 7: templates table and projects.template_sha; a second run is a no-op', async () => {
+    const db = createTestD1();
+    await migrate(
+      db,
+      MIGRATIONS.filter((m) => m.version !== 5),
+    );
+    expect(await tables(db)).not.toContain('templates');
+
+    await migrate(createSameDb(db));
+    await migrate(createSameDb(db));
+    expect(await tables(db)).toContain('templates');
+    expect(await versions(db)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+
+    const cols = (await db.prepare('PRAGMA table_info(projects)').all<{ name: string }>()).results;
+    expect(cols.filter((c) => c.name === 'template_sha')).toHaveLength(1);
+  });
+});
