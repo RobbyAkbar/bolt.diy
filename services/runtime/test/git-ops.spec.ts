@@ -10,7 +10,7 @@ const ENSURE =
 const ENSURE_SECRETS =
   "sh -c mkdir -p .git/info && { grep -qxF '# rakit secrets' .git/info/exclude 2>/dev/null || cat >> .git/info/exclude; }";
 const NESTED = (path: string) =>
-  `Folder "${path}" punya repositori git sendiri, jadi isinya tidak bisa disimpan sebagai versi. Hapus folder .git di dalamnya, lalu simpan lagi.`;
+  `Folder "${path}" has a git repository of its own, so its contents cannot be saved as a version. Delete the .git folder inside it, then save again.`;
 
 type Reply = { code?: number; out?: string };
 
@@ -404,8 +404,8 @@ describe('runGit', () => {
     const { calls } = { calls: subs() };
     const msgs = (provider.exec.mock.calls as any[]).map((c) => c[1] as string[]).filter((a) => a.includes('commit'));
     expect(msgs.map((a) => a[a.indexOf('-m') + 1])).toEqual([
-      'Otomatis sebelum mengembalikan versi',
-      'Kembali ke versi aaaaaaa',
+      'Automatic save before restoring a version',
+      'Restore version aaaaaaa',
     ]);
     const idx = (p: string) => calls.findIndex((x) => x.startsWith(p));
     expect(idx('read-tree --reset -u ' + SHA)).toBeGreaterThan(idx('commit'));
@@ -526,7 +526,7 @@ describe('merge guard and busy', () => {
     const err = await runGit(provider, 'id', request).catch((e) => e);
     expect(err).toBeInstanceOf(GitStateError);
     expect(err.code).toBe('merging');
-    expect(err.message).toBe('Penggabungan belum selesai');
+    expect(err.message).toBe('The merge is not finished');
     expect(subs().some((x) => x.startsWith('add') || x.startsWith('commit') || x.startsWith('read-tree'))).toBe(false);
   });
 

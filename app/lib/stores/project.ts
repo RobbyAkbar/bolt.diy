@@ -100,7 +100,7 @@ async function beat(id: string) {
   if (open.held && !answer.held) {
     toast.warning(t('project.lease.takenOver', { name: answer.lease?.name ?? '' }));
 
-    // shortcut: pergantian pemegang memuat ulang halaman (terminal dan agen ikut berhenti); ganti dengan sambung-ulang langsung bila mengganggu.
+    // shortcut: a change of holder reloads the page (terminals and the agent stop too); reconnect in place if that gets in the way.
     page.reload();
   }
 }

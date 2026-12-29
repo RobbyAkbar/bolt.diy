@@ -86,7 +86,7 @@ export async function gitLock<T>(id: string, fn: () => Promise<T>, waitMs = 60_0
   if (!turn) {
     // The slot still waits for `prev`, then frees itself at once.
     void prev.then(() => release?.());
-    throw new GitStateError('busy', 'Git sedang dipakai proses lain');
+    throw new GitStateError('busy', 'Git is in use by another process');
   }
 
   try {
@@ -152,7 +152,7 @@ export const shaLine = (r: Run) => {
 
 const nestedRepo = (path: string | undefined) =>
   new GitRequestError(
-    `Folder "${(path ?? '').replace(CONTROL, '').slice(0, 100) || '.'}" punya repositori git sendiri, jadi isinya tidak bisa disimpan sebagai versi. Hapus folder .git di dalamnya, lalu simpan lagi.`,
+    `Folder "${(path ?? '').replace(CONTROL, '').slice(0, 100) || '.'}" has a git repository of its own, so its contents cannot be saved as a version. Delete the .git folder inside it, then save again.`,
   );
 
 const clean = (value: unknown, max: number, what: string, { strip = '' } = {}) => {
@@ -403,7 +403,7 @@ export async function runGit(
 
     // A process inside the sandbox is using git.
     if (r.code !== 0 && r.out.includes('index.lock')) {
-      throw new GitStateError('busy', 'Git sedang dipakai proses lain');
+      throw new GitStateError('busy', 'Git is in use by another process');
     }
 
     return r;
@@ -411,7 +411,7 @@ export async function runGit(
   const merging = async () => (await git(['rev-parse', '-q', '--verify', 'MERGE_HEAD'])).code === 0;
   const refuseMerging = async () => {
     if (await merging()) {
-      throw new GitStateError('merging', 'Penggabungan belum selesai');
+      throw new GitStateError('merging', 'The merge is not finished');
     }
   };
   const unmerged = async () =>
@@ -424,14 +424,14 @@ export async function runGit(
     const ref = `refs/remotes/origin/${base}`;
 
     if ((await git(['rev-parse', '-q', '--verify', ref])).code !== 0) {
-      throw new GitStateError('no-base', 'Branch induk belum diambil dari server');
+      throw new GitStateError('no-base', 'The base branch has not been fetched from the server');
     }
 
     return ref;
   };
   const refuseDirty = async (...extra: string[]) => {
     if ((await git(['status', '--porcelain', ...extra])).out !== '') {
-      throw new GitStateError('dirty', 'Ada perubahan yang belum disimpan');
+      throw new GitStateError('dirty', 'There are unsaved changes');
     }
   };
   const initialized = async () => (await git(['rev-parse', '--git-dir'])).code === 0;
@@ -608,7 +608,7 @@ export async function runGit(
       const sha = await resolve(request.sha);
 
       if ((await git(['status', '--porcelain'])).out !== '' && (await staged())) {
-        await commit('Otomatis sebelum mengembalikan versi', request.author);
+        await commit('Automatic save before restoring a version', request.author);
       }
 
       const same = (await git(['rev-parse', `${sha}^{tree}`])).out === (await git(['rev-parse', 'HEAD^{tree}'])).out;
@@ -620,7 +620,7 @@ export async function runGit(
           throw failed('read-tree', r);
         }
 
-        await commit(`Kembali ke versi ${sha.slice(0, 7)}`, request.author);
+        await commit(`Restore version ${sha.slice(0, 7)}`, request.author);
       }
 
       const head = await headOf();
@@ -634,7 +634,7 @@ export async function runGit(
 
     case 'branch': {
       if (!(await initialized())) {
-        throw new GitStateError('no-base', 'Branch induk belum diambil dari server');
+        throw new GitStateError('no-base', 'The base branch has not been fetched from the server');
       }
 
       await refuseMerging();
@@ -660,7 +660,7 @@ export async function runGit(
           const head = await headOf();
 
           if (!head || (await git(['merge-base', '--is-ancestor', head, start])).code !== 0) {
-            throw new GitStateError('dirty', 'Ada perubahan yang belum disimpan');
+            throw new GitStateError('dirty', 'There are unsaved changes');
           }
 
           start = head;
@@ -670,7 +670,7 @@ export async function runGit(
 
         // Untracked files the base has too: the folder held files of its own before the code came.
         if (r.code !== 0 && /would be overwritten by checkout/.test(r.out)) {
-          throw new GitStateError('not-empty', 'Ada berkas di workspace yang akan tertimpa kode dari Git. Hapus atau pindahkan dulu.');
+          throw new GitStateError('not-empty', 'Files in the workspace would be overwritten by the code from Git. Delete or move them first.');
         }
 
         if (r.code !== 0) {
@@ -688,7 +688,7 @@ export async function runGit(
       const ref = await baseRef(request.base);
       const r = await git([
         '-c', `user.name=${request.author.name}`, '-c', `user.email=${request.author.email}`,
-        'merge', '--no-edit', '-m', `Gabung ${request.base} terbaru`, ref,
+        'merge', '--no-edit', '-m', `Merge latest ${request.base}`, ref,
       ]);
 
       if (r.code === 0) {
@@ -714,7 +714,7 @@ export async function runGit(
 
     case 'merge-continue': {
       if (!(await merging())) {
-        fail('Tidak ada penggabungan yang sedang berjalan');
+        fail('No merge is in progress');
       }
 
       // Before anything is staged, so a refused continue keeps the conflict list.
@@ -754,7 +754,7 @@ export async function runGit(
 
     case 'merge-abort': {
       if (!(await merging())) {
-        fail('Tidak ada penggabungan yang sedang berjalan');
+        fail('No merge is in progress');
       }
 
       const r = await git(['merge', '--abort']);

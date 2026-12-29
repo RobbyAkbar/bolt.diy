@@ -516,9 +516,9 @@ describe('history scoped by project membership', () => {
     expect((await json(await call('vera', 'GET', '/api/history/catatan'))).id).toBe(anis.id);
   });
 
-  it('the first description names a project still called "Proyek baru"', async () => {
+  it('the first description names a project still called "New project"', async () => {
     const name = () => db.prepare('SELECT name, slug FROM projects WHERE id = ?').bind(projectId).first();
-    expect(await name()).toEqual({ name: 'Proyek baru', slug: 'proyek-baru' });
+    expect(await name()).toEqual({ name: 'New project', slug: 'new-project' });
     expect(
       (await call('ani', 'PUT', `/api/history/${chat.id}`, { description: 'Stok Gudang', baseRevision: 1 })).status,
     ).toBe(200);

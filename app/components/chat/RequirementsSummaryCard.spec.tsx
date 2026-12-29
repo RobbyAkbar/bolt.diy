@@ -15,18 +15,18 @@ const doc: Requirements = {
       title: 'Catat barang masuk',
       story: 'Sebagai admin, saya ingin mencatat barang masuk.',
       acceptance: ['Barang tersimpan'],
-      priority: 'wajib',
-      status: 'usulan',
-      origin: 'wawancara',
+      priority: 'must',
+      status: 'proposed',
+      origin: 'interview',
     },
     {
       id: 'K-2',
       title: 'Laporan stok',
       story: 'Sebagai pemilik, saya ingin melihat stok.',
       acceptance: [],
-      priority: 'sebaiknya',
-      status: 'usulan',
-      origin: 'wawancara',
+      priority: 'should',
+      status: 'proposed',
+      origin: 'interview',
     },
   ],
   data: [],
@@ -46,19 +46,19 @@ describe('RequirementsSummaryCard', () => {
     return {
       onBuild,
       onRevise,
-      build: screen.getByRole('button', { name: 'Bangun aplikasinya' }) as HTMLButtonElement,
-      revise: screen.getByRole('button', { name: 'Ubah dulu' }) as HTMLButtonElement,
+      build: screen.getByRole('button', { name: 'Build the app' }) as HTMLButtonElement,
+      revise: screen.getByRole('button', { name: 'Change first' }) as HTMLButtonElement,
     };
   };
 
   it('lists the item titles under the summary title', () => {
     setup();
-    expect(screen.getByText('Kebutuhan siap')).toBeTruthy();
+    expect(screen.getByText('Requirements ready')).toBeTruthy();
     expect(screen.getByText('Catat barang masuk')).toBeTruthy();
     expect(screen.getByText('Laporan stok')).toBeTruthy();
   });
 
-  it('Bangun aplikasinya calls onBuild once, even when clicked twice', () => {
+  it('Build the app calls onBuild once, even when clicked twice', () => {
     const { build, onBuild, onRevise } = setup();
     fireEvent.click(build);
     fireEvent.click(build);
@@ -66,7 +66,7 @@ describe('RequirementsSummaryCard', () => {
     expect(onRevise).not.toHaveBeenCalled();
   });
 
-  it('a build that could not start (broken requirements.json) leaves Bangun aplikasinya clickable again', async () => {
+  it('a build that could not start (broken requirements.json) leaves Build the app clickable again', async () => {
     const { build, onBuild } = setup(false, false);
     fireEvent.click(build);
     expect(build.disabled).toBe(true);
@@ -76,7 +76,7 @@ describe('RequirementsSummaryCard', () => {
     expect(onBuild).toHaveBeenCalledTimes(2);
   });
 
-  it('a build that started keeps Bangun aplikasinya disabled', async () => {
+  it('a build that started keeps Build the app disabled', async () => {
     const { build } = setup();
     fireEvent.click(build);
     await Promise.resolve();
@@ -84,7 +84,7 @@ describe('RequirementsSummaryCard', () => {
     expect(build.disabled).toBe(true);
   });
 
-  it('Ubah dulu calls onRevise', () => {
+  it('Change first calls onRevise', () => {
     const { revise, onBuild, onRevise } = setup();
     fireEvent.click(revise);
     expect(onRevise).toHaveBeenCalledTimes(1);
@@ -119,16 +119,16 @@ describe('RequirementsToolCard', () => {
 
   it('shows the card only for a saved call that finished the interview', () => {
     const { rerender } = render(<RequirementsToolCard tool={part(false, { saved: true })} />);
-    expect(screen.queryByText('Kebutuhan siap')).toBeNull();
+    expect(screen.queryByText('Requirements ready')).toBeNull();
 
     rerender(<RequirementsToolCard tool={part(true, { isError: true, error: 'x' })} />);
-    expect(screen.queryByText('Kebutuhan siap')).toBeNull();
+    expect(screen.queryByText('Requirements ready')).toBeNull();
 
     rerender(<RequirementsToolCard tool={part(true, { saved: true }, 'agent_plan')} />);
-    expect(screen.queryByText('Kebutuhan siap')).toBeNull();
+    expect(screen.queryByText('Requirements ready')).toBeNull();
 
     rerender(<RequirementsToolCard tool={part(true, { saved: true, items: 2, done: true })} />);
-    expect(screen.getByText('Kebutuhan siap')).toBeTruthy();
+    expect(screen.getByText('Requirements ready')).toBeTruthy();
   });
 
   it('runs the registered actions, and is read-only without the lease', () => {
@@ -136,22 +136,22 @@ describe('RequirementsToolCard', () => {
     requirementsCardActions.set(actions);
 
     render(<RequirementsToolCard tool={part(true, { saved: true })} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Ubah dulu' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Bangun aplikasinya' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Change first' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Build the app' }));
     expect(actions.revise).toHaveBeenCalledTimes(1);
     expect(actions.build).toHaveBeenCalledTimes(1);
 
     cleanup();
     currentProject.set({ id: 'p1', name: 'Gudang', role: 'viewer', held: false } as unknown as OpenProject);
     render(<RequirementsToolCard tool={part(true, { saved: true })} />);
-    expect((screen.getByRole('button', { name: 'Bangun aplikasinya' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Build the app' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 
 describe('requirementsToolLabel', () => {
   it('names the requirements_update call in plain words, not by its tool name', () => {
-    expect(requirementsToolLabel('input-available')).toBe('Mencatat kebutuhan');
-    expect(requirementsToolLabel('output-available')).toBe('Kebutuhan dicatat');
-    expect(requirementsToolLabel('output-error')).toBe('Kebutuhan tidak tersimpan');
+    expect(requirementsToolLabel('input-available')).toBe('Recording requirements');
+    expect(requirementsToolLabel('output-available')).toBe('Requirements recorded');
+    expect(requirementsToolLabel('output-error')).toBe('Requirements not saved');
   });
 });

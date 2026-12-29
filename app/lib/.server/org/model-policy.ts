@@ -27,15 +27,15 @@ export type ResolvedModel = ModelRef & { tier: Tier; contextWindow: number | nul
 
 export const POLICY_MESSAGES = {
   modelNotAllowed: (provider: string, model: string) =>
-    `Model "${model}" dari penyedia "${provider}" tidak diizinkan oleh kebijakan model perusahaan.`,
+    `Model "${model}" from provider "${provider}" is not allowed by the company model policy.`,
   noDefault: (taskClass: TaskClass) =>
-    `Model bawaan untuk "${taskClass}" belum diatur atau tidak aktif. Hubungi admin RakIT.`,
-  keyUnreadable: (provider: string) => `Kunci penyedia "${provider}" tidak dapat dibaca. Hubungi admin RakIT.`,
-  quotaExceeded: 'Kuota pemakaian AI Anda untuk bulan ini sudah habis. Hubungi admin RakIT untuk menambah kuota.',
-  noEgressNeedsOrg: 'Saklar "kode tidak keluar jaringan" hanya tersedia di mode org.',
-  webToolsOff: 'Pencarian web dimatikan oleh kebijakan perusahaan.',
-  startersHidden: 'Template publik dimatikan oleh admin RakIT.',
-  templatesOff: 'Template publik tidak tersedia: kode tidak keluar jaringan.',
+    `The default model for "${taskClass}" is not set or not enabled. Contact the RakIT admin.`,
+  keyUnreadable: (provider: string) => `The key of provider "${provider}" cannot be read. Contact the RakIT admin.`,
+  quotaExceeded: 'Your AI usage quota for this month is used up. Contact the RakIT admin to raise it.',
+  noEgressNeedsOrg: 'The "code stays inside the network" switch is only available in org mode.',
+  webToolsOff: 'Web search is turned off by company policy.',
+  startersHidden: 'Public templates are turned off by the RakIT admin.',
+  templatesOff: 'Public templates are not available: code stays inside the network.',
 };
 
 export async function getLlmPolicy(db: D1Database): Promise<LlmPolicy> {

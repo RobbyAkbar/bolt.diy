@@ -1,4 +1,7 @@
-export const UNTITLED = 'Proyek baru';
+export const UNTITLED = 'New project';
+
+/** The default name before the app was English only; projects still called this count as untitled. */
+export const LEGACY_UNTITLED = 'Proyek baru';
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 
@@ -21,7 +24,7 @@ export function slugify(name: string, fallback: string): string {
     .slice(0, 32)
     .replace(/-+$/g, '');
 
-  return slug.length < 3 ? `proyek-${fallback}` : slug;
+  return slug.length < 3 ? `project-${fallback}` : slug;
 }
 
 /** `base`, `base-2`, `base-3`, ... — first slug not yet taken in `projects`. */

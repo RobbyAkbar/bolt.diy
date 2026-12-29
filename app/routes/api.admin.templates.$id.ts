@@ -15,7 +15,7 @@ const patchSchema = z
 
 const syncSchema = z.object({ op: z.literal('sync') }).strict();
 
-const notFound = () => templateFail('Template tidak ditemukan.', 404, 'missing');
+const notFound = () => templateFail('Template not found.', 404, 'missing');
 
 export async function action(args: ActionFunctionArgs) {
   return withUser(args, { roles: ['admin'], methods: ['PATCH', 'POST', 'DELETE'] }, async (env) => {
@@ -31,7 +31,7 @@ export async function action(args: ActionFunctionArgs) {
       }
 
       if (res === 'in-use') {
-        return templateFail('Template sudah dipakai proyek. Sembunyikan saja.', 409, 'in-use');
+        return templateFail('The template is used by a project. Hide it instead.', 409, 'in-use');
       }
 
       await audit(env, args.request, {
@@ -48,7 +48,7 @@ export async function action(args: ActionFunctionArgs) {
 
     if (method === 'POST') {
       if (!syncSchema.safeParse(body).success) {
-        return templateFail('Operasi tidak dikenal.', 400);
+        return templateFail('Unknown operation.', 400);
       }
 
       try {
@@ -61,7 +61,7 @@ export async function action(args: ActionFunctionArgs) {
     const parsed = patchSchema.safeParse(body);
 
     if (!parsed.success) {
-      return templateFail('Data template tidak valid.', 400);
+      return templateFail('Invalid template data.', 400);
     }
 
     const template = await updateTemplate(env.db, id, parsed.data, env.userId);
@@ -71,7 +71,7 @@ export async function action(args: ActionFunctionArgs) {
     }
 
     if (template === 'not-synced') {
-      return templateFail('Sinkronkan template sebelum mengaktifkannya.', 409, 'not-synced');
+      return templateFail('Sync the template before activating it.', 409, 'not-synced');
     }
 
     await audit(env, args.request, {

@@ -188,7 +188,7 @@ describe('ReposPage', () => {
     expect(await screen.findByText(t('repos.add.error.no-branch', { branch: 'rilis' }))).toBeTruthy();
   });
 
-  it('explains a 409 not-onboarded answer to Aktifkan', async () => {
+  it('explains a 409 not-onboarded answer to Activate', async () => {
     stub({ hosts: [host()], repos: [repo()] }, () =>
       Response.json({ error: 'x', code: 'not-onboarded' }, { status: 409 }),
     );

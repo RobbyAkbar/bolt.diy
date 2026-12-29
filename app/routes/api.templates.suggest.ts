@@ -13,7 +13,7 @@ export async function action(args: ActionFunctionArgs) {
     const parsed = suggestSchema.safeParse(await readJson<unknown>(args.request));
 
     if (!parsed.success) {
-      return templateFail('Permintaan tidak valid.', 400);
+      return templateFail('Invalid request.', 400);
     }
 
     return Response.json(await suggestTemplate(env, args.context as UsageContext, args.request, parsed.data.text));

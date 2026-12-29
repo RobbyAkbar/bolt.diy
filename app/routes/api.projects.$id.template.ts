@@ -33,7 +33,7 @@ export async function action(args: ActionFunctionArgs) {
     const parsed = initSchema.safeParse(await readJson<unknown>(args.request));
 
     if (!parsed.success) {
-      return templateFail('Permintaan tidak valid.', 400);
+      return templateFail('Invalid request.', 400);
     }
 
     const refused = await requireWorkspaceLease(env);

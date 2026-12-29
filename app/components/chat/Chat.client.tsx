@@ -943,7 +943,7 @@ export const ChatImpl = memo(
         if (errorInfo.statusCode === 401 || errorInfo.message.toLowerCase().includes('api key')) {
           errorType = 'authentication';
           title = 'Authentication Error';
-        } else if (/quota|kuota/i.test(errorInfo.message)) {
+        } else if (/quota/i.test(errorInfo.message)) {
           errorType = 'quota';
           title = 'Quota Exceeded';
         } else if (errorInfo.statusCode === 429 || errorInfo.message.toLowerCase().includes('rate limit')) {

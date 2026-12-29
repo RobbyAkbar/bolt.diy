@@ -438,9 +438,9 @@ const item = (id: string, status: Requirements['items'][number]['status']): Requ
   title: `Item ${id}`,
   story: 'As a user I want it.',
   acceptance: ['It works'],
-  priority: 'wajib',
+  priority: 'must',
   status,
-  origin: 'wawancara',
+  origin: 'interview',
 });
 const doc = (...items: Requirements['items']): Requirements => ({
   version: 1,
@@ -453,7 +453,7 @@ const doc = (...items: Requirements['items']): Requirements => ({
   openQuestions: [],
 });
 
-const requirements = doc(item('K-1', 'disepakati'), item('K-2', 'usulan'), item('K-3', 'dibangun'));
+const requirements = doc(item('K-1', 'agreed'), item('K-2', 'proposed'), item('K-3', 'built'));
 
 describe('agent plans that reference requirements', () => {
   const plan$ = (loop: ReturnType<typeof createAgentLoopTools>, input: Record<string, unknown>) =>
@@ -487,7 +487,7 @@ describe('agent plans that reference requirements', () => {
   });
 
   it('keeps the old behaviour without a document or without agreed items', async () => {
-    for (const reqs of [undefined, doc(item('K-2', 'usulan'), item('K-3', 'dibangun'))]) {
+    for (const reqs of [undefined, doc(item('K-2', 'proposed'), item('K-3', 'built'))]) {
       const loop = createAgentLoopTools([user], true, true, undefined, reqs);
       expect(await plan$(loop, {})).toMatchObject({ plan: { goal: plan.goal } });
     }

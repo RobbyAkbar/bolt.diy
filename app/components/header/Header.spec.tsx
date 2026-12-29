@@ -27,7 +27,7 @@ describe('Header', () => {
   it('shows the no-egress badge only when the policy says so', async () => {
     llmPolicyStore.set({ ...org, noEgress: true });
     render(<Header />);
-    expect((await screen.findByRole('status')).textContent).toBe('Kode tidak keluar jaringan');
+    expect((await screen.findByRole('status')).textContent).toBe('Code stays inside the network');
 
     act(() => llmPolicyStore.set(org));
     expect(screen.queryByRole('status')).toBeNull();

@@ -4,7 +4,7 @@ import { EgressPage } from '~/components/admin/network/EgressPage';
 import { requireAdminPage } from '~/lib/.server/org/auth';
 import type { UsageContext } from '~/lib/.server/usage/identity';
 
-export const meta: MetaFunction = () => [{ title: 'Jaringan | RakIT' }];
+export const meta: MetaFunction = () => [{ title: 'Network | RakIT' }];
 
 export async function loader({ request, context }: LoaderFunctionArgs) {
   await requireAdminPage(request, context as unknown as UsageContext);

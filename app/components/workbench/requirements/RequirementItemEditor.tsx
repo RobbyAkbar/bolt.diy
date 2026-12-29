@@ -3,8 +3,8 @@ import { Select } from '~/components/ui/Select';
 import type { RequirementItem } from '~/lib/common/requirements';
 import { t } from '~/lib/i18n';
 
-export const STATUSES = ['usulan', 'disepakati', 'dibangun', 'diterima'] as const;
-export const PRIORITIES = ['wajib', 'sebaiknya', 'nanti'] as const;
+export const STATUSES = ['proposed', 'agreed', 'built', 'accepted'] as const;
+export const PRIORITIES = ['must', 'should', 'later'] as const;
 
 const FIELD =
   'w-full rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-2 py-1 text-sm text-bolt-elements-textPrimary';

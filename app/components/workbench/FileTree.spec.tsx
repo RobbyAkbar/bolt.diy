@@ -37,7 +37,9 @@ describe('FileTree on a protected path', () => {
     fireEvent.change(input, { target: { value: 'new.sh' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(expect.stringContaining('dikelola tim IT')));
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(expect.stringContaining('managed by the IT team')),
+    );
     expect(mocks.toastError).toHaveBeenCalledWith(expect.stringContaining('eng/new.sh'));
     expect(screen.queryByPlaceholderText('Enter file name...')).toBeNull();
   });

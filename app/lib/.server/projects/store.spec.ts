@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { UNTITLED } from './ids';
+import { LEGACY_UNTITLED, UNTITLED } from './ids';
 import {
   adoptProjectName,
   createProject,
@@ -104,6 +104,10 @@ describe('project store', () => {
     expect(await getProject(db, p.id)).toMatchObject({ name: 'Stok', slug: 'stok' });
     await adoptProjectName(db, p.id, 'Lain');
     expect(await getProject(db, p.id)).toMatchObject({ name: 'Stok', slug: 'stok' });
+
+    const legacy = await createProject(db, { name: LEGACY_UNTITLED, ownerId: ani.userId });
+    await adoptProjectName(db, legacy.id, 'Kas');
+    expect(await getProject(db, legacy.id)).toMatchObject({ name: 'Kas', slug: 'kas' });
 
     const archived = await updateProject(db, p.id, { archived: true });
     expect(archived?.archivedAt).not.toBeNull();

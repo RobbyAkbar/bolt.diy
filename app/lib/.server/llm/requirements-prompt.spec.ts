@@ -12,9 +12,9 @@ const doc = (title = 'Catat stok'): Requirements => ({
       title,
       story: 'Staf mencatat stok masuk.',
       acceptance: ['Stok bertambah'],
-      priority: 'wajib',
-      status: 'disepakati',
-      origin: 'wawancara',
+      priority: 'must',
+      status: 'agreed',
+      origin: 'interview',
     },
   ],
   data: [],
@@ -30,7 +30,7 @@ describe('buildRequirementsPrompt', () => {
     const p = buildRequirementsPrompt(doc(), false);
     expect(p.startsWith('<project_requirements>\n')).toBe(true);
     expect(p.endsWith('</project_requirements>')).toBe(true);
-    expect(p).toContain('Plan and build against items with status "disepakati"; reference their ids in agent_plan.');
+    expect(p).toContain('Plan and build against items with status "agreed"; reference their ids in agent_plan.');
     expect(p).toContain(JSON.stringify(doc()));
     expect(p).not.toContain('edited these requirements');
   });

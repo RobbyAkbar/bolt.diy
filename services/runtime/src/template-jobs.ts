@@ -24,13 +24,13 @@ function failure(error: unknown): TemplateJob {
   }
 
   if (error instanceof GitStateError && error.code === 'busy') {
-    return { state: 'failed', code: 'failed', error: 'Git sedang dipakai proses lain' };
+    return { state: 'failed', code: 'failed', error: 'Git is in use by another process' };
   }
 
   // The code only: the raw text of an unexpected error may carry the auth header.
   console.warn(`[template] init failed: ${(error as { code?: unknown } | null)?.code ?? 'error'}`);
 
-  return { state: 'failed', code: 'failed', error: 'Penyiapan template gagal.' };
+  return { state: 'failed', code: 'failed', error: 'Template setup failed.' };
 }
 
 /** One template init per sandbox, run in the background: it can take minutes, so the app polls `status`. */

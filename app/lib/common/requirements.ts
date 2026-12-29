@@ -11,9 +11,9 @@ const itemSchema = z.object({
   title: z.string().max(120),
   story: z.string().max(600),
   acceptance: z.array(z.string().max(300)).max(10),
-  priority: z.enum(['wajib', 'sebaiknya', 'nanti']),
-  status: z.enum(['usulan', 'disepakati', 'dibangun', 'diterima']),
-  origin: z.enum(['wawancara', 'masukan', 'review']),
+  priority: z.enum(['must', 'should', 'later']),
+  status: z.enum(['proposed', 'agreed', 'built', 'accepted']),
+  origin: z.enum(['interview', 'feedback', 'review']),
 });
 
 export const requirementsSchema = z
@@ -33,11 +33,28 @@ export type Requirements = z.infer<typeof requirementsSchema>;
 export type RequirementItem = Requirements['items'][number];
 export type RequirementStatus = RequirementItem['status'];
 
+/** Files written before the app was English only hold these values. */
+const LEGACY_VALUES: Record<string, string> = {
+  wajib: 'must',
+  sebaiknya: 'should',
+  nanti: 'later',
+  usulan: 'proposed',
+  disepakati: 'agreed',
+  dibangun: 'built',
+  diterima: 'accepted',
+  wawancara: 'interview',
+  masukan: 'feedback',
+};
+
 export function parseRequirements(text: string): { ok: true; doc: Requirements } | { ok: false; error: string } {
   let json: unknown;
 
   try {
-    json = JSON.parse(text);
+    json = JSON.parse(text, (key, value) =>
+      ['priority', 'status', 'origin'].includes(key) && Object.hasOwn(LEGACY_VALUES, value)
+        ? LEGACY_VALUES[value]
+        : value,
+    );
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'invalid JSON' };
   }
@@ -59,7 +76,7 @@ const ALL_FIELDS: (keyof RequirementItem)[] = [...CONTENT, 'id', 'priority', 'st
 
 /*
  * A status vouches for content: built or accepted items stay exactly as stored, and an agreed item whose
- * content the model changes goes back to usulan. Only the model's own unagreed items may be dropped by it.
+ * content the model changes goes back to proposed. Only the model's own unagreed items may be dropped by it.
  */
 export function mergeModelUpdate(current: Requirements | null, proposed: Requirements): Requirements {
   const old = new Map((current?.items ?? []).map((i) => [i.id, i]));
@@ -69,19 +86,19 @@ export function mergeModelUpdate(current: Requirements | null, proposed: Require
     const was = old.get(i.id);
 
     if (!was) {
-      return { ...i, status: 'usulan' };
+      return { ...i, status: 'proposed' };
     }
 
-    if (was.status === 'dibangun' || was.status === 'diterima') {
+    if (was.status === 'built' || was.status === 'accepted') {
       return was;
     }
 
-    const reagree = was.status === 'disepakati' && !sameFields(was, i, CONTENT);
+    const reagree = was.status === 'agreed' && !sameFields(was, i, CONTENT);
 
-    return { ...i, status: reagree ? 'usulan' : was.status, origin: was.origin };
+    return { ...i, status: reagree ? 'proposed' : was.status, origin: was.origin };
   });
   const kept = (current?.items ?? []).filter(
-    (i) => !proposedIds.has(i.id) && (i.status !== 'usulan' || i.origin !== 'wawancara'),
+    (i) => !proposedIds.has(i.id) && (i.status !== 'proposed' || i.origin !== 'interview'),
   );
 
   return { ...proposed, items: [...fromModel, ...kept] };
@@ -92,7 +109,7 @@ export function lockedItemsKept(current: Requirements | null, proposed: Requirem
   const sent = new Map(proposed.items.map((i) => [i.id, i]));
 
   return (current?.items ?? [])
-    .filter((was) => ['dibangun', 'diterima'].includes(was.status) && !sameFields(was, sent.get(was.id), ALL_FIELDS))
+    .filter((was) => ['built', 'accepted'].includes(was.status) && !sameFields(was, sent.get(was.id), ALL_FIELDS))
     .map((was) => was.id);
 }
 
@@ -112,9 +129,9 @@ function mapStatus(doc: Requirements, from: RequirementStatus, to: RequirementSt
   return { doc: { ...doc, items }, changed };
 }
 
-export const agreeAll = (doc: Requirements): Requirements => mapStatus(doc, 'usulan', 'disepakati').doc;
+export const agreeAll = (doc: Requirements): Requirements => mapStatus(doc, 'proposed', 'agreed').doc;
 
-export const markBuilt = (doc: Requirements, ids: string[]) => mapStatus(doc, 'disepakati', 'dibangun', ids);
+export const markBuilt = (doc: Requirements, ids: string[]) => mapStatus(doc, 'agreed', 'built', ids);
 
 export function checkHumanEdit(
   before: Requirements,
@@ -126,14 +143,14 @@ export function checkHumanEdit(
   }
 
   const was = new Map(before.items.map((i) => [i.id, i.status]));
-  const accepted = after.items.some((i) => i.status === 'diterima' && was.get(i.id) !== 'diterima');
+  const accepted = after.items.some((i) => i.status === 'accepted' && was.get(i.id) !== 'accepted');
 
   if (accepted) {
     return 'requirements.error.acceptOwnerOnly';
   }
 
   const now = new Map(after.items.map((i) => [i.id, i]));
-  const touched = before.items.some((i) => i.status === 'diterima' && !sameFields(i, now.get(i.id), ALL_FIELDS));
+  const touched = before.items.some((i) => i.status === 'accepted' && !sameFields(i, now.get(i.id), ALL_FIELDS));
 
   return touched ? 'requirements.error.acceptedOwnerOnly' : null;
 }

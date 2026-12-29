@@ -22,7 +22,7 @@ const BLANK = {
 
 const AUDIENCES = ['developer', 'business', 'all'] as const;
 
-// Built per render: t() follows the language chosen at that moment.
+// Built per render.
 const audienceOptions = () =>
   AUDIENCES.map((audience) => ({ value: audience, label: t(`admin.templates.audience.${audience}`) }));
 

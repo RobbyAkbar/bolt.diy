@@ -32,7 +32,7 @@ function relativeToProject(filePath: string): string | null {
 /**
  * The refusal text, or null. Null unless the signed-in user's role is `business`, this browser holds the lease, and the
  * path (absolute or project-relative; `directory` for a folder) is protected.
- * shortcut: perintah shell (rm, sed) tidak dicegah di sini; gate protected-paths (S9) menandainya.
+ * shortcut: shell commands (rm, sed) are not stopped here; the protected-paths gate (S9) flags them.
  */
 export function protectedBlock(filePath: string, directory = false): string | null {
   if (sessionStore.get().me?.role !== 'business' || !holdsLease()) {

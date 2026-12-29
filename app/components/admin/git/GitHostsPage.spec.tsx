@@ -93,7 +93,7 @@ describe('GitHostsPage', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('editing: the cancel button says Batal; the keep hint only when the stored token is readable', async () => {
+  it('editing: the cancel button says Cancel; the keep hint only when the stored token is readable', async () => {
     stub([host, { ...host, id: 'h2', name: 'Broken', tokenUnreadable: true }]);
     render(<GitHostsPage />);
 

@@ -80,7 +80,7 @@ describe('ids', () => {
 
   it('slugify: lowercase, hyphens, 3-32 chars, fallback when too short', () => {
     expect(slugify('Todo App!! (v2)', 'x')).toBe('todo-app-v2');
-    expect(slugify('é', 'c2')).toBe('proyek-c2');
+    expect(slugify('é', 'c2')).toBe('project-c2');
     expect(slugify('a'.repeat(50), 'x')).toHaveLength(32);
   });
 });
@@ -100,7 +100,7 @@ describe('migrateProjects', () => {
       lease_user_id: null,
       archived_at: null,
     });
-    expect(await project('c2')).toMatchObject({ name: 'Proyek baru', slug: 'proyek-c2', blob_prefix: 'u/u1/c2' });
+    expect(await project('c2')).toMatchObject({ name: 'New project', slug: 'project-c2', blob_prefix: 'u/u1/c2' });
     expect((await project('c2')).sandbox_id).toMatch(/^[0-9a-f]{16}$/);
     expect(await rows('SELECT project_id, user_id, role FROM project_members ORDER BY project_id')).toEqual([
       { project_id: 'c1', user_id: 'u1', role: 'owner' },

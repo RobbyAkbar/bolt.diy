@@ -47,43 +47,43 @@ describe('WorkspaceRibbon', () => {
     currentProject.set({ ...P, role: 'editor', lease: BUDI });
 
     const view = render(<WorkspaceRibbon />);
-    expect(screen.getByRole('status')).toHaveTextContent('Hanya-baca — sedang dikerjakan Budi.');
-    expect(screen.queryByRole('button', { name: 'Ambil alih' })).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('Read-only — Budi is working here.');
+    expect(screen.queryByRole('button', { name: 'Take over' })).toBeNull();
 
     currentProject.set({ ...P, role: 'reviewer', lease: BUDI });
     view.rerender(<WorkspaceRibbon />);
-    await userEvent.click(screen.getByRole('button', { name: 'Ambil alih' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Take over' }));
 
     const dialog = screen.getByRole('dialog');
-    expect(dialog).toHaveTextContent('Ambil alih dari Budi? Pekerjaan Budi yang sedang berjalan akan berhenti.');
+    expect(dialog).toHaveTextContent('Take over from Budi? Their running work will stop.');
     expect(mocks.takeOver).not.toHaveBeenCalled();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Ambil alih' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Take over' }));
     expect(mocks.takeOver).toHaveBeenCalledTimes(1);
 
     currentProject.set({ ...P, role: 'owner', lease: BUDI });
     view.rerender(<WorkspaceRibbon />);
-    expect(screen.getByRole('button', { name: 'Ambil alih' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Take over' })).toBeInTheDocument();
   });
 
   it('cancelling the confirmation does not take over', async () => {
     currentProject.set({ ...P, role: 'owner', lease: BUDI });
     render(<WorkspaceRibbon />);
-    await userEvent.click(screen.getByRole('button', { name: 'Ambil alih' }));
-    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Batal' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Take over' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     expect(mocks.takeOver).not.toHaveBeenCalled();
   });
 
-  it('free workspace: "Mulai mengedit" calls startEditing; a viewer has no button', async () => {
+  it('free workspace: "Start editing" calls startEditing; a viewer has no button', async () => {
     currentProject.set({ ...P, role: 'editor' });
 
     const view = render(<WorkspaceRibbon />);
-    expect(screen.getByRole('status')).toHaveTextContent('Hanya-baca — belum ada yang mengerjakan.');
-    await userEvent.click(screen.getByRole('button', { name: 'Mulai mengedit' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Read-only — nobody is working here.');
+    await userEvent.click(screen.getByRole('button', { name: 'Start editing' }));
     expect(mocks.startEditing).toHaveBeenCalledTimes(1);
 
     currentProject.set({ ...P, role: 'viewer' });
     view.rerender(<WorkspaceRibbon />);
-    expect(screen.getByRole('status')).toHaveTextContent('Hanya-baca — peran Anda di proyek ini pelihat.');
+    expect(screen.getByRole('status')).toHaveTextContent('Read-only — you are a viewer in this project.');
     expect(screen.queryByRole('button')).toBeNull();
   });
 });

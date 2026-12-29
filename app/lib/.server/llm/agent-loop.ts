@@ -48,19 +48,19 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
         'Record a concise task plan and observable completion criteria before editing. Each criterion has an id and a description. Use unique, stable IDs. Require a preview for a web app, and preserve the existing project on follow-up requests.',
       inputSchema: agentPlanSchema,
       execute: async (plan) => {
-        const agreed = requirements?.items.filter((item) => item.status === 'disepakati').map((item) => item.id) ?? [];
+        const agreed = requirements?.items.filter((item) => item.status === 'agreed').map((item) => item.id) ?? [];
 
         if (agreed.length > 0) {
           if (!plan.requirements?.length) {
             return {
               isError: true,
-              error: `Reference at least one agreed requirement id (status "disepakati") in requirements: ${agreed.join(', ')}`,
+              error: `Reference at least one agreed requirement id (status "agreed") in requirements: ${agreed.join(', ')}`,
             };
           }
 
           // A built item may be referenced again (a follow-up change); proposed or unknown ids may not.
           const usable = new Set(
-            requirements!.items.filter((item) => ['disepakati', 'dibangun'].includes(item.status)).map((i) => i.id),
+            requirements!.items.filter((item) => ['agreed', 'built'].includes(item.status)).map((i) => i.id),
           );
 
           const bad = plan.requirements.find((id) => !usable.has(id));

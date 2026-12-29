@@ -4,7 +4,7 @@ import { ReposPage } from '~/components/repos/ReposPage';
 import { requireRole } from '~/lib/.server/org/auth';
 import type { UsageContext } from '~/lib/.server/usage/identity';
 
-export const meta: MetaFunction = () => [{ title: 'Repo | RakIT' }];
+export const meta: MetaFunction = () => [{ title: 'Repos | RakIT' }];
 
 export async function loader({ request, context }: LoaderFunctionArgs) {
   const env = await requireRole(request, context as unknown as UsageContext, 'admin', 'developer');

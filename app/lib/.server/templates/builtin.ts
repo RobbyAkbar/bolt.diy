@@ -11,14 +11,14 @@ export const BUILTIN_TEMPLATES: {
 }[] = [
   {
     slug: 'dotnet-react',
-    name: 'Aplikasi internal .NET + React',
-    description: 'Backend .NET 10 (Clean Architecture) dari Microo-Template',
+    name: 'Internal .NET + React app',
+    description: 'Backend .NET 10 (Clean Architecture) from Microo-Template',
     stackTags: ['dotnet', 'react'],
     manifest: {
       version: 1,
-      name: 'Aplikasi internal .NET + React',
-      whenToUse: 'Aplikasi internal dengan form, tabel, persetujuan, dan laporan',
-      variables: [{ key: 'APP_NAME', label: 'Nama aplikasi', pattern: '^[A-Z][A-Za-z0-9]*(\\.[A-Z][A-Za-z0-9]*)*$' }],
+      name: 'Internal .NET + React app',
+      whenToUse: 'Internal apps with forms, tables, approvals and reports',
+      variables: [{ key: 'APP_NAME', label: 'App name', pattern: '^[A-Z][A-Za-z0-9]*(\\.[A-Z][A-Za-z0-9]*)*$' }],
       variableFiles: [],
       generator: { command: 'dotnet new microo-api -n {{APP_NAME}} -o . --rakit', requires: ['dotnet'] },
       setup: ['dotnet restore'],

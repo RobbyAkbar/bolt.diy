@@ -34,9 +34,9 @@ const requirements = JSON.stringify({
     title,
     story: 's',
     acceptance: [],
-    priority: 'wajib',
-    status: 'usulan',
-    origin: 'wawancara',
+    priority: 'must',
+    status: 'proposed',
+    origin: 'interview',
   })),
   data: [],
   screens: [],
@@ -100,7 +100,7 @@ describe('templateGate', () => {
 
     const text = mocks.suggestTemplate.mock.calls[0][0];
     expect(text).toContain('bangun');
-    expect(text).toContain('Kebutuhan:');
+    expect(text).toContain('Requirements:');
     expect(text).toContain('Ajukan cuti');
     expect(text).toContain('Setujui cuti');
 
@@ -139,7 +139,7 @@ describe('templateGate', () => {
     expect(templateAsk.get()).toBeNull();
   });
 
-  it('stops on Batal', async () => {
+  it('stops on Cancel', async () => {
     const gate = templateGate('buat');
     await asked();
     templateAsk.get()!.resolve(null);

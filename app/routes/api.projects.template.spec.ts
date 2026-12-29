@@ -119,7 +119,7 @@ describe('/api/projects/:id/template', () => {
       { op: 'init', templateId, projectName: 'x'.repeat(81) },
       { op: 'init', templateId, projectName: '  ' },
     ]) {
-      expect(await answer('ani', 'POST', body)).toEqual([400, { error: 'Permintaan tidak valid.' }]);
+      expect(await answer('ani', 'POST', body)).toEqual([400, { error: 'Invalid request.' }]);
     }
 
     expect(runtime).not.toHaveBeenCalled();

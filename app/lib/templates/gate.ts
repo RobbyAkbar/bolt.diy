@@ -45,7 +45,7 @@ function needsTemplate(): boolean {
 
 function suggestionText(messageText: string): string {
   const { doc } = readRequirements(workbenchStore.files.get());
-  const titles = doc ? ['', 'Kebutuhan:', ...doc.items.map((item) => item.title)] : [];
+  const titles = doc ? ['', 'Requirements:', ...doc.items.map((item) => item.title)] : [];
 
   return [messageText, ...titles].join('\n').slice(0, TEXT_CHARS);
 }

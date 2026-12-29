@@ -24,20 +24,20 @@ export class TemplateError extends Error {
   }
 }
 
-const noToken = () => new TemplateError(409, 'no-token', 'Token layanan host Git tidak ada atau ditolak.');
+const noToken = () => new TemplateError(409, 'no-token', 'The Git host service token is missing or was rejected.');
 
 async function readFromHost(token: string, host: GitHost, template: Template) {
   const client = hostClient(host, token);
   const repoPath = template.repoPath!;
 
   if (!(await client.getRepo(repoPath))) {
-    throw new TemplateError(404, 'no-repo', 'Repositori tidak ditemukan di host Git.');
+    throw new TemplateError(404, 'no-repo', 'Repository not found on the Git host.');
   }
 
   const sha = await client.resolveRef(repoPath, template.ref!);
 
   if (!sha) {
-    throw new TemplateError(400, 'no-ref', 'Ref tidak ditemukan di repositori.');
+    throw new TemplateError(400, 'no-ref', 'Ref not found in the repository.');
   }
 
   const file = template.subdir ? `${template.subdir}/${MANIFEST_PATH}` : MANIFEST_PATH;
@@ -50,7 +50,7 @@ async function readFromHost(token: string, host: GitHost, template: Template) {
   const parsed = parseTemplateManifest(text);
 
   if (!parsed.ok) {
-    throw new TemplateError(400, 'bad-manifest', 'Manifest template tidak valid.', { detail: parsed.error });
+    throw new TemplateError(400, 'bad-manifest', 'Invalid template manifest.', { detail: parsed.error });
   }
 
   return { manifest: parsed.manifest, sha };
@@ -60,7 +60,7 @@ export async function syncTemplate(env: OrgEnv, context: UsageContext, id: strin
   const template = await getTemplate(env.db, id);
 
   if (!template) {
-    throw new TemplateError(404, 'missing', 'Template tidak ditemukan.');
+    throw new TemplateError(404, 'missing', 'Template not found.');
   }
 
   let read;
@@ -69,7 +69,7 @@ export async function syncTemplate(env: OrgEnv, context: UsageContext, id: strin
     const builtin = BUILTIN_TEMPLATES.find((b) => b.slug === template.slug);
 
     if (!builtin) {
-      throw new TemplateError(404, 'no-builtin', 'Template bawaan ini tidak lagi disertakan.');
+      throw new TemplateError(404, 'no-builtin', 'This built-in template is no longer included.');
     }
 
     read = { manifest: builtin.manifest, sha: BUILTIN_SHA };
@@ -77,13 +77,13 @@ export async function syncTemplate(env: OrgEnv, context: UsageContext, id: strin
     const mk = await loadMasterKey(context);
 
     if (!mk) {
-      throw new TemplateError(503, 'no-key', 'SECRETS_ENCRYPTION_KEY belum diatur.');
+      throw new TemplateError(503, 'no-key', 'SECRETS_ENCRYPTION_KEY is not set.');
     }
 
     const host = await getGitHost(env.db, template.gitHostId, mk);
 
     if (!host) {
-      throw new TemplateError(409, 'no-host', 'Host Git template ini sudah dihapus.');
+      throw new TemplateError(409, 'no-host', "This template's Git host has been deleted.");
     }
 
     const auth = await resolveGitAuth(env, context, host, 'read');
@@ -116,7 +116,7 @@ export async function syncTemplate(env: OrgEnv, context: UsageContext, id: strin
   );
 
   if (!saved) {
-    throw new TemplateError(409, 'changed', 'Template berubah saat disinkronkan. Sinkronkan lagi.');
+    throw new TemplateError(409, 'changed', 'The template changed while syncing. Sync it again.');
   }
 
   await audit(env, null, {
@@ -134,7 +134,7 @@ export async function installBuiltin(env: OrgEnv, slug: string): Promise<Templat
   const builtin = BUILTIN_TEMPLATES.find((b) => b.slug === slug);
 
   if (!builtin) {
-    throw new TemplateError(404, 'no-builtin', 'Template bawaan tidak dikenal.');
+    throw new TemplateError(404, 'no-builtin', 'Unknown built-in template.');
   }
 
   const created = await createTemplate(
@@ -155,7 +155,7 @@ export async function installBuiltin(env: OrgEnv, slug: string): Promise<Templat
   );
 
   if (created === 'duplicate') {
-    throw new TemplateError(409, 'duplicate', 'Template dengan slug ini sudah ada.');
+    throw new TemplateError(409, 'duplicate', 'A template with this slug already exists.');
   }
 
   // A built-in sync reads no request context.

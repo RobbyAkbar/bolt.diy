@@ -19,10 +19,10 @@ import { workbenchStore } from '~/lib/stores/workbench';
 import { classNames } from '~/utils/classNames';
 
 const STATUS_COLOR: Record<RequirementItem['status'], string> = {
-  usulan: 'bg-gray-500/20 text-gray-400',
-  disepakati: 'bg-blue-500/20 text-blue-400',
-  dibangun: 'bg-yellow-500/20 text-yellow-400',
-  diterima: 'bg-green-500/20 text-green-400',
+  proposed: 'bg-gray-500/20 text-gray-400',
+  agreed: 'bg-blue-500/20 text-blue-400',
+  built: 'bg-yellow-500/20 text-yellow-400',
+  accepted: 'bg-green-500/20 text-green-400',
 };
 
 const nextId = (items: RequirementItem[]) => `K-${Math.max(0, ...items.map((i) => Number(i.id.slice(2)))) + 1}`;
@@ -32,9 +32,9 @@ const NEW_ITEM = (items: RequirementItem[]): RequirementItem => ({
   title: '',
   story: '',
   acceptance: [],
-  priority: 'sebaiknya',
-  status: 'usulan',
-  origin: 'masukan',
+  priority: 'should',
+  status: 'proposed',
+  origin: 'feedback',
 });
 
 /** Same rule as chat: a viewer, or a project without the lease, only reads. Read live, not from render. */

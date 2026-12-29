@@ -6,7 +6,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('OpenRouter model catalog', () => {
   it('uses exact prices for free models and excludes models without text output', async () => {
     const entry = {
-      name: 'Model',
+      name: 'Models',
       context_length: 262144,
       architecture: { output_modalities: ['text'] },
     };

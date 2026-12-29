@@ -81,7 +81,7 @@ describe('ActionRunner protected paths', () => {
 
       expect(runner.actions.get()['action-3']).toMatchObject({ status: 'failed' });
       expect(webcontainer.fs.writeFile).not.toHaveBeenCalled();
-      expect(log.mock.calls.flat().join(' ')).toContain('dikelola tim IT');
+      expect(log.mock.calls.flat().join(' ')).toContain('managed by the IT team');
     } finally {
       log.mockRestore();
       currentProject.set(undefined);

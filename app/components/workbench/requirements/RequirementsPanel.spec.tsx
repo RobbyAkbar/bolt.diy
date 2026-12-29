@@ -42,18 +42,18 @@ const doc: Requirements = {
       title: 'Catat barang masuk',
       story: 'Sebagai admin, saya ingin mencatat barang masuk.',
       acceptance: ['Barang tersimpan'],
-      priority: 'wajib',
-      status: 'usulan',
-      origin: 'wawancara',
+      priority: 'must',
+      status: 'proposed',
+      origin: 'interview',
     },
     {
       id: 'K-2',
       title: 'Laporan stok',
       story: 'Sebagai pemilik, saya ingin melihat stok.',
       acceptance: [],
-      priority: 'sebaiknya',
-      status: 'dibangun',
-      origin: 'wawancara',
+      priority: 'should',
+      status: 'built',
+      origin: 'interview',
     },
   ],
   data: [{ entity: 'Barang', fields: ['nama', 'jumlah'] }],
@@ -91,8 +91,8 @@ describe('RequirementsPanel', () => {
     expect(screen.getByText('Aplikasi gudang')).toBeTruthy();
     expect(screen.getByText('K-1')).toBeTruthy();
     expect(screen.getByText('Catat barang masuk')).toBeTruthy();
-    expect(screen.getByText('usulan')).toBeTruthy();
-    expect(screen.getByText('dibangun')).toBeTruthy();
+    expect(screen.getByText('proposed')).toBeTruthy();
+    expect(screen.getByText('built')).toBeTruthy();
     expect(screen.getByText('Barang')).toBeTruthy();
     expect(screen.getByText('nama, jumlah')).toBeTruthy();
     expect(screen.getByText('Beranda')).toBeTruthy();
@@ -104,17 +104,17 @@ describe('RequirementsPanel', () => {
     seed(null);
     render(<RequirementsPanel />);
 
-    expect(screen.getByText(/Pilih mode Wawancara/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Tambah butir' })).toBeNull();
+    expect(screen.getByText(/Choose Interview mode/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Add item' })).toBeNull();
   });
 
   it('shows the invalid message and no edit button for a broken file', () => {
     seed('{ not json');
     render(<RequirementsPanel />);
 
-    expect(screen.getByText(/rusak/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Tambah butir' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Ubah' })).toBeNull();
+    expect(screen.getByText(/is invalid/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Add item' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
   });
 
   it('is read-only without the lease in a shared project', () => {
@@ -122,24 +122,24 @@ describe('RequirementsPanel', () => {
     render(<RequirementsPanel />);
 
     expect(screen.getByText('Catat barang masuk')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Tambah butir' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Ubah' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add item' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
   });
 
   it('is read-only for a viewer', () => {
     project('viewer', true);
     render(<RequirementsPanel />);
 
-    expect(screen.queryByRole('button', { name: 'Tambah butir' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add item' })).toBeNull();
   });
 
-  it('adds an item as K-3, origin masukan, status usulan, and flags the edit', async () => {
+  it('adds an item as K-3, origin feedback, status proposed, and flags the edit', async () => {
     render(<RequirementsPanel />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Tambah butir' }));
-    fireEvent.change(screen.getByLabelText('Judul'), { target: { value: 'Ekspor CSV' } });
-    fireEvent.change(screen.getByLabelText(/^Kriteria/), { target: { value: 'Satu\nDua' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add item' }));
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Ekspor CSV' } });
+    fireEvent.change(screen.getByLabelText(/^Criteria/), { target: { value: 'Satu\nDua' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(mocks.write).toHaveBeenCalledTimes(1));
 
@@ -148,8 +148,8 @@ describe('RequirementsPanel', () => {
       id: 'K-3',
       title: 'Ekspor CSV',
       acceptance: ['Satu', 'Dua'],
-      origin: 'masukan',
-      status: 'usulan',
+      origin: 'feedback',
+      status: 'proposed',
     });
     expect(requirementsEdited.get()).toBe(true);
   });
@@ -158,35 +158,35 @@ describe('RequirementsPanel', () => {
     project('editor', true);
     render(<RequirementsPanel />);
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Ubah' })[1]);
-    pick('Status', t('requirements.status.diterima'));
-    fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[1]);
+    pick('Status', t('requirements.status.accepted'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    expect(await screen.findByText('Hanya pemilik proyek yang bisa menandai butir diterima.')).toBeTruthy();
+    expect(await screen.findByText('Only the project owner can mark an item accepted.')).toBeTruthy();
     expect(mocks.toastError).toHaveBeenCalled();
     expect(mocks.write).not.toHaveBeenCalled();
     expect(requirementsEdited.get()).toBe(false);
     expect(screen.getByLabelText('Status')).toBeTruthy();
   });
 
-  it('lets an owner set diterima', async () => {
+  it('lets an owner set accepted', async () => {
     project('owner', true);
     render(<RequirementsPanel />);
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Ubah' })[1]);
-    pick('Status', t('requirements.status.diterima'));
-    fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[1]);
+    pick('Status', t('requirements.status.accepted'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(mocks.write).toHaveBeenCalledTimes(1));
-    expect(written().items[1].status).toBe('diterima');
+    expect(written().items[1].status).toBe('accepted');
   });
 
   it('lets anyone accept in a local chat without a project', async () => {
     render(<RequirementsPanel />);
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Ubah' })[1]);
-    pick('Status', t('requirements.status.diterima'));
-    fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[1]);
+    pick('Status', t('requirements.status.accepted'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(mocks.write).toHaveBeenCalledTimes(1));
   });
@@ -202,7 +202,7 @@ describe('RequirementsPanel failure paths', () => {
   });
   afterEach(cleanup);
 
-  const openFirst = () => fireEvent.click(screen.getAllByRole('button', { name: 'Ubah' })[0]);
+  const openFirst = () => fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
 
   const refused = () => {
     expect(mocks.write).not.toHaveBeenCalled();
@@ -216,8 +216,8 @@ describe('RequirementsPanel failure paths', () => {
     openFirst();
 
     // the input maxLength is only a hint; fireEvent bypasses it
-    fireEvent.change(screen.getByLabelText('Judul'), { target: { value: 'x'.repeat(121) } });
-    fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'x'.repeat(121) } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await screen.findByRole('alert');
     refused();
@@ -226,10 +226,10 @@ describe('RequirementsPanel failure paths', () => {
   it('refuses 11 criteria lines', async () => {
     render(<RequirementsPanel />);
     openFirst();
-    fireEvent.change(screen.getByLabelText(/^Kriteria/), {
+    fireEvent.change(screen.getByLabelText(/^Criteria/), {
       target: { value: Array.from({ length: 11 }, (_, i) => `k${i}`).join('\n') },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await screen.findByRole('alert');
     refused();
@@ -239,9 +239,9 @@ describe('RequirementsPanel failure paths', () => {
     const items = Array.from({ length: 40 }, (_, i) => ({ ...doc.items[0], id: `K-${i + 1}` }));
     seed(JSON.stringify({ ...doc, items }));
     render(<RequirementsPanel />);
-    fireEvent.click(screen.getByRole('button', { name: 'Tambah butir' }));
-    fireEvent.change(screen.getByLabelText('Judul'), { target: { value: 'Satu lagi' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add item' }));
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Satu lagi' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await screen.findByRole('alert');
     expect(mocks.write).not.toHaveBeenCalled();
@@ -253,7 +253,7 @@ describe('RequirementsPanel failure paths', () => {
     mocks.write.mockRejectedValue(new Error('disk'));
     render(<RequirementsPanel />);
     openFirst();
-    fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await screen.findByRole('alert');
     expect(mocks.write).toHaveBeenCalledTimes(1);
@@ -267,17 +267,17 @@ describe('RequirementsPanel failure paths', () => {
     render(<RequirementsPanel />);
     openFirst();
     act(() => project('owner', false));
-    fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await screen.findByRole('alert');
     refused();
   });
 
-  it('shows no Ubah buttons to a viewer', () => {
+  it('shows no Edit buttons to a viewer', () => {
     project('viewer', true);
     render(<RequirementsPanel />);
 
-    expect(screen.queryByRole('button', { name: 'Ubah' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
   });
 
   it('renders new items when the files change under a mounted panel', () => {
@@ -299,7 +299,7 @@ describe('RequirementsTabButton', () => {
     (workbenchStore.currentView as any).set('code');
     render(<RequirementsTabButton selected={false} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Kebutuhan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Requirements' }));
 
     expect(workbenchStore.currentView.get()).toBe('requirements');
   });
