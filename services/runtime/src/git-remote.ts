@@ -19,12 +19,12 @@ export const REMOTE_DEADLINE_MS = 300_000;
 
 const WORKDIR = '/home/project';
 const SANDBOX_GIT = ['git', '-c', 'core.hooksPath=/dev/null', '-c', `safe.directory=${WORKDIR}`];
-const HELPER_GIT = [
+export const HELPER_GIT = [
   'git', '-c', 'core.hooksPath=/dev/null', '-c', 'credential.helper=', '-c', 'protocol.allow=never',
   '-c', 'protocol.file.allow=always', '-c', 'protocol.http.allow=always', '-c', 'protocol.https.allow=always',
   '-c', 'gc.auto=0', '-c', 'safe.directory=*',
 ];
-const HELPER_ENV = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', HOME: '/tmp', GIT_TERMINAL_PROMPT: '0' };
+export const HELPER_ENV = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', HOME: '/tmp', GIT_TERMINAL_PROMPT: '0' };
 const UNREACHABLE = 'Host Git tidak terjangkau dari jaringan sandbox. Periksa RAKIT_EGRESS_ALLOW.';
 
 /** The header, its value and its credential part (for Basic also the decoded pair and password) → '***'. */
@@ -44,8 +44,21 @@ export function scrub(text: string, remote: GitRemote): string {
     .reduce((out, s) => out.replaceAll(s, '***'), text);
 }
 
+/** The environment of a `[T]` exec: the header for the remote's own host only, and no redirect to carry it elsewhere. */
+export function tokenEnv(remote: GitRemote): Record<string, string> {
+  const origin = new URL(remote.url);
+
+  return {
+    GIT_CONFIG_COUNT: '2',
+    GIT_CONFIG_KEY_0: `http.${origin.protocol}//${origin.host}/.extraHeader`,
+    GIT_CONFIG_VALUE_0: remote.authHeader,
+    GIT_CONFIG_KEY_1: 'http.followRedirects',
+    GIT_CONFIG_VALUE_1: 'false',
+  };
+}
+
 /** A failed token-carrying command, classified by its scrubbed output; `auth` first, git says `unable to access` for both. */
-function remoteFailure(what: string, r: Run, remote: GitRemote) {
+export function remoteFailure(what: string, r: Run, remote: GitRemote) {
   const out = scrub(r.out, remote);
 
   // GitLab answers 404 (`repository '…' not found`) to a token without access to the project.
@@ -105,14 +118,6 @@ async function steps(
 ): Promise<GitResult> {
   const { remote, base } = request;
   const relay = `${scratch}/repo`;
-  const origin = new URL(remote.url);
-  const tokenEnv = {
-    GIT_CONFIG_COUNT: '2',
-    GIT_CONFIG_KEY_0: `http.${origin.protocol}//${origin.host}/.extraHeader`,
-    GIT_CONFIG_VALUE_0: remote.authHeader,
-    GIT_CONFIG_KEY_1: 'http.followRedirects',
-    GIT_CONFIG_VALUE_1: 'false',
-  };
 
   const sandbox = (argv: string[]) => execUntil((a, o) => provider.exec(id, a, o), deadline, argv, undefined, { cwd: project });
   const sgit = (args: string[]) => sandbox([...SANDBOX_GIT, ...args]);
@@ -140,7 +145,7 @@ async function steps(
   };
   /** `[T]`: the only execs whose environment carries the header. */
   const withToken = async (what: string, args: string[]) => {
-    const r = await h([...HELPER_GIT, ...args], tokenEnv);
+    const r = await h([...HELPER_GIT, ...args], tokenEnv(remote));
 
     if (r.code !== 0) {
       throw remoteFailure(what, r, remote);
