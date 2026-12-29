@@ -26,14 +26,14 @@ vi.mock('~/lib/runtime-adapter', () => ({
 let count = 0;
 
 /** A model file action as the chat delivers it: once while streaming, once final. */
-async function modelWrites(filePath: string, content: string) {
-  const id = `a${++count}`;
+async function modelWrites(filePath: string, content: string, id = `a${++count}`) {
   workbenchStore.addArtifact({ messageId: id, id, title: 't' } as never);
 
   const data = { artifactId: id, messageId: id, actionId: '1', action: { type: 'file', filePath, content } } as never;
   const { runner } = workbenchStore.artifacts.get()[id];
   runner.addAction(data);
   await workbenchStore._runAction(data, true);
+  expect(workbenchStore.actionAlert.get()).toBeUndefined();
   await workbenchStore._runAction(data);
 
   return runner.actions.get()['1'];
@@ -56,6 +56,8 @@ beforeEach(() => {
   workbenchStore.files.set({ ...files, '/home/project/src': { type: 'folder' } });
   workbenchStore.setDocuments(files);
   workbenchStore.setSelectedFile(undefined);
+  workbenchStore.clearAlert();
+  workbenchStore.setReloadedMessages([]);
   fs.writeFile.mockClear();
   fs.mkdir.mockClear();
   fs.rm.mockClear();
@@ -86,6 +88,23 @@ describe('model file actions on protected paths', () => {
     expect(workbenchStore.currentDocument.get()?.value).toBe('old');
   });
 
+  it('business: the alert tells the user why and the model that nothing was written', async () => {
+    signIn('business');
+    await modelWrites('eng/gates.sh', 'new');
+
+    const { description, content } = workbenchStore.actionAlert.get()!;
+    expect(description).toMatch(/dikelola tim IT.*eng\/gates\.sh/);
+    expect(content).toContain('eng/gates.sh was NOT changed');
+    expect(content).toContain(description);
+  });
+
+  it('business: a reloaded message raises no alert', async () => {
+    signIn('business');
+    workbenchStore.setReloadedMessages(['old']);
+    await modelWrites('eng/gates.sh', 'new', 'old');
+    expect(workbenchStore.actionAlert.get()).toBeUndefined();
+  });
+
   it.each([
     ['eng/new.sh', 'x'],
     ['eng/gates.sh', 'new'],
@@ -95,6 +114,7 @@ describe('model file actions on protected paths', () => {
     const action = await modelWrites(filePath, content);
 
     expect(action.status).toBe('complete');
+    expect(workbenchStore.actionAlert.get()).toBeUndefined();
     expect(fs.writeFile).toHaveBeenCalledWith(filePath, content);
     expect(workbenchStore.selectedFile.get()).toBe(`/home/project/${filePath}`);
   });

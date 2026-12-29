@@ -875,8 +875,21 @@ export class WorkbenchStore {
       }
 
       // The runner refuses and marks the action; nothing below may touch the store or the editor.
-      if (protectedBlock(fullPath)) {
+      const refusal = protectedBlock(fullPath);
+
+      if (refusal) {
+        if (!isStreaming && !this.#reloadedMessages.has(data.messageId)) {
+          // `description` is what the user reads, `content` what "Ask RakIT" sends to the model.
+          this.actionAlert.set({
+            type: 'error',
+            title: 'Protected file',
+            description: refusal,
+            content: `${relativePath} was NOT changed: ${refusal}\nDo not write this file again.`,
+          });
+        }
+
         await artifact.runner.runAction(data, isStreaming);
+
         return;
       }
 
