@@ -10,7 +10,7 @@ import { DeployTarget } from './deploy-target.js';
 import { DockerProvider } from './docker-provider.js';
 import { GitRequestError, GitStateError, gitLock, parseGitRequest, runGit } from './git-ops.js';
 import { GitRemoteError, runRemote } from './git-remote.js';
-import { mirrorEnv, proxyEnv, sandboxDns } from './egress-env.js';
+import { feedBuildArgs, mirrorEnv, nugetEnv, proxyEnv, sandboxDns } from './egress-env.js';
 import { allows, createAuthorize, MAX_RECHECK_FAILURES, type Authorize, type Grant } from './authorize.js';
 import { CapacityError, NotFoundError, SandboxManager } from './manager.js';
 import { installRunner } from './runner-install.js';
@@ -393,6 +393,22 @@ export function createServer(
   const withoutCookieDomain = (setCookie: string[] | undefined) =>
     setCookie?.map((cookie) => cookie.replace(/;\s*domain=[^;]*/gi, ''));
 
+  // Frameworks forbid framing by default, but the preview is a frame in the RakIT page. An app that restricts framing
+  // stays restricted: to itself and that page, since other previews and deployed apps are same-site and get the cookie.
+  const allowFraming = (headers: http.IncomingHttpHeaders) => {
+    const policy = `frame-ancestors 'self' ${options.allowedOrigins.join(' ')}`;
+    const csp = String(headers['content-security-policy'] ?? '');
+    const rewritten = csp.replace(/frame-ancestors[^;,]*/gi, policy);
+
+    if (rewritten !== csp) {
+      headers['content-security-policy'] = rewritten;
+    } else if (headers['x-frame-options'] !== undefined) {
+      headers['content-security-policy'] = csp ? `${csp}, ${policy}` : policy;
+    }
+
+    delete headers['x-frame-options'];
+  };
+
   async function handlePreview(
     req: http.IncomingMessage,
     res: http.ServerResponse,
@@ -455,7 +471,9 @@ export function createServer(
       agent: agentFor(target),
     });
     proxied.on('response', (response) => {
-      const headers = { ...response.headers, ...PREVIEW_HEADERS };
+      const headers: http.IncomingHttpHeaders = { ...response.headers, ...PREVIEW_HEADERS };
+      allowFraming(headers);
+
       const setCookie = withoutCookieDomain(response.headers['set-cookie']);
 
       if (setCookie) {
@@ -1144,6 +1162,13 @@ export function serverConfig(env: NodeJS.ProcessEnv): { previewDomain: string; a
   return { previewDomain, appsDomain };
 }
 
+/** What sandboxes, app containers and app image builds get from the site configuration. */
+export function containerEnvs(env: NodeJS.ProcessEnv) {
+  const app = { ...proxyEnv(env), ...mirrorEnv(env) };
+
+  return { sandbox: { ...app, ...nugetEnv(env) }, app, buildArgs: feedBuildArgs(env) };
+}
+
 export async function main() {
   const socketPath = process.env.RUNTIME_DOCKER_SOCKET;
 
@@ -1152,8 +1177,8 @@ export async function main() {
   }
 
   const ociRuntime = process.env.RUNTIME_OCI_RUNTIME || undefined;
-  const containerEnv = { ...proxyEnv(process.env), ...mirrorEnv(process.env) };
-  const provider = new DockerProvider(socketPath, { ociRuntime, dns: sandboxDns(process.env), env: containerEnv });
+  const envs = containerEnvs(process.env);
+  const provider = new DockerProvider(socketPath, { ociRuntime, dns: sandboxDns(process.env), env: envs.sandbox });
   console.log(`[runtime] sandboxes run on ${ociRuntime ?? 'the daemon default runtime (runc)'}`);
   const internalSecret = process.env.RAKIT_INTERNAL_SECRET;
 
@@ -1203,7 +1228,10 @@ export async function main() {
   let deploy: DeployService | undefined;
 
   if (deploySocket) {
-    const target = new DeployTarget(new Docker({ socketPath: deploySocket }), { env: containerEnv });
+    const target = new DeployTarget(new Docker({ socketPath: deploySocket }), {
+      env: envs.app,
+      buildArgs: envs.buildArgs,
+    });
     target.ensureEdge().catch((error) => console.error('[runtime] deploy edge', error));
     deploy = createDeployService(
       target,

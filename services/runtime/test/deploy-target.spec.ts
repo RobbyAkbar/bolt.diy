@@ -79,6 +79,29 @@ describe('DeployTarget build context limit', () => {
   });
 });
 
+describe('DeployTarget build args', () => {
+  it('gives them to the app image build, not to the edge build or the app container', async () => {
+    const docker = offlineDocker([]);
+    const target = new DeployTarget(docker as never, {
+      env: { HTTPS_PROXY: 'http://10.0.0.9:3128' },
+      buildArgs: { PACKAGE_FEED_IMAGE: 'rakit-feed-dotnet:1.0.0' },
+    });
+    const context = Readable.from([Buffer.from('x')]);
+    docker.createContainer.mockImplementationOnce(async () => undefined as never); // the edge is created
+
+    await target.deploy({ name: 'todo', owner: 'dev', context, env: {} }).catch(() => undefined);
+
+    const [edge, app] = docker.buildImage.mock.calls.map((call: any[]) => call[1].buildargs);
+    expect(edge).toEqual({ HTTPS_PROXY: 'http://10.0.0.9:3128' });
+    expect(app).toEqual({ HTTPS_PROXY: 'http://10.0.0.9:3128', PACKAGE_FEED_IMAGE: 'rakit-feed-dotnet:1.0.0' });
+
+    // The first container is the edge, the second the app.
+    const [, [container]] = docker.createContainer.mock.calls as any[];
+    expect(container.Env).toContain('HTTPS_PROXY=http://10.0.0.9:3128');
+    expect(container.Env.join()).not.toContain('PACKAGE_FEED_IMAGE');
+  });
+});
+
 /** A daemon with a given set of local images; containers listed in `containers` exist (stopped), others 404. */
 function offlineDocker(images: string[], containers: string[] = []) {
   const notFound = () => Object.assign(new Error('no such'), { statusCode: 404 });

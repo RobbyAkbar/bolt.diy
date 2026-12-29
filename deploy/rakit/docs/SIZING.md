@@ -21,6 +21,21 @@ Example for the defaults with five deployed apps, three of them with PostgreSQL:
 3 CPU / 4.5 GB, five apps 2.5 CPU / 2.5 GB, three databases 1.5 CPU / 0.8 GB; about 9 CPU and 12 GB at the ceiling.
 Round up for the operating system and file cache.
 
+## The `dotnet` toolchain
+
+A package built with `dotnet` needs more than the figures above:
+
+- **Sandbox memory:** measured on a generated .NET project in a microVM sandbox with the default limits (1 CPU,
+  1.5 GB), without internet and without the file cache: preview and PostgreSQL idle at about 0.45 to 0.55 GB, the
+  build gate next to them peaked at 0.66 GB, the lint gate next to them at 0.82 GB, and the tests (PostgreSQL
+  running, preview stopped) at 0.68 GB. No process was killed for lack of memory. With more CPUs the build runs more
+  processes at once: the same gates peaked at about 1.3 GB and failed with a 1.25 GB limit. Raise
+  `RAKIT_SANDBOX_MEMORY_MB` together with `RAKIT_SANDBOX_CPUS`, and for projects much larger than the template.
+- **Time** in the same sandbox: first restore 85 s, build 45 s, tests 165 s, lint 80 s, preview start 40 s once built.
+- **Disk:** the offline package feed is about 370 MB, and it is carried both in the sandbox image and in a feed image
+  for app builds, next to the .NET SDK and ASP.NET base images. The sandbox image with `node python dotnet` takes 3.7 GB
+  (1.7 GB without `dotnet`). The deploy daemon also holds the SDK (1.3 GB), ASP.NET (0.35 GB) and feed (0.75 GB) images.
+
 ## GPU
 
 None is needed. A GPU matters only if you run a local language model yourself; RakIT does not run one. Models are

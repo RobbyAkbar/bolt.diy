@@ -105,6 +105,14 @@ describe('runtime server', () => {
         return res.end(`<!doctype html><html><HEAD><title>t</title></HEAD>${req.headers['accept-encoding']}</html>`);
       }
 
+      const framing = new URL(req.url!, 'http://app').searchParams;
+
+      for (const name of ['x-frame-options', 'content-security-policy']) {
+        if (framing.has(name)) {
+          res.setHeader(name, framing.get(name)!);
+        }
+      }
+
       res.setHeader('set-cookie', 'app=1; Domain=bolt.microo.dev; Path=/');
       res.end(
         `hello ${req.url} host=${req.headers.host} fwd=${req.headers['x-forwarded-host']} cookie=${req.headers.cookie ?? ''}`,
@@ -1029,6 +1037,24 @@ describe('runtime server', () => {
 
       return set.split(';')[0];
     }
+
+    const ONLY_RAKIT = `frame-ancestors 'self' ${ORIGIN} ${RAKIT_ORIGIN}`;
+
+    it.each([
+      ['both headers', 'DENY', "default-src 'none'; frame-ancestors 'none'; img-src *", `default-src 'none'; ${ONLY_RAKIT}; img-src *`],
+      ['X-Frame-Options alone', 'SAMEORIGIN', undefined, ONLY_RAKIT],
+      ['X-Frame-Options and an unrelated CSP', 'DENY', "default-src 'self'", `default-src 'self', ${ONLY_RAKIT}`],
+      ['no framing rule', undefined, "default-src 'self'", "default-src 'self'"],
+    ])('lets only the RakIT page and the app itself frame it: %s', async (_name, xfo, csp, expected) => {
+      const query = new URLSearchParams({
+        ...(xfo ? { 'x-frame-options': xfo } : {}),
+        ...(csp ? { 'content-security-policy': csp } : {}),
+      });
+      const res = await preview(`/framed?${query}`, { cookie: await cookie() });
+
+      expect(res.headers.get('x-frame-options')).toBeNull();
+      expect(res.headers.get('content-security-policy')).toBe(expected);
+    });
 
     it('trades a token for a cookie and proxies HTTP with CORP', async () => {
       const res = await preview('/x', { cookie: await cookie() });

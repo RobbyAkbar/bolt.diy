@@ -60,12 +60,9 @@ const errorBody = async (res: Response): Promise<ErrorBody> =>
     error: `Runtime service answered ${res.status}`,
   };
 
-/** `**​/name` and `name` patterns match a path segment or suffix; enough for bolt's own exclude lists. */
+/** `**​/name` and `name` patterns match whole path segments anywhere; enough for bolt's own exclude lists. */
 const excluded = (path: string, patterns: string[] = []) =>
-  patterns.some((pattern) => {
-    const name = pattern.replace(/^\*\*\//, '');
-    return path.split('/').includes(name) || path.endsWith(`/${name}`);
-  });
+  patterns.some((pattern) => `/${path}/`.includes(`/${pattern.replace(/^\*\*\//, '')}/`));
 
 export function createRemoteRuntime(options: Options): Runtime {
   const request = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));

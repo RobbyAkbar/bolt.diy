@@ -42,12 +42,15 @@ if [ -n "$ca" ]; then
 fi
 
 if [ -n "$nuget" ]; then
+  # SDK 10 refuses an http source (NU1302) without this.
+  insecure=
+  case $nuget in http://*) insecure=' allowInsecureConnections="true"' ;; esac
   cat > "$ctx/NuGet.Config" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <configuration>
   <packageSources>
     <clear/>
-    <add key="rakit" value="$nuget"/>
+    <add key="rakit" value="$nuget"$insecure/>
   </packageSources>
 </configuration>
 XML

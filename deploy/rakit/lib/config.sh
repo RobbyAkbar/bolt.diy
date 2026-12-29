@@ -138,6 +138,8 @@ rakit_config() (
   for k in RAKIT_NPM_REGISTRY RAKIT_PIP_INDEX_URL RAKIT_NUGET_SOURCE RAKIT_MAVEN_MIRROR RAKIT_DOCKER_MIRROR; do
     [ -z "$(v "$k")" ] || match "$k" "$url_re" "must be an http:// or https:// URL without spaces"
   done
+  # Any @, so a password with an unencoded / cannot slip through; a path that needs one can write %40.
+  [[ $(v RAKIT_NUGET_SOURCE) != *@* ]] || fail "RAKIT_NUGET_SOURCE must not contain a user name or password (write an @ in the path as %40)"
   if [ -n "$(v RAKIT_CA_FILE)" ]; then
     match RAKIT_CA_FILE '^/[A-Za-z0-9_./-]+$' "must be an absolute path of letters, digits and _ . / -"
     readable RAKIT_CA_FILE
