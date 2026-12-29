@@ -11,6 +11,9 @@ import {
 
 export const MAX_AGENT_STEPS = 64;
 
+/** Before a plan exists the model may only inspect; past this many different calls it must plan. */
+const MAX_INSPECTIONS_BEFORE_PLAN = 8;
+
 /** These tools execute on the server and must never receive a client approval result. */
 export function isServerAgentTool(name: string | undefined): boolean {
   return name === 'agent_plan' || name === 'agent_complete';
@@ -113,6 +116,10 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
 
   let pendingProjectCalls = false;
 
+  const inspections = new Set<string>();
+
+  let repeatedInspection = false;
+
   for (const message of messages.slice(userIndex + 1)) {
     if (message.role !== 'assistant') {
       continue;
@@ -149,6 +156,16 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
         if (EDIT_TOOLS.includes(name)) {
           lastEditFailure = position;
         }
+      }
+
+      // A failed read counts too: the loop seen live was a model rereading a file that did not exist yet.
+      if (
+        (name === 'project_list_paths' || name === 'project_read_file') &&
+        (state === 'output-available' || state === 'output-error')
+      ) {
+        const call = `${name} ${JSON.stringify(getToolInput(part))}`;
+        repeatedInspection ||= inspections.has(call);
+        inspections.add(call);
       }
 
       if (state !== 'output-available' || !output) {
@@ -330,6 +347,7 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
     steps,
     evidence,
     pendingProjectCalls,
+    inspectionStalled: !plan && (repeatedInspection || inspections.size >= MAX_INSPECTIONS_BEFORE_PLAN),
   };
 }
 
@@ -390,7 +408,14 @@ export function getAgentLoopInstructions(progress: ReturnType<typeof getAgentLoo
   }
 
   if (!progress.plan) {
-    return 'Use the available project tools to list files and read relevant files if you need context for the latest request. Once you have enough context, call agent_plan with a concise plan and observable completion criteria grounded in the existing project. Set nothingToRun to true only when the task changes nothing that can be executed or checked in this project (documentation or notes only, or a repository with no runnable program and no checks); never for a change to application code. Record the plan before making edits or running commands.';
+    const nothingToRun =
+      'Set nothingToRun to true only when the task changes nothing that can be executed or checked in this project (documentation or notes only, or a repository with no runnable program and no checks); never for a change to application code.';
+    const unlock =
+      'The editing and command tools are not missing: they become available only after agent_plan has recorded the plan.';
+
+    return progress.inspectionStalled
+      ? `You already have the inspection results; do not inspect again. Call agent_plan now with a concise plan and observable completion criteria grounded in the existing project. ${nothingToRun} ${unlock}`
+      : `Use the available project tools to list files and read relevant files if you need context for the latest request. Once you have enough context, call agent_plan with a concise plan and observable completion criteria grounded in the existing project. ${nothingToRun} Record the plan before making edits or running commands. ${unlock}`;
   }
 
   const nextAction = progress.installingProcessId

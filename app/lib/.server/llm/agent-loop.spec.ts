@@ -252,6 +252,79 @@ describe('agent plan and completion tools', () => {
     expect(editing.activeTools).toContain('project_run_command');
   });
 
+  describe('inspection before a plan exists', () => {
+    const taskTools = ['project_list_paths', 'project_read_file', 'project_write_file', 'project_replace_lines'];
+
+    const read = (id: string, path = 'notes.txt', output: Record<string, unknown> = { path, content: 'one' }) => ({
+      type: 'tool-project_read_file',
+      toolCallId: id,
+      state: 'output-available',
+      input: { path },
+      output,
+    });
+
+    // In Ask For All every approval starts a new request, so the stored messages are all prepareStep has.
+    const afterReads = (...parts: Array<ReturnType<typeof read>>) =>
+      createAgentLoopTools(
+        [user, ...parts.map((call) => ({ role: 'assistant', parts: [{ type: 'step-start' }, call] }) as AnyMessage)],
+        true,
+        false,
+        taskTools,
+      ).prepareStep({ steps: [], initialInstructions: 'Base.' });
+
+    it('says that planning unlocks the editing tools while inspection is still open', () => {
+      const next = afterReads(read('r1'));
+      expect(next.toolChoice).toBe('required');
+      expect(next.activeTools).toEqual(['project_list_paths', 'project_read_file', 'agent_plan']);
+      expect(next.instructions).toContain('become available only after agent_plan');
+    });
+
+    it('forces agent_plan once the same inspection call has already returned twice', () => {
+      const next = afterReads(read('r1'), read('r2'));
+      expect(next.toolChoice).toEqual({ type: 'tool', toolName: 'agent_plan' });
+      expect(next.activeTools).toEqual(['agent_plan']);
+      expect(next.instructions).toContain('Call agent_plan now');
+    });
+
+    it('forces agent_plan when a read of a missing file is repeated', () => {
+      const missing = (id: string) => read(id, 'notes.txt', { isError: true, error: 'File not found' });
+      expect(afterReads(missing('r1'), missing('r2')).toolChoice).toEqual({ type: 'tool', toolName: 'agent_plan' });
+    });
+
+    it('forces agent_plan when the repeat happens inside one request', () => {
+      const step = (toolCallId: string) => ({
+        toolCalls: [{ toolName: 'project_read_file', toolCallId, input: { path: 'notes.txt' } }],
+        toolResults: [{ toolCallId, output: { path: 'notes.txt', content: 'one' } }],
+      });
+
+      const loop = createAgentLoopTools([user], true, false, taskTools);
+      expect(loop.prepareStep({ steps: [step('r1')] }).toolChoice).toBe('required');
+      expect(loop.prepareStep({ steps: [step('r1'), step('r2')] }).toolChoice).toEqual({
+        type: 'tool',
+        toolName: 'agent_plan',
+      });
+    });
+
+    it('forces agent_plan after eight different inspection calls', () => {
+      const reads = Array.from({ length: 8 }, (_, index) => read(`r${index}`, `src/file-${index}.ts`));
+      expect(afterReads(...reads.slice(0, 7)).toolChoice).toBe('required');
+      expect(afterReads(...reads).toolChoice).toEqual({ type: 'tool', toolName: 'agent_plan' });
+    });
+
+    it('stops instead of looping when the user rejects an inspection call, and keeps it out of the evidence', async () => {
+      const rejected = read('r1', 'notes.txt', { isError: true, denied: true, error: 'Tool execution was rejected.' });
+      const loop = createAgentLoopTools([user, { role: 'assistant', parts: [rejected] }], true, false, taskTools);
+      const next = loop.prepareStep({ steps: [], initialInstructions: 'Base.' });
+      expect(next.toolChoice).toBe('none');
+      expect(next.activeTools).toBeUndefined();
+      expect(next.instructions).toContain('denied operation');
+      expect(await loop.tools.agent_complete.execute!(completion, executeOptions)).toMatchObject({
+        completed: false,
+        availableEvidence: [],
+      });
+    });
+  });
+
   it('gives Remote run guidance when project_run is a task tool', () => {
     const planned: AnyMessage[] = [
       user,

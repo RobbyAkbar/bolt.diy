@@ -215,10 +215,13 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
       }
 
       if (!progress.plan) {
+        // Without this a model that wants to edit can only read again: each read is an approval click in Ask For All.
+        const inspecting = progress.inspectionStalled ? [] : inspectionTools;
+
         return {
           ...instructions,
-          toolChoice: inspectionTools.length > 0 ? 'required' : { type: 'tool', toolName: 'agent_plan' },
-          activeTools: [...inspectionTools, 'agent_plan'],
+          toolChoice: inspecting.length > 0 ? 'required' : { type: 'tool', toolName: 'agent_plan' },
+          activeTools: [...inspecting, 'agent_plan'],
         };
       }
 
