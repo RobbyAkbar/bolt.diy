@@ -182,6 +182,21 @@ describe('runTemplateInit from a source', () => {
     expect(f.keys().some((k) => EMPTY.includes(k) || k === 'S: bash -lc two')).toBe(false);
   });
 
+  it('a setup that hits the deadline is a failed setup: killed, the rest not run, the project kept', async () => {
+    const f = fake({ 'S: bash -lc one': { hang: true, out: 'waiting' } });
+    expect(await f.init({ ...sourced, setup: ['one', 'two'] }, { deadlineMs: 300 })).toEqual({
+      head: HEAD, setupFailed: { command: 'one', tail: 'waiting' },
+    });
+    expect(f.kill).toHaveBeenCalledTimes(1);
+    expect(f.keys().at(-1)).toBe('S: bash -lc one');
+  });
+
+  it('a deadline before the commit is still a timeout that empties the folder', async () => {
+    const f = fake({ [FETCH]: { hang: true } });
+    expect(await failure(f.init({ ...sourced, setup: ['one'] }, { deadlineMs: 300 }))).toMatchObject({ code: 'timeout' });
+    expect(f.keys().slice(-3)).toEqual([FETCH, ...EMPTY]);
+  });
+
   it.each([
     ['The requested URL returned error: HTTP 401', 'auth'],
     ['Could not resolve host: git.example.com', 'unreachable'],
@@ -222,7 +237,7 @@ describe('runTemplateInit from a generator', () => {
     expect(f.calls.find((c) => c.key === GEN)!.argv).toEqual(['gen', '-n', 'A B; $(x)']);
 
     const keys = f.keys();
-    expect(keys.indexOf(GEN)).toBeLessThan(keys.indexOf('S: bash -lc one'));
+    expect(keys.slice(keys.indexOf(GEN)).slice(0, 3)).toEqual([GEN, `S: rm -rf -- ${P}/.git`, 'S: bash -lc one']);
     expect(keys.indexOf('S: bash -lc one')).toBeLessThan(keys.findIndex((k) => k.startsWith(COMMIT)));
     expect(f.provider.helper).not.toHaveBeenCalled();
   });

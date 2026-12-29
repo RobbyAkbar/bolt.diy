@@ -50,7 +50,8 @@ const KILL_WAIT_MS = 5_000;
 
 /*
  * Reads `{ files, values }` from stdin. The files come from the template, so each must be its own real path inside the
- * project: that rules out a symlink anywhere on the way. latin1 keeps every byte that is not a placeholder.
+ * project: that rules out a symlink anywhere on the way. A NUL marks a binary file, which a changed length would
+ * corrupt; latin1 keeps every byte of a text that is not a placeholder.
  */
 const FILL_VARIABLES = `
 const fs = require('node:fs'), path = require('node:path');
@@ -64,6 +65,7 @@ process.stdin.setEncoding('utf8').on('data', (d) => (input += d)).on('end', () =
     const stat = fs.lstatSync(full, { throwIfNoEntry: false });
     if (!stat || !stat.isFile() || stat.size > 1048576 || fs.realpathSync(full) !== full) continue;
     const old = fs.readFileSync(full, 'latin1');
+    if (old.includes('\\0')) continue;
     const next = old.replace(/\\{\\{([A-Z][A-Z0-9_]*)\\}\\}/g, (all, key) =>
       Object.hasOwn(values, key) ? Buffer.from(values[key]).toString('latin1') : all);
     if (next !== old) fs.writeFileSync(full, next, 'latin1');
@@ -287,6 +289,9 @@ export async function runTemplateInit(
       if (r.code !== 0) {
         throw new TemplateInitError('generator-failed', 'Generator template gagal.', r.tail);
       }
+
+      // The check found none, so it is the generator's own; the project starts with RakIT's first commit.
+      await ok('rm', sandbox(['rm', '-rf', '--', `${projectDir}/.git`]));
     }
 
     const setup = async () => {
@@ -295,7 +300,14 @@ export async function runTemplateInit(
       }
 
       for (const command of request.setup) {
-        const { code, tail } = await step(['bash', '-lc', command]);
+        const { code, tail } = await step(['bash', '-lc', command]).catch((error) => {
+          // With a source the project is committed by now: kept for the user to repair, like after a non-zero exit.
+          if (source && error instanceof TemplateInitError && error.code === 'timeout') {
+            return { code: -1, tail: error.detail ?? '' };
+          }
+
+          throw error;
+        });
 
         if (code !== 0) {
           return { command, tail };

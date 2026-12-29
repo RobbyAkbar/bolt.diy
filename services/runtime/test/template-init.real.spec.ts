@@ -44,10 +44,10 @@ const init = (request: Partial<TemplateInitRequest>, opts = {}) =>
     },
     { projectDir: project, scratchDir: join(helperDir, 'scratch'), ...opts },
   );
-const fromRepo = (sha: string, request: Partial<TemplateInitRequest> = {}, subdir = '') => {
+const fromRepo = (sha: string, request: Partial<TemplateInitRequest> = {}, subdir = '', opts = {}) => {
   const authHeader = `Authorization: Basic ${Buffer.from(`oauth2:${TOKEN}`).toString('base64')}`;
 
-  return init({ sha, source: { remote: { url: `${server.url}/repo.git`, authHeader }, subdir }, ...request });
+  return init({ sha, source: { remote: { url: `${server.url}/repo.git`, authHeader }, subdir }, ...request }, opts);
 };
 const committed = () => git(project, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n');
 
@@ -132,10 +132,14 @@ describe.skipIf(!hasGit || !hasHttpBackend)('runTemplateInit with real git', () 
     expect(read('inside.txt')).toBe('changed');
   });
 
-  it('variables replace in one pass and leave every other byte alone', async () => {
-    writeFileSync(join(seed, 'x.bin'), Buffer.concat([Buffer.from([0xff, 0x00, 0xfe]), Buffer.from('{{A}}{{B}}')]));
-    await fromRepo(publish(), { variableFiles: ['x.bin'], values: { A: '{{B}}$&', B: 'é' } });
-    expect(readFileSync(join(project, 'x.bin'))).toEqual(Buffer.concat([Buffer.from([0xff, 0x00, 0xfe]), Buffer.from('{{B}}$&é')]));
+  it('variables replace in one pass, leave every other byte alone and skip a binary file', async () => {
+    const latin = Buffer.from([0xe9, 0xff, 0x20]);
+    const binary = Buffer.concat([Buffer.from([0xff, 0x00, 0xfe]), Buffer.from('{{A}}')]);
+    writeFileSync(join(seed, 'latin1.txt'), Buffer.concat([latin, Buffer.from('{{A}}{{B}}')]));
+    writeFileSync(join(seed, 'x.bin'), binary);
+    await fromRepo(publish(), { variableFiles: ['latin1.txt', 'x.bin'], values: { A: '{{B}}$&', B: 'é' } });
+    expect(readFileSync(join(project, 'latin1.txt'))).toEqual(Buffer.concat([latin, Buffer.from('{{B}}$&é')]));
+    expect(readFileSync(join(project, 'x.bin'))).toEqual(binary);
   });
 
   it('a .rakit that is a symlink does not land, and nothing behind it is touched', async () => {
@@ -188,7 +192,24 @@ describe.skipIf(!hasGit || !hasHttpBackend)('runTemplateInit with real git', () 
     expect(readdirSync(project)).toEqual([]);
   });
 
-  it('a setup that never exits is ended by the deadline too', async () => {
+  it('a generator that commits on its own still gives one first commit, by the author', async () => {
+    const own = `const git = (...a) => require("child_process").execFileSync("git", ["-c", "user.name=G", "-c", "user.email=g@x", ...a]);
+      require("fs").writeFileSync("app.txt", "x"); git("init", "-q"); git("add", "-A"); git("commit", "-qm", "scaffold");`;
+    const { head } = await init({ slug: 'gen', generator: ['node', '-e', own] });
+    expect(git(project, 'log', '--all', '--format=%H|%s|%an|%ae')).toBe(`${head}|Dari template gen@builtin-1|Ana|ana@x`);
+    expect(committed()).toEqual(['app.txt']);
+  });
+
+  it('source: a setup that never exits is ended by the deadline and the committed project stays', async () => {
+    put(seed, { 'a.txt': 'a' });
+    const hang = 'echo started; exec sleep 600';
+    const { head, setupFailed } = await fromRepo(publish(), { setup: [hang, 'touch second'] }, '', { deadlineMs: 4_000 });
+    expect(setupFailed).toMatchObject({ command: hang, tail: expect.stringMatching(/started$/) });
+    expect(git(project, 'rev-parse', 'HEAD')).toBe(head);
+    expect(readdirSync(project).sort()).toEqual(['.git', 'a.txt']);
+  });
+
+  it('generator: a setup that never exits is ended by the deadline, folder emptied', async () => {
     const error = await init({ generator, setup: ['echo started; exec sleep 600'] }, { deadlineMs: 3_000 }).catch((e) => e);
     expect(error).toMatchObject({ code: 'timeout' });
     expect(error.detail).toMatch(/started$/);
