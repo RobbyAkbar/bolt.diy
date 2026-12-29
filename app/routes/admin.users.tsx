@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useLoaderData, useRevalidator, type LoaderFunctionArgs } from 'react-router';
+import { Select } from '~/components/ui/Select';
 import { matchesAdminUsers, requireAdminPage, type Role } from '~/lib/.server/org/auth';
 import { listRoleMappings, listUsers } from '~/lib/.server/org/users';
 import type { UsageContext } from '~/lib/.server/usage/identity';
@@ -28,6 +29,9 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
 }
 
 const ROLES: Role[] = ['admin', 'developer', 'business'];
+
+// Built per render: t() follows the language chosen at that moment.
+const roleOptions = () => ROLES.map((role) => ({ value: role, label: t(`admin.role.${role}`) }));
 const cell = 'px-3 py-2 border-b border-bolt-elements-borderColor text-left align-top';
 const field = 'rounded border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-2 py-1';
 const button = 'rounded border border-bolt-elements-borderColor px-3 py-1 text-sm disabled:opacity-50';
@@ -105,23 +109,22 @@ export default function AdminUsers() {
                           </span>
                         </span>
                       ) : (
-                        <select
-                          className={field}
+                        <Select
+                          className="!w-auto"
                           aria-label={`${t('admin.users.role')}: ${u.name}`}
                           disabled={self || revalidator.state !== 'idle'}
                           value={u.roleSource === 'manual' ? u.role : ''}
-                          onChange={(e) => patch(u.id, { role: (e.target.value || null) as Role | null })}
-                        >
-                          <option value="">
-                            {t('admin.role.auto')} ({t(`admin.role.${u.role}`)}
-                            {u.roleSource === 'group' ? `, ${t('admin.source.group')}` : ''})
-                          </option>
-                          {ROLES.map((r) => (
-                            <option key={r} value={r}>
-                              {t(`admin.role.${r}`)}
-                            </option>
-                          ))}
-                        </select>
+                          onValueChange={(role) => patch(u.id, { role: role || null })}
+                          options={[
+                            {
+                              value: '',
+                              label: `${t('admin.role.auto')} (${t(`admin.role.${u.role}`)}${
+                                u.roleSource === 'group' ? `, ${t('admin.source.group')}` : ''
+                              })`,
+                            },
+                            ...roleOptions(),
+                          ]}
+                        />
                       )}
                     </td>
                     <td className={cell}>{t(u.status === 'active' ? 'admin.users.active' : 'admin.users.disabled')}</td>
@@ -184,18 +187,13 @@ function MappingsEditor({
             value={row.group}
             onChange={(e) => update(index, { group: e.target.value })}
           />
-          <select
-            className={field}
+          <Select
+            className="!w-auto"
             aria-label={t('admin.users.role')}
             value={row.role}
-            onChange={(e) => update(index, { role: e.target.value as Role })}
-          >
-            {ROLES.map((r) => (
-              <option key={r} value={r}>
-                {t(`admin.role.${r}`)}
-              </option>
-            ))}
-          </select>
+            onValueChange={(role) => update(index, { role })}
+            options={roleOptions()}
+          />
           <button type="button" className={button} onClick={() => setRows(rows.filter((_, i) => i !== index))}>
             {t('admin.mappings.remove')}
           </button>

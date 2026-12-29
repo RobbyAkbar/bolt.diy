@@ -32,4 +32,18 @@ describe('Select', () => {
 
     expect(screen.queryByRole('menuitemradio')).toBeNull();
   });
+
+  it('stays silent for the current value and for a disabled option', () => {
+    const onValueChange = vi.fn();
+    const withDisabled = [options[0], { ...options[1], disabled: true }];
+
+    render(<Select aria-label="Theme" value="light" onValueChange={onValueChange} options={withDisabled} />);
+
+    for (const name of ['Light', 'Dark']) {
+      fireEvent.keyDown(screen.getByRole('button', { name: 'Theme' }), { key: 'ArrowDown' });
+      fireEvent.click(screen.getByRole('menuitemradio', { name }));
+    }
+
+    expect(onValueChange).not.toHaveBeenCalled();
+  });
 });
