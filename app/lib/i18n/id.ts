@@ -464,6 +464,8 @@ export const id: Record<string, string> = {
   'template.retryConfirm': 'Semua berkas di workspace proyek ini akan dihapus. Lanjutkan?',
   'template.fail.auth': 'Kerangka tidak bisa diambil dari server perusahaan. Hubungi admin RakIT.',
   'template.fail.unreachable': 'Server perusahaan tidak bisa dihubungi. Coba lagi nanti.',
+  'template.protected':
+    'Bagian ini dikelola tim IT dan tidak bisa diubah dari sini: {path}. Pakai "Minta bantuan IT" bila perlu diubah.',
   'template.fail.no-sha': 'Kerangka ini perlu disiapkan ulang oleh admin RakIT.',
   'template.fail.no-host': 'Sumber kerangka ini sudah tidak ada. Hubungi admin RakIT.',
   'template.fail.no-token': 'Kerangka belum bisa diambil. Hubungi admin RakIT.',

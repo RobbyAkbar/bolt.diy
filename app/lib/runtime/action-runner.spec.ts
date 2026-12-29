@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ActionRunner } from './action-runner';
 import type { Runtime } from '~/lib/runtime-adapter';
+import { currentProject } from '~/lib/stores/project';
+import { sessionStore, type Me } from '~/lib/stores/session';
+import { templateState } from '~/lib/templates/client';
 import type { BoltShell } from '~/utils/shell';
 
 describe('ActionRunner file actions', () => {
@@ -52,6 +55,39 @@ describe('ActionRunner file actions', () => {
 
     expect(runner.actions.get()['action-2']).toMatchObject({ status: 'failed', error: 'Action failed' });
     expect(webcontainer.fs.writeFile).toHaveBeenCalledWith('src/App.tsx', 'export default function App() {}');
+  });
+});
+
+describe('ActionRunner protected paths', () => {
+  it('refuses a business user file action on a protected path and writes nothing', async () => {
+    sessionStore.set({ status: 'ready', me: { userId: 'u', role: 'business' } as Me });
+    currentProject.set({ id: 'p1', held: true } as never);
+    templateState.set({ projectId: 'p1', view: { template: null, state: 'applied', protectedPaths: ['Dockerfile'] } });
+
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const webcontainer = { workdir: '/project', fs: { mkdir: vi.fn(), writeFile: vi.fn() } } as unknown as Runtime;
+    const runner = new ActionRunner(Promise.resolve(webcontainer), () => ({}) as BoltShell);
+
+    const action = {
+      artifactId: 'artifact-1',
+      messageId: 'message-1',
+      actionId: 'action-3',
+      action: { type: 'file' as const, filePath: 'Dockerfile', content: 'FROM x' },
+    };
+
+    try {
+      runner.addAction(action);
+      await runner.runAction(action);
+
+      expect(runner.actions.get()['action-3']).toMatchObject({ status: 'failed' });
+      expect(webcontainer.fs.writeFile).not.toHaveBeenCalled();
+      expect(log.mock.calls.flat().join(' ')).toContain('dikelola tim IT');
+    } finally {
+      log.mockRestore();
+      currentProject.set(undefined);
+      templateState.set(null);
+      sessionStore.set({ status: 'loading', me: null });
+    }
   });
 });
 

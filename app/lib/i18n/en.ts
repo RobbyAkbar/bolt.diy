@@ -459,6 +459,8 @@ export const en: Record<string, string> = {
   'template.retryConfirm': "All files in this project's workspace will be deleted. Continue?",
   'template.fail.auth': 'The skeleton could not be fetched from the company server. Contact the RakIT admin.',
   'template.fail.unreachable': 'The company server cannot be reached. Try again later.',
+  'template.protected':
+    'This part is managed by the IT team and cannot be changed from here: {path}. Use "Ask IT for help" if it needs to change.',
   'template.fail.no-sha': 'This skeleton needs to be set up again by the RakIT admin.',
   'template.fail.no-host': 'The source of this skeleton no longer exists. Contact the RakIT admin.',
   'template.fail.no-token': 'The skeleton cannot be fetched yet. Contact the RakIT admin.',
