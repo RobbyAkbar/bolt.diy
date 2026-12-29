@@ -18,7 +18,7 @@ export function ciFixPrompt(log: CiLog): string {
     // Job and stage names come from the repository too, so the heading is inside the fence.
     ...log.jobs.map((job) => fenced(`Job "${job.name}" (tahap ${job.stage})\n${job.tail}`)),
     ...(log.error ? [`Pesan dari host Git\n${fenced(log.error)}`] : []),
-    'Batasan: ubah hanya yang diperlukan oleh kegagalan ini; jangan mengubah konfigurasi CI agar pemeriksaan yang gagal menjadi lulus, kecuali konfigurasinya sendiri yang salah; jangan menjalankan perintah git; akhiri dengan ringkasan singkat penyebab dan perubahannya.',
+    'Batasan: ubah hanya yang diperlukan oleh kegagalan ini; jangan mengubah konfigurasi CI agar pemeriksaan yang gagal menjadi lulus, kecuali konfigurasinya sendiri yang salah; jangan menambah langkah yang mengunduh atau memasang alat, runtime, atau biner dari internet (misalnya `curl` atau `wget` ke situs luar, `apt-get install`) — bila kegagalan terjadi karena runner tidak punya alat yang dibutuhkan, jangan mengakalinya, sebutkan alat yang kurang di ringkasan supaya pengelola runner yang memutuskan; jangan menjalankan perintah git; akhiri dengan ringkasan singkat penyebab dan perubahannya.',
   ].join('\n\n');
 }
 
