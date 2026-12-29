@@ -17,6 +17,14 @@ _hostenv() {
   printf '%s' "${line#*=}"
 }
 
+# _feed_version <release-dir>: the .NET feed version of a package with FEEDS, empty without one; 1 when FEEDS names none.
+_feed_version() {
+  [ -e "$1/FEEDS" ] || return 0
+  local v
+  v=$(sed -n 's/^dotnet //p' "$1/FEEDS") && [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || return 1
+  printf '%s' "$v"
+}
+
 # rakit_render_egress <normalized> <egress-file>: the three egress keys (0644) the host firewalls read, as in S4a.
 rakit_render_egress() (
   norm=${1:?rakit_render_egress <normalized> <file>}
@@ -64,6 +72,7 @@ rakit_render() (
   inet=$(g RAKIT_EGRESS_INTERNET)
   inet=${inet:-on}
   ldap=$(g RAKIT_LDAP_HOST)
+  feed=$(_feed_version "$rel") || fail "$rel/FEEDS has no valid 'dotnet <version>' line"
 
   # Sandbox daemon: the VM daemon with kata, else the rootless bolt-sandbox one. Deploy daemon: always bolt-deploy.
   if [ "$iso" = kata ]; then
@@ -159,6 +168,12 @@ rakit_render() (
     _kv RUNTIME_MAX_GLOBAL "$(g RAKIT_SANDBOX_MAX_GLOBAL)"
     _kv RAKIT_NPM_REGISTRY "$(g RAKIT_NPM_REGISTRY)"
     _kv RAKIT_PIP_INDEX_URL "$(g RAKIT_PIP_INDEX_URL)"
+    _kv RAKIT_NUGET_SOURCE "$(g RAKIT_NUGET_SOURCE)"
+    # Offline only: with internet or a proxy the feed would block every other package and skip the dependency check.
+    if [ -n "$feed" ] && [ "$inet" = off ]; then
+      _kv RAKIT_OFFLINE_NUGET 1
+      _kv RAKIT_DOTNET_FEED_IMAGE "rakit-feed-dotnet:$feed"
+    fi
     _kv RAKIT_EGRESS_ALLOW "$(g RAKIT_EGRESS_ALLOW)"
     _kv RAKIT_EGRESS_DNS "$(g RAKIT_EGRESS_DNS)"
     _kv RAKIT_EGRESS_INTERNET "$inet"

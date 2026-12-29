@@ -41,6 +41,10 @@ const GIT_DDL = [
     onboarded_by TEXT, updated_at INTEGER, UNIQUE (git_host_id, repo_path))`,
 ];
 
+const TEMPLATES_DDL = `CREATE TABLE IF NOT EXISTS templates (id TEXT PRIMARY KEY, slug TEXT UNIQUE, name TEXT,
+  description TEXT, when_to_use TEXT, stack_tags TEXT, icon TEXT, git_host_id TEXT, repo_path TEXT, ref TEXT, subdir TEXT,
+  audience TEXT NOT NULL, status TEXT NOT NULL, manifest TEXT, synced_sha TEXT, updated_by TEXT, updated_at INTEGER)`;
+
 const BASELINE = [
   'CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, created_at TEXT)',
   'CREATE TABLE IF NOT EXISTS user_identities (provider TEXT, subject TEXT, user_id TEXT, PRIMARY KEY (provider, subject))',
@@ -123,6 +127,14 @@ export const MIGRATIONS: Migration[] = [
       }
 
       await db.prepare('CREATE INDEX IF NOT EXISTS idx_usage_userid_ts ON usage(user_id, ts)').run();
+    },
+  },
+  {
+    version: 5,
+    name: 'templates',
+    up: async (db) => {
+      await db.prepare(TEMPLATES_DDL).run();
+      await addColumnIfMissing(db, 'projects', 'template_sha', 'TEXT');
     },
   },
   {

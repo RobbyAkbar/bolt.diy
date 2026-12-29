@@ -373,12 +373,14 @@ export function listStateNames(paths: RunnerPaths): string[] {
   }
 }
 
-/** Field 22 of /proc/<pid>/stat; parsed after the last ')' because comm may contain spaces and parentheses. */
+/** Field 22 of /proc/<pid>/stat, undefined for a zombie; parsed after the last ')' because comm may contain spaces and parentheses. */
 export function procStarttime(paths: RunnerPaths, pid: number): string | undefined {
   try {
     const stat = fs.readFileSync(path.join(paths.procRoot, String(pid), 'stat'), 'utf8');
 
-    return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] || undefined;
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+
+    return fields[0] === 'Z' ? undefined : fields[19] || undefined;
   } catch {
     return undefined;
   }
@@ -394,8 +396,9 @@ export function isAlive(paths: RunnerPaths, s: ProcessState): boolean {
     const environ = fs.readFileSync(path.join(paths.procRoot, String(s.pid), 'environ'), 'utf8');
 
     return environ.split('\0').includes(`RAKIT_RUN=${s.name}`);
-  } catch {
-    return false;
+  } catch (error) {
+    // A server that switched to its own user (PostgreSQL) hides its environ, even from root; the start time matched.
+    return ['EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '');
   }
 }
 
@@ -755,9 +758,11 @@ const signalGroup = (pid: number, signal: NodeJS.Signals | 0) => {
 /**
  * Every live process tagged RAKIT_RUN=<name>: the runner sets the tag only on what it starts, and it is inherited
  * by children that outlive their leader or setsid away. Zombies have an empty environ and are skipped.
+ * The recorded leader counts too when its environ is not readable.
  */
 function tagged(paths: RunnerPaths, name: string): number[] {
   const tag = `RAKIT_RUN=${name}`;
+  const leader = readState(paths, name);
 
   let entries: string[];
 
@@ -777,7 +782,7 @@ function tagged(paths: RunnerPaths, name: string): number[] {
           .split('\0')
           .includes(tag);
       } catch {
-        return false;
+        return leader?.pid === pid && isAlive(paths, leader);
       }
     });
 }

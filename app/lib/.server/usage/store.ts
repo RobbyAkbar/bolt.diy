@@ -4,7 +4,7 @@ import { createScopedLogger } from '~/utils/logger';
 
 const logger = createScopedLogger('Usage');
 
-export type UsageEndpoint = 'chat' | 'enhancer' | 'llmcall' | 'commit-message';
+export type UsageEndpoint = 'chat' | 'enhancer' | 'llmcall' | 'commit-message' | 'template-suggest';
 export type UsageTokens = { inputTokens?: number; outputTokens?: number; totalTokens?: number };
 
 /** ISO dates `YYYY-MM-DD`, both inclusive. */

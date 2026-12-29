@@ -294,6 +294,65 @@ describe('rakit_render', () => {
   });
 });
 
+describe('rakit_render: the packaged .NET feed', () => {
+  const OFF = 'RAKIT_EGRESS_INTERNET=off\nRAKIT_EGRESS_DNS=10.0.0.2\n';
+  const PROXY = 'RAKIT_EGRESS_INTERNET=proxy:http://10.0.0.9:3128\nRAKIT_EGRESS_DNS=10.0.0.2\n';
+  const MIRROR = 'RAKIT_NUGET_SOURCE=https://nuget.corp.example/v3/index.json\n';
+  const FEEDS = 'dotnet 1.0.0\\nsdk sha256:abc\\n';
+  const ON_VARS = ['RAKIT_OFFLINE_NUGET=1\n', 'RAKIT_DOTNET_FEED_IMAGE=rakit-feed-dotnet:1.0.0\n'];
+
+  /** Renders a release directory of its own; `feeds` is printf text for its FEEDS file, null for none. */
+  function withFeeds(feeds: string | null, extra: string) {
+    const { r, out } = lib(extra, (n, o, rel) => {
+      const copy = '"$RAKIT_ETC/../rel"';
+      const write = feeds === null ? '' : `printf '${feeds}' > ${copy}/FEEDS; `;
+
+      return `mkdir -p ${copy}; cp -R ${rel}/templates ${copy}/; cp ${rel}/../auth/dex.example.yaml ${copy}/templates/dex.yaml; ${write}rakit_render ${n} ${o} ${copy}`;
+    });
+
+    return { r, rt: () => readFileSync(join(out, 'runtime.env'), 'utf8'), out };
+  }
+
+  it.each([
+    ['off', OFF],
+    ['off with a client mirror (the runtime prefers the mirror)', OFF + MIRROR],
+  ])('internet %s: turns the feed on', (_, extra) => {
+    const { r, rt } = withFeeds(FEEDS, extra);
+    expect(r.stderr).toBe('');
+
+    for (const v of ON_VARS) {
+      expect(rt()).toContain(v);
+    }
+  });
+
+  it.each([
+    ['no FEEDS', null, OFF],
+    ['internet empty (on)', FEEDS, ''],
+    ['internet on', FEEDS, 'RAKIT_EGRESS_INTERNET=on\n'],
+    ['internet through a proxy', FEEDS, PROXY],
+  ])('%s: neither variable', (_, feeds, extra) => {
+    const { r, rt } = withFeeds(feeds, extra);
+    expect(r.stderr).toBe('');
+    expect(rt()).not.toContain('RAKIT_OFFLINE_NUGET');
+    expect(rt()).not.toContain('RAKIT_DOTNET_FEED_IMAGE');
+  });
+
+  it('always hands the client mirror to the runtime', () => {
+    expect(withFeeds(null, MIRROR).rt()).toContain(MIRROR);
+    expect(withFeeds(null, '').rt()).toContain('RAKIT_NUGET_SOURCE=\n');
+  });
+
+  it.each(['sdk sha256:abc\\n', 'dotnet \\n', 'dotnet 1.0\\n', 'dotnet 1.0.0 x\\n', 'dotnet 1.0.0\\ndotnet 2.0.0\\n'])(
+    'refuses FEEDS %j',
+    (feeds) => {
+      const { r, out } = withFeeds(feeds, OFF);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("FEEDS has no valid 'dotnet <version>' line");
+      expect(existsSync(join(out, 'runtime.env'))).toBe(false);
+    },
+  );
+});
+
 describe('rakit_render hardening', () => {
   const keys = (f: string) =>
     f

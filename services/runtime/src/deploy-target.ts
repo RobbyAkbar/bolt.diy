@@ -115,11 +115,19 @@ export class DeployTarget {
   #docker: Docker;
   #portTimeoutMs: number;
   #env: Record<string, string>;
+  #buildArgs: Record<string, string>;
 
-  /** `env`: egress proxy variables, given to every build (as build args) and every app container. */
-  constructor(docker: Docker, opts: { portTimeoutMs?: number; env?: Record<string, string> } = {}) {
+  /**
+   * `env`: egress proxy and package mirror variables, given to every build (as build args) and every app container.
+   * `buildArgs`: given to app image builds only, never to the edge build or to a container.
+   */
+  constructor(
+    docker: Docker,
+    opts: { portTimeoutMs?: number; env?: Record<string, string>; buildArgs?: Record<string, string> } = {},
+  ) {
     this.#docker = docker;
     this.#env = opts.env ?? {};
+    this.#buildArgs = opts.buildArgs ?? {};
     this.#portTimeoutMs = opts.portTimeoutMs ?? 60_000;
   }
 
@@ -171,7 +179,7 @@ export class DeployTarget {
     const image = `${base(name)}:${createdAt}`;
 
     await this.ensureEdge();
-    await this.#build(image, spec.context, { 'bolt.app': name }, this.#env);
+    await this.#build(image, spec.context, { 'bolt.app': name }, { ...this.#env, ...this.#buildArgs });
 
     try {
       await this.#docker.createNetwork({ Name: base(name), Driver: 'bridge', Labels: { 'bolt.app': name } });

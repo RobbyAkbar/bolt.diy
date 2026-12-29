@@ -10,6 +10,7 @@ import { chatId } from '~/lib/persistence/useChatHistory';
 import { parseRunStatus, runCommand } from '~/lib/run/types';
 import { runtime, type RuntimeProcess } from '~/lib/runtime-adapter';
 import { workbenchStore } from '~/lib/stores/workbench';
+import { assertNotProtected } from '~/lib/templates/protected';
 import { WORK_DIR } from '~/utils/constants';
 import { path } from '~/utils/path';
 import type { ProjectCommands } from '~/utils/projectCommands';
@@ -17,6 +18,10 @@ import type { ProjectCommands } from '~/utils/projectCommands';
 const MAX_TEXT_BYTES = 256_000;
 const MAX_OUTPUT_CHARS = 32_000;
 const INSTALL_DEPENDENCY_WAIT_MS = 4_000;
+
+/** One poll waits this long for a command to finish; a server never finishes, so it gets a short look. */
+const COMMAND_POLL_WAIT_MS = 30_000;
+const SERVER_POLL_WAIT_MS = 1_000;
 
 interface ProcessRecord {
   command: string;
@@ -70,6 +75,8 @@ function projectPath(input: unknown, allowRoot = false): { relative: string; abs
 }
 
 function assertUnlocked(filePath: string, directory = false) {
+  assertNotProtected(filePath, directory);
+
   const locked = directory ? workbenchStore.isFolderLocked(filePath) : workbenchStore.isFileLocked(filePath);
 
   if ('locked' in locked && locked.locked) {
@@ -938,7 +945,7 @@ export async function createProjectMcpBridge() {
         return unknownProcess(processId);
       }
 
-      await waitForProcess(record, 1000);
+      await waitForProcess(record, record.purpose === 'run' ? SERVER_POLL_WAIT_MS : COMMAND_POLL_WAIT_MS);
       assertProjectCurrent();
 
       return processResult(processId, record);

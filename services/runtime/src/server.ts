@@ -10,7 +10,7 @@ import { DeployTarget } from './deploy-target.js';
 import { DockerProvider } from './docker-provider.js';
 import { GitRequestError, GitStateError, gitLock, parseGitRequest, runGit } from './git-ops.js';
 import { GitRemoteError, runRemote } from './git-remote.js';
-import { mirrorEnv, proxyEnv, sandboxDns } from './egress-env.js';
+import { feedBuildArgs, mirrorEnv, nugetEnv, proxyEnv, sandboxDns } from './egress-env.js';
 import { allows, createAuthorize, MAX_RECHECK_FAILURES, type Authorize, type Grant } from './authorize.js';
 import { CapacityError, NotFoundError, SandboxManager } from './manager.js';
 import { installRunner } from './runner-install.js';
@@ -18,6 +18,8 @@ import { resolveProjectPath } from './parse.js';
 import { parsePreviewHost, signToken, verifyToken, type PreviewClaims } from './preview.js';
 import type { SandboxProvider } from './provider.js';
 import { createSandboxOps, type SandboxOps } from './sandbox-ops.js';
+import { parseTemplateInit, runTemplateInit } from './template-init.js';
+import { createTemplateJobs } from './template-jobs.js';
 
 type Manager = Pick<
   SandboxManager,
@@ -391,6 +393,22 @@ export function createServer(
   const withoutCookieDomain = (setCookie: string[] | undefined) =>
     setCookie?.map((cookie) => cookie.replace(/;\s*domain=[^;]*/gi, ''));
 
+  // Frameworks forbid framing by default, but the preview is a frame in the RakIT page. An app that restricts framing
+  // stays restricted: to itself and that page, since other previews and deployed apps are same-site and get the cookie.
+  const allowFraming = (headers: http.IncomingHttpHeaders) => {
+    const policy = `frame-ancestors 'self' ${options.allowedOrigins.join(' ')}`;
+    const csp = String(headers['content-security-policy'] ?? '');
+    const rewritten = csp.replace(/frame-ancestors[^;,]*/gi, policy);
+
+    if (rewritten !== csp) {
+      headers['content-security-policy'] = rewritten;
+    } else if (headers['x-frame-options'] !== undefined) {
+      headers['content-security-policy'] = csp ? `${csp}, ${policy}` : policy;
+    }
+
+    delete headers['x-frame-options'];
+  };
+
   async function handlePreview(
     req: http.IncomingMessage,
     res: http.ServerResponse,
@@ -453,7 +471,9 @@ export function createServer(
       agent: agentFor(target),
     });
     proxied.on('response', (response) => {
-      const headers = { ...response.headers, ...PREVIEW_HEADERS };
+      const headers: http.IncomingHttpHeaders = { ...response.headers, ...PREVIEW_HEADERS };
+      allowFraming(headers);
+
       const setCookie = withoutCookieDomain(response.headers['set-cookie']);
 
       if (setCookie) {
@@ -645,20 +665,38 @@ export function createServer(
     return { user, id: match[1], rest };
   };
 
+  const templateJobs = createTemplateJobs(runTemplateInit, (id) => manager.touch(id));
+
   async function handleInternal(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
     if (!sameSecret(req.headers['x-rakit-internal'], options.internalSecret)) {
       throw new HttpError(404, 'Not found');
     }
 
-    const match = /^\/runtime\/internal\/sandboxes\/([^/]+)\/git$/.exec(url.pathname);
+    const match = /^\/runtime\/internal\/sandboxes\/([^/]+)\/(git|template-init|template-status)$/.exec(url.pathname);
 
     if (!match || req.method !== 'POST' || !SANDBOX_ID.test(match[1])) {
       throw new HttpError(404, 'Not found');
     }
 
+    if (match[2] === 'template-status') {
+      return send(res, 200, { job: templateJobs.status(match[1]) });
+    }
+
     // Stopped counts too (idle, or the holder opened another workspace): git in a stopped container is a server error.
     if (!manager.info(match[1])?.running) {
       throw new HttpError(409, 'Sandbox is not running');
+    }
+
+    if (match[2] === 'template-init') {
+      let init;
+
+      try {
+        init = parseTemplateInit(await json(req));
+      } catch (error) {
+        throw error instanceof GitRequestError ? new HttpError(400, error.message) : error;
+      }
+
+      return send(res, 202, { job: templateJobs.start(provider, match[1], init) });
     }
 
     // The body of clone/fetch/push carries the auth header: it is never logged, and runRemote's errors are scrubbed.
@@ -1124,6 +1162,13 @@ export function serverConfig(env: NodeJS.ProcessEnv): { previewDomain: string; a
   return { previewDomain, appsDomain };
 }
 
+/** What sandboxes, app containers and app image builds get from the site configuration. */
+export function containerEnvs(env: NodeJS.ProcessEnv) {
+  const app = { ...proxyEnv(env), ...mirrorEnv(env) };
+
+  return { sandbox: { ...app, ...nugetEnv(env) }, app, buildArgs: feedBuildArgs(env) };
+}
+
 export async function main() {
   const socketPath = process.env.RUNTIME_DOCKER_SOCKET;
 
@@ -1132,8 +1177,8 @@ export async function main() {
   }
 
   const ociRuntime = process.env.RUNTIME_OCI_RUNTIME || undefined;
-  const containerEnv = { ...proxyEnv(process.env), ...mirrorEnv(process.env) };
-  const provider = new DockerProvider(socketPath, { ociRuntime, dns: sandboxDns(process.env), env: containerEnv });
+  const envs = containerEnvs(process.env);
+  const provider = new DockerProvider(socketPath, { ociRuntime, dns: sandboxDns(process.env), env: envs.sandbox });
   console.log(`[runtime] sandboxes run on ${ociRuntime ?? 'the daemon default runtime (runc)'}`);
   const internalSecret = process.env.RAKIT_INTERNAL_SECRET;
 
@@ -1183,7 +1228,10 @@ export async function main() {
   let deploy: DeployService | undefined;
 
   if (deploySocket) {
-    const target = new DeployTarget(new Docker({ socketPath: deploySocket }), { env: containerEnv });
+    const target = new DeployTarget(new Docker({ socketPath: deploySocket }), {
+      env: envs.app,
+      buildArgs: envs.buildArgs,
+    });
     target.ensureEdge().catch((error) => console.error('[runtime] deploy edge', error));
     deploy = createDeployService(
       target,

@@ -18,9 +18,9 @@ type Changes = { files: { status: string; path: string }[]; stat: string; patch:
 /**
  * One clean line from a model's answer, or null: inline reasoning (`<think>`) removed, then the first non-empty line that is not a code-fence line, without
  * surrounding quotes or backticks and without a leading "- ", control characters removed, whitespace collapsed, cut to
- * 100 characters at a word boundary.
+ * `max` characters at a word boundary.
  */
-export function cleanSubject(raw: string): string | null {
+export function cleanSubject(raw: string, max = 100): string | null {
   const answer = raw.replace(/<think>[\s\S]*?<\/think>/g, '');
 
   // Unclosed: the answer was cut off while still reasoning.
@@ -50,9 +50,9 @@ export function cleanSubject(raw: string): string | null {
       .trim();
   } while (line !== previous);
 
-  if (line.length > 100) {
-    const space = line.lastIndexOf(' ', 100);
-    line = line.slice(0, space > 0 ? space : 100);
+  if (line.length > max) {
+    const space = line.lastIndexOf(' ', max);
+    line = line.slice(0, space > 0 ? space : max);
   }
 
   return line || null;

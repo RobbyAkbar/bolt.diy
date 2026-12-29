@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BaseChat } from './BaseChat';
+import { llmPolicyStore, type ClientLlmPolicy } from '~/lib/stores/llmPolicy';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
 import { sessionStore, type Me } from '~/lib/stores/session';
 
@@ -71,5 +72,15 @@ describe('BaseChat new-project controls', () => {
 
     expect(screen.getByText('Starter templates')).toBeTruthy();
     sessionStore.set({ status: 'loading', me: null });
+  });
+  it('shows the public example prompts only while public starters are allowed', () => {
+    render(<BaseChat />);
+    expect(screen.getByText('Build a personal portfolio')).toBeTruthy();
+    cleanup();
+
+    llmPolicyStore.set({ mode: 'org', noEgress: false, starters: false } as ClientLlmPolicy);
+    render(<BaseChat />);
+    expect(screen.queryByText('Build a personal portfolio')).toBeNull();
+    llmPolicyStore.set(null);
   });
 });

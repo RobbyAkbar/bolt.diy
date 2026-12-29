@@ -8,6 +8,7 @@ export interface SelectOption<T extends string = string> {
 
   /** Options sharing a group are listed under that heading, like <optgroup>. */
   group?: string;
+  disabled?: boolean;
 }
 
 interface SelectProps<T extends string> {
@@ -74,7 +75,8 @@ export function Select<T extends string>({
             contentClassName,
           )}
         >
-          <DropdownMenu.RadioGroup value={value} onValueChange={(next) => onValueChange(next as T)}>
+          {/* Radix also reports a click on the current value; a native select stays silent. */}
+          <DropdownMenu.RadioGroup value={value} onValueChange={(next) => next !== value && onValueChange(next as T)}>
             {options.map((option, index) => (
               <Fragment key={option.value}>
                 {option.group && option.group !== options[index - 1]?.group && (
@@ -84,10 +86,12 @@ export function Select<T extends string>({
                 )}
                 <DropdownMenu.RadioItem
                   value={option.value}
+                  disabled={option.disabled}
                   className={classNames(
                     'flex cursor-pointer items-center gap-2 py-2 pl-8 pr-3 text-sm outline-none relative',
                     'text-bolt-elements-textPrimary',
                     'data-[highlighted]:bg-accent-500/10 data-[highlighted]:text-accent-500',
+                    'data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50',
                   )}
                 >
                   <DropdownMenu.ItemIndicator className="absolute left-3 flex items-center">

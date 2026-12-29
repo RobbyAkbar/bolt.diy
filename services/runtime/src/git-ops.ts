@@ -168,7 +168,7 @@ const clean = (value: unknown, max: number, what: string, { strip = '' } = {}) =
   return text && text.length <= max && !(strip && text.startsWith('-')) ? text : fail(`${what} is invalid`);
 };
 
-const remoteOf = (value: any): GitRemote => {
+export const remoteOf = (value: any): GitRemote => {
   const url = value?.url;
   const header = value?.authHeader;
 

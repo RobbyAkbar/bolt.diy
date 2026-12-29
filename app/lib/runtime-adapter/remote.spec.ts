@@ -347,7 +347,14 @@ describe('createRemoteRuntime', () => {
   it('delivers watch events with file content, honouring excludes', async () => {
     const { runtime } = setup();
     const cb = vi.fn();
-    runtime.watchPaths({ include: ['/home/project/**'], exclude: ['**/package-lock.json'], includeContent: true }, cb);
+    runtime.watchPaths(
+      {
+        include: ['/home/project/**'],
+        exclude: ['**/package-lock.json', '**/bin/Debug', '**/obj'],
+        includeContent: true,
+      },
+      cb,
+    );
     await runtime.fs.readdir('.');
 
     FakeSocket.all[0].message(
@@ -356,6 +363,8 @@ describe('createRemoteRuntime', () => {
         events: [
           { type: 'add_file', path: '/home/project/a.ts' },
           { type: 'change', path: '/home/project/package-lock.json' },
+          { type: 'add_file', path: '/home/project/src/bin/Debug/net10.0/app.dll' },
+          { type: 'add_file', path: '/home/project/src/obj/project.assets.json' },
           { type: 'remove_file', path: '/home/project/old.ts' },
           { type: 'add_file', path: '/home/project/big.dll' },
         ],

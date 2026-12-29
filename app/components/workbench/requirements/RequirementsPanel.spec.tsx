@@ -3,6 +3,7 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RequirementsPanel, RequirementsTabButton } from './RequirementsPanel';
 import { REQUIREMENTS_PATH, type Requirements } from '~/lib/common/requirements';
+import { t } from '~/lib/i18n';
 import { requirementsEdited } from '~/lib/requirements/client';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -68,6 +69,11 @@ const project = (role: OpenProject['role'], held: boolean) =>
   currentProject.set({ id: 'p1', role, held } as unknown as OpenProject);
 
 const written = () => JSON.parse(mocks.write.mock.calls[0][0]) as Requirements;
+
+const pick = (label: string, option: string) => {
+  fireEvent.keyDown(screen.getByLabelText(label), { key: 'ArrowDown' });
+  fireEvent.click(screen.getByRole('menuitemradio', { name: option }));
+};
 
 describe('RequirementsPanel', () => {
   beforeEach(() => {
@@ -153,7 +159,7 @@ describe('RequirementsPanel', () => {
     render(<RequirementsPanel />);
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Ubah' })[1]);
-    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'diterima' } });
+    pick('Status', t('requirements.status.diterima'));
     fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
 
     expect(await screen.findByText('Hanya pemilik proyek yang bisa menandai butir diterima.')).toBeTruthy();
@@ -168,7 +174,7 @@ describe('RequirementsPanel', () => {
     render(<RequirementsPanel />);
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Ubah' })[1]);
-    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'diterima' } });
+    pick('Status', t('requirements.status.diterima'));
     fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
 
     await waitFor(() => expect(mocks.write).toHaveBeenCalledTimes(1));
@@ -179,7 +185,7 @@ describe('RequirementsPanel', () => {
     render(<RequirementsPanel />);
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Ubah' })[1]);
-    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'diterima' } });
+    pick('Status', t('requirements.status.diterima'));
     fireEvent.click(screen.getByRole('button', { name: 'Simpan' }));
 
     await waitFor(() => expect(mocks.write).toHaveBeenCalledTimes(1));

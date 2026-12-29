@@ -9,7 +9,7 @@ import {
   type AnyMessage,
 } from '~/lib/persistence/messageMigration';
 
-export const MAX_AGENT_STEPS = 32;
+export const MAX_AGENT_STEPS = 64;
 
 /** These tools execute on the server and must never receive a client approval result. */
 export function isServerAgentTool(name: string | undefined): boolean {
@@ -52,6 +52,28 @@ export function isAgentPlan(value: unknown): value is AgentPlan {
 
 const EDIT_TOOLS = ['project_write_file', 'project_replace_lines', 'project_patch_file', 'project_delete_path'];
 
+/** Steps that only wait for a running command are counted apart, so a slow build does not use up the task. */
+function countSteps(parts: ReturnType<typeof getMessageParts>) {
+  const all = parts ?? [];
+  const starts = all.flatMap((part, index) => (part.type === 'step-start' ? [index] : []));
+  const steps = starts.length > 0 ? starts.map((start, index) => all.slice(start, starts[index + 1])) : [all];
+  const calls = steps.map((step) => step.filter((part) => getToolName(part)));
+
+  const waits = calls.filter(
+    (tools) =>
+      tools.length > 0 &&
+      tools.every((part) => {
+        const output = getToolOutput(part) as Record<string, unknown> | undefined;
+
+        return (
+          getToolName(part) === 'project_get_process_output' && output?.status === 'running' && output.purpose !== 'run'
+        );
+      }),
+  ).length;
+
+  return { waits, steps: (starts.length > 0 ? starts.length : calls[0].length > 0 ? 1 : 0) - waits };
+}
+
 export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
   const userIndex = messages.findLastIndex((message) => message.role === 'user');
 
@@ -80,6 +102,7 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
   let completedAt = -1;
   let blocked = false;
   let steps = 0;
+  let waits = 0;
   let position = 0;
 
   const evidence: string[] = [];
@@ -96,8 +119,9 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
     }
 
     const parts = getMessageParts(message) ?? [];
-    steps +=
-      parts.filter((part) => part.type === 'step-start').length || (parts.some((part) => getToolName(part)) ? 1 : 0);
+    const counted = countSteps(parts);
+    steps += counted.steps;
+    waits += counted.waits;
 
     for (const part of parts) {
       const name = getToolName(part);
@@ -135,7 +159,11 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
         blocked = true;
       }
 
-      const failed = output.isError === true || (typeof output.exitCode === 'number' && output.exitCode !== 0);
+      // ripgrep exits with 1 when nothing matches: an answer, not a failure.
+      const noMatches = name === 'project_search_content' && output.exitCode === 1;
+
+      const failed =
+        output.isError === true || (typeof output.exitCode === 'number' && output.exitCode !== 0 && !noMatches);
 
       const commandResult =
         name === 'project_run_command' || name === 'project_get_process_output' || name === 'project_run';
@@ -283,7 +311,7 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
       ? 'blocked'
       : completed
         ? 'ready'
-        : steps >= MAX_AGENT_STEPS
+        : steps >= MAX_AGENT_STEPS || waits >= MAX_AGENT_STEPS
           ? 'limited'
           : 'pending';
 
@@ -352,7 +380,7 @@ export function getAgentLoopInstructions(progress: ReturnType<typeof getAgentLoo
   }
 
   if (progress.status === 'limited') {
-    return `The ${MAX_AGENT_STEPS}-step task limit was reached. Stop using tools and report actual progress, unmet completion criteria, and checks that did not pass.`;
+    return `The ${MAX_AGENT_STEPS}-step task limit was reached. Stop using tools and report actual progress, unmet completion criteria, and checks that did not pass. Tell the user that a new message continues the work with a fresh step limit.`;
   }
 
   if (progress.status === 'ready') {
@@ -369,7 +397,7 @@ export function getAgentLoopInstructions(progress: ReturnType<typeof getAgentLoo
     ? `Poll the dependency install with project_get_process_output and processId ${JSON.stringify(progress.installingProcessId)}. Wait for exit code 0 before starting the app or running checks.`
     : progress.needsCommandRepair && !progress.retryCreatePath
       ? remote
-        ? 'Recover the failed command. Use its process output to check whether dependencies finished installing. After the cause is resolved, update .rakit/run.json if needed and start the app with project_run with action "up", or retry the check with project_run_command.'
+        ? 'Recover the failed command. Read its error and logTail or process output. Fix every reported error, and the same mistake elsewhere in the changed files, before running again. Then update .rakit/run.json if needed and start the app with project_run with action "up", or retry the check with project_run_command.'
         : 'Recover the failed command. Use its process output to check whether dependencies finished installing. Retry the dev server or check with project_run_command after the cause is resolved.'
       : progress.needsRepair
         ? progress.retryCreatePath
@@ -379,8 +407,8 @@ export function getAgentLoopInstructions(progress: ReturnType<typeof getAgentLoo
           ? 'Follow the plan for the existing project. Use project_run_command when you need to install dependencies or check the project before editing. Use project_write_file to create files or replace a starter placeholder with complete source. For targeted edits, use project_replace_lines after a numbered read. Implement the requested changes before reporting completion.'
           : !progress.nothingToRun && !progress.ran
             ? remote
-              ? 'Run the changed app now: write or update .rakit/run.json, then call project_run with action "up". Inspect its status.'
-              : 'Run the changed app or program now with project_run_command and purpose="run". Inspect its output.'
+              ? 'Finish every planned edit first, including registrations, configuration and any database migration the project needs. Once the change is complete, run the app: write or update .rakit/run.json, then call project_run with action "up". Inspect its status.'
+              : 'Finish every planned edit first, including registrations, configuration and any database migration the project needs. Once the change is complete, run the app or program with project_run_command and purpose="run". Inspect its output.'
             : !progress.nothingToRun && !progress.tested
               ? 'Run the smallest relevant check now with project_run_command and purpose="test". Prefer an existing project script that checks the changed source. Wait for exit code 0; repair failures before continuing.'
               : progress.plan?.requiresPreview && !progress.previewReady

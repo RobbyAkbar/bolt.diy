@@ -171,6 +171,10 @@ export const chatRequestSchema = z
           .string()
           .refine((s) => utf8Bytes(s) <= RULES_LIMITS.PROJECT_BYTES, '.rakit/rules.md exceeds 16 KB')
           .optional(),
+        overview: z
+          .string()
+          .refine((s) => utf8Bytes(s) <= RULES_LIMITS.OVERVIEW_BYTES, '.rakit/overview.md exceeds 16 KB')
+          .optional(),
         requirements: requirementsSchema
           .refine((d) => checkLimits(d) === null, 'requirements.json is too large')
           .optional(),

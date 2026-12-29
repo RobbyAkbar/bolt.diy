@@ -94,6 +94,9 @@ version that is not newer, **back up** (no backup, no upgrade; downtime as above
 images into the three Docker daemons, switch `/opt/rakit/current`, run `rakit install --from-upgrade` and
 `rakit verify`.
 
+- Before upgrading, remove any user name or password (any `@`) from `RAKIT_NUGET_SOURCE` in
+  `/etc/rakit/rakit.env` (write an `@` in the path as `%40`). If the upgrade already failed at `install` for this
+  reason, edit `rakit.env` and run `rakit install` of the current release (`/opt/rakit/current`); no restore is needed.
 - A failure **before** `/opt/rakit/current` moves changes nothing and the running version keeps running.
 - A failure after it prints the way back, with the exact paths:
   `rakit: Upgrade failed at <step>. To go back: /opt/rakit/releases/<old>/rakit restore <backup> --master-key <key file>`.
@@ -127,8 +130,30 @@ All five mirror keys and `RAKIT_CA_FILE` are in [INSTALL.md](INSTALL.md); change
 - `RAKIT_NPM_REGISTRY` and `RAKIT_PIP_INDEX_URL` are handed to sandboxes and deployed apps as the variables npm and pip
   read.
 - `RAKIT_NUGET_SOURCE` and `RAKIT_MAVEN_MIRROR` are written into the sandbox image (`bolt-sandbox:site`) at install.
+  With `RAKIT_NUGET_SOURCE` set, NuGet restores in sandboxes use that image's configuration instead of the project's
+  `nuget.config`, and deploy builds get the URL as the `NUGET_SOURCE` build argument. A .NET deploy build does not
+  trust `RAKIT_CA_FILE`, so an https NuGet mirror with a certificate from a company CA fails there.
+- .NET mirrors need a project template version that includes the http and dependency-check fixes. With an older one,
+  deploy builds need an https mirror, and the `deps` quality gate reads the project's `nuget.config` and fails without
+  internet.
 - `RAKIT_DOCKER_MIRROR` becomes `registry-mirrors` of the two rootless Docker daemons.
 - `RAKIT_CA_FILE` is also added to the sandbox image's trust store.
+
+**Packaged .NET feed.** A package built with the `dotnet` toolchain carries an offline NuGet feed: in the sandbox
+image and in the image `rakit-feed-dotnet:<version>` of the deploy daemon. It is used only with
+`RAKIT_EGRESS_INTERNET=off`. Sandboxes then restore from the feed, the dependency check of the quality gates reports
+"skipped", and deploy builds of Dockerfiles that declare `PACKAGE_FEED_IMAGE` get the feed image. A client mirror
+(`RAKIT_NUGET_SOURCE`) wins over the feed. A package that is not in the feed cannot be restored without internet or a
+mirror. `rakit verify` checks the feed in the sandbox image and the feed image.
+
+The `dotnet` toolchain is **.NET 10 only**: a project that targets `net8.0` has no matching runtime in a recreated
+sandbox and must be moved to `net10.0`.
+
+**Existing sandboxes keep their old settings.** A sandbox container gets these variables when it is created; stopping
+and opening it again does not change them. The runtime removes a container only together with its files, after it has
+been stopped for 30 days (and the app no longer keeps the chat). To apply a change sooner, remove the container and not
+its volume: `docker -H unix://<sandbox socket> rm -f bolt-sb-<id>`. The next open creates it again with the current
+settings; `/home/project` stays, anything installed elsewhere in the container is lost.
 
 **Limits for deployed apps (offline deploy).** The package carries the images a deploy needs: the edge, the managed
 databases (`postgres:16-alpine`, `mariadb:11`, `mcr.microsoft.com/mssql/server:2022-latest`) and the base images of
@@ -146,6 +171,14 @@ deploy images together; a git checkout rebuilds only what you tell it to. After 
 1. Build the app and runtime images: `docker compose --profile production build app-prod runtime`.
 2. **If `services/runtime/image/` changed, rebuild the sandbox image** in the daemon the sandboxes run on (tag the old
    one first, to go back): `DOCKER_HOST=unix://<sandbox socket> docker build -t bolt-sandbox:latest services/runtime/image`.
+   With the `dotnet` toolchain (`--build-arg "TOOLCHAINS=node python dotnet"`) the build also needs
+   `--build-context dotnet=docker-image://mcr.microsoft.com/dotnet/sdk:10.0 --build-context feeds=<feed directory>`;
+   without `feeds` the image has no offline package feed and no project template. The build needs BuildKit
+   (`docker buildx`).
+   `RAKIT_NUGET_SOURCE` and `RAKIT_OFFLINE_NUGET=1` set by hand need an image that has the matching file: the mirror
+   file exists only in the image `services/runtime/host/build-site-image.sh` makes with `RAKIT_NUGET_SOURCE` set
+   (`bolt-sandbox:site`), the feed file only in an image built with the `feeds` context. With another `RUNTIME_IMAGE`
+   every .NET restore fails.
    A Kata daemon has no network to build with: build in the rootless `bolt-sandbox` daemon and copy it over,
    `docker -H unix://<rootless socket> save bolt-sandbox:latest | docker -H unix:///run/bolt-vm-docker/docker.sock load`
    (what `services/runtime/host/kata/setup-kata-host.sh` does on its first run).
@@ -155,7 +188,8 @@ deploy images together; a git checkout rebuilds only what you tell it to. After 
    company Git host is refused with "Pemindai rahasia (gitleaks) tidak ada di image sandbox".
 4. Recreate the services: `docker compose --profile production up -d`.
 
-A running sandbox keeps the image it was started from; it picks up the new one the next time it starts.
+A sandbox keeps the image its container was created from, also after it is stopped and started again. To apply the
+new one sooner, see **Existing sandboxes keep their old settings** above.
 
 ## Moving an existing git-checkout install to rakit
 

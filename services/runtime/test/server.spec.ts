@@ -105,6 +105,14 @@ describe('runtime server', () => {
         return res.end(`<!doctype html><html><HEAD><title>t</title></HEAD>${req.headers['accept-encoding']}</html>`);
       }
 
+      const framing = new URL(req.url!, 'http://app').searchParams;
+
+      for (const name of ['x-frame-options', 'content-security-policy']) {
+        if (framing.has(name)) {
+          res.setHeader(name, framing.get(name)!);
+        }
+      }
+
       res.setHeader('set-cookie', 'app=1; Domain=bolt.microo.dev; Path=/');
       res.end(
         `hello ${req.url} host=${req.headers.host} fwd=${req.headers['x-forwarded-host']} cookie=${req.headers.cookie ?? ''}`,
@@ -303,6 +311,60 @@ describe('runtime server', () => {
 
     it('answers 400 for a bad request', async () => {
       expect((await post({ 'x-rakit-internal': INTERNAL }, { op: 'nope' })).status).toBe(400);
+    });
+
+    describe('template init', () => {
+      const call = (route: string, headers: Record<string, string>, body: unknown = {}, id = HEX) =>
+        fetch(`http://${base}/runtime/internal/sandboxes/${id}/${route}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: JSON.stringify(body),
+        });
+      const ok = { 'x-rakit-internal': INTERNAL };
+      const request = {
+        slug: 't', sha: 'builtin-1', author: { name: 'A', email: 'a@b' }, source: null, generator: ['true'],
+        variableFiles: [], values: {}, setup: [], requires: [],
+      };
+
+      it.each(['template-init', 'template-status'])('answers 404 on %s without the secret', async (route) => {
+        const res = await call(route, {}, request);
+        expect(res.status).toBe(404);
+        expect(await res.json()).toEqual({ error: 'Not found' });
+        expect(provider.exec).not.toHaveBeenCalled();
+      });
+
+      it('refuses a stopped sandbox and an invalid body', async () => {
+        const stopped = await call('template-init', ok, request, 'f'.repeat(16));
+        expect(stopped.status).toBe(409);
+        expect(await stopped.json()).toEqual({ error: 'Sandbox is not running' });
+
+        const invalid = await call('template-init', ok, { ...request, slug: '../x' });
+        expect(invalid.status).toBe(400);
+        expect(await invalid.json()).toEqual({ error: 'slug is invalid' });
+      });
+
+      it('starts a job and answers 202', async () => {
+        let release!: (code: number) => void;
+        const exit = new Promise<number>((r) => (release = r));
+        provider.exec.mockImplementationOnce(async () => ({ ...fakeSession(), onData: vi.fn(), exit }));
+        const res = await call('template-init', ok, request);
+        expect(res.status).toBe(202);
+        expect(await res.json()).toEqual({ job: { state: 'running', step: 'check' } });
+
+        // Ended here: the job holds this sandbox's git lock, which the tests after this one need.
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        release(1);
+        await vi.waitFor(async () => expect(await (await call('template-status', ok)).json()).toMatchObject({ job: { state: 'failed' } }));
+        warn.mockRestore();
+      });
+
+      it('answers the status of a sandbox without a job, running or not', async () => {
+        for (const id of [HEX.split('').reverse().join(''), 'f'.repeat(16)]) {
+          const res = await call('template-status', ok, {}, id);
+          expect(res.status).toBe(200);
+          expect(await res.json()).toEqual({ job: null });
+        }
+      });
     });
 
     describe('remote operations', () => {
@@ -975,6 +1037,24 @@ describe('runtime server', () => {
 
       return set.split(';')[0];
     }
+
+    const ONLY_RAKIT = `frame-ancestors 'self' ${ORIGIN} ${RAKIT_ORIGIN}`;
+
+    it.each([
+      ['both headers', 'DENY', "default-src 'none'; frame-ancestors 'none'; img-src *", `default-src 'none'; ${ONLY_RAKIT}; img-src *`],
+      ['X-Frame-Options alone', 'SAMEORIGIN', undefined, ONLY_RAKIT],
+      ['X-Frame-Options and an unrelated CSP', 'DENY', "default-src 'self'", `default-src 'self', ${ONLY_RAKIT}`],
+      ['no framing rule', undefined, "default-src 'self'", "default-src 'self'"],
+    ])('lets only the RakIT page and the app itself frame it: %s', async (_name, xfo, csp, expected) => {
+      const query = new URLSearchParams({
+        ...(xfo ? { 'x-frame-options': xfo } : {}),
+        ...(csp ? { 'content-security-policy': csp } : {}),
+      });
+      const res = await preview(`/framed?${query}`, { cookie: await cookie() });
+
+      expect(res.headers.get('x-frame-options')).toBeNull();
+      expect(res.headers.get('content-security-policy')).toBe(expected);
+    });
 
     it('trades a token for a cookie and proxies HTTP with CORP', async () => {
       const res = await preview('/x', { cookie: await cookie() });

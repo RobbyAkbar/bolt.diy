@@ -105,6 +105,56 @@ describe('rakit verify', () => {
   });
 });
 
+describe('rakit verify: the packaged .NET feed', () => {
+  function withFeeds(feeds = 'dotnet 1.0.0\nsdk sha256:abc\n') {
+    const s = site({ installed: true });
+    writeFileSync(join(s.rel, 'FEEDS'), feeds);
+
+    return s;
+  }
+
+  const imageArgs = () =>
+    callOrder()
+      .find((c) => BASE(c) === 'check-image.sh')!
+      .slice(1);
+
+  it('checks the sandbox image for that version and the feed image in the deploy daemon', () => {
+    const s = withFeeds();
+    const r = s.run(['verify']);
+
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('PASS feed dotnet 1.0.0\n');
+    expect(imageArgs()).toEqual(['bolt-sandbox:site', 'node python', '1.0.0']);
+    expect(callOrder()).toContainEqual(['docker', 'image', 'inspect', 'rakit-feed-dotnet:1.0.0']);
+    expect(readFileSync(join(s.d, 'calls.image'), 'utf8')).toBe('unix:///run/user/998/docker.sock\n');
+  });
+
+  it('fails when the deploy daemon has no feed image', () => {
+    const r = withFeeds().run(['verify'], { env: { IMAGE_MISSING: '1' } });
+
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain(
+      'FAIL feed dotnet 1.0.0 (cannot find image rakit-feed-dotnet:1.0.0, or cannot reach the deploy daemon)',
+    );
+    expect(r.stdout).not.toContain('PASS feed');
+  });
+
+  it('fails on a FEEDS file without a usable version', () => {
+    const r = withFeeds('sdk sha256:abc\n').run(['verify']);
+
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("FEEDS has no valid 'dotnet <version>' line");
+    expect(ran('check-image.sh')).toBe(false);
+  });
+
+  it('says nothing about a feed without FEEDS', () => {
+    const r = site({ installed: true }).run(['verify']);
+
+    expect(r.stdout).not.toContain('feed');
+    expect(imageArgs()).toHaveLength(2);
+  });
+});
+
 describe('rakit verify: the CA bundle for the caddy routes check', () => {
   const bundle = (s: ReturnType<typeof site>) => readFileSync(join(s.d, 'calls.bundle'), 'utf8');
   const bundlePath = (s: ReturnType<typeof site>) => bundle(s).split('\n')[0].replace('BUNDLE=', '');

@@ -1,6 +1,7 @@
 import { atom, map, type MapStore } from 'nanostores';
 import type { ActionCallbackData } from './message-parser';
 import type { Runtime } from '~/lib/runtime-adapter';
+import { assertNotProtected } from '~/lib/templates/protected';
 import type { ActionAlert, BoltAction, DeployAlert, FileHistory, SupabaseAction, SupabaseAlert } from '~/types/actions';
 import { createScopedLogger } from '~/utils/logger';
 import { path as nodePath } from '~/utils/path';
@@ -375,6 +376,8 @@ export class ActionRunner {
     ) {
       throw new Error(`Cannot write file outside the project directory: ${action.filePath}`);
     }
+
+    assertNotProtected(relativePath);
 
     let folder = nodePath.dirname(relativePath);
 

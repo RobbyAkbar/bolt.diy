@@ -12,6 +12,7 @@ import { description } from '~/lib/persistence';
 import { ActionRunner } from '~/lib/runtime/action-runner';
 import type { ActionCallbackData, ArtifactCallbackData } from '~/lib/runtime/message-parser';
 import { runtime } from '~/lib/runtime-adapter';
+import { assertNotProtected, protectedBlock } from '~/lib/templates/protected';
 import type { ActionAlert, BoltAction, DeployAlert, SupabaseAlert } from '~/types/actions';
 import type { ITerminal } from '~/types/terminal';
 import { WORK_DIR } from '~/utils/constants';
@@ -404,6 +405,8 @@ export class WorkbenchStore {
   }
 
   async saveFile(filePath: string) {
+    assertNotProtected(filePath);
+
     const documents = this.#editorStore.documents.get();
     const document = documents[filePath];
 
@@ -427,6 +430,8 @@ export class WorkbenchStore {
 
   /** Persist a complete UTF-8 file body while preserving FilesStore change history. */
   async saveFileContent(filePath: string, content: string) {
+    assertNotProtected(filePath);
+
     const file = this.#filesStore.getFile(filePath);
 
     if (!file) {
@@ -558,6 +563,8 @@ export class WorkbenchStore {
   }
 
   async createFile(filePath: string, content: string | Uint8Array = '') {
+    assertNotProtected(filePath);
+
     try {
       const success = await this.#filesStore.createFile(filePath, content);
 
@@ -583,6 +590,8 @@ export class WorkbenchStore {
   }
 
   async createFolder(folderPath: string) {
+    assertNotProtected(folderPath, true);
+
     try {
       return await this.#filesStore.createFolder(folderPath);
     } catch (error) {
@@ -592,6 +601,8 @@ export class WorkbenchStore {
   }
 
   async deleteFile(filePath: string) {
+    assertNotProtected(filePath);
+
     try {
       const currentDocument = this.currentDocument.get();
       const isCurrentFile = currentDocument?.filePath === filePath;
@@ -630,6 +641,8 @@ export class WorkbenchStore {
   }
 
   async deleteFolder(folderPath: string) {
+    assertNotProtected(folderPath, true);
+
     try {
       const currentDocument = this.currentDocument.get();
       const isInCurrentFolder = currentDocument?.filePath?.startsWith(folderPath + '/');
@@ -859,6 +872,25 @@ export class WorkbenchStore {
 
       if (relativePath === '..' || relativePath.startsWith('../') || path.isAbsolute(relativePath)) {
         throw new Error(`Cannot update file outside the project directory: ${data.action.filePath}`);
+      }
+
+      // The runner refuses and marks the action; nothing below may touch the store or the editor.
+      const refusal = protectedBlock(fullPath);
+
+      if (refusal) {
+        if (!isStreaming && !this.#reloadedMessages.has(data.messageId)) {
+          // `description` is what the user reads, `content` what "Ask RakIT" sends to the model.
+          this.actionAlert.set({
+            type: 'error',
+            title: 'Protected file',
+            description: refusal,
+            content: `${relativePath} was NOT changed: ${refusal}\nDo not write this file again.`,
+          });
+        }
+
+        await artifact.runner.runAction(data, isStreaming);
+
+        return;
       }
 
       /*

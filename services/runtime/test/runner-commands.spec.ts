@@ -353,6 +353,29 @@ describe('rakit-run commands', () => {
     expect(listStateNames(ctx.paths)).toEqual([]);
   });
 
+  // PostgreSQL runs as its own user: without CAP_SYS_PTRACE even root cannot read that process's environ.
+  it('sees and stops a server whose environ it may not read', async () => {
+    const port = await freePort();
+    const node = `${tmp}/node`;
+    fs.copyFileSync(process.execPath, node);
+    fs.chmodSync(node, 0o111); // the kernel hides /proc/<pid> of a program its user may not read
+
+    const root = process.getuid!() === 0 ? 'setpriv --reuid=65534 --clear-groups ' : '';
+    const program = root ? process.execPath : node;
+    writeConfig([
+      { name: DB, command: `exec ${root}${program} -e "require('net').createServer().listen(${port})"`, port },
+    ]);
+    expect((await run(['up'])).code).toBe(0);
+
+    const { pid } = readState(ctx.paths, DB)!;
+    extraPids.push(pid);
+    expect(() => environOf(pid)).toThrow(/EACCES|EPERM/);
+    expect(proc(status(ctx), DB).state).toBe('running');
+
+    expect((await run(['down'])).code).toBe(0);
+    await until(() => gone(pid), 3000);
+  });
+
   it('down stops a backgrounded child that outlived its exited leader', async () => {
     const port = await freePort();
     writeConfig([

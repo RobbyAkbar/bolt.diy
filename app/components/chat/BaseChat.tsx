@@ -12,6 +12,9 @@ import LlmErrorAlert from './LLMApiAlert';
 import { Messages, type DisplayMessage } from './Messages.client';
 import ProgressCompilation from './ProgressCompilation';
 import StarterTemplates from './StarterTemplates';
+import { TemplateCatalog } from './TemplateCatalog';
+import { TemplateConfirm } from './TemplateConfirm';
+import { TemplateProgress } from './TemplateProgress';
 import { ToolApprovalTray } from './ToolApprovalTray';
 import { ExamplePrompts } from '~/components/chat/ExamplePrompts';
 import { ImportFolderButton } from '~/components/chat/ImportFolderButton';
@@ -30,6 +33,7 @@ const LazyWorkbench = lazy(() =>
 import type { ChatMode } from '~/lib/common/chat-mode';
 import { StickToBottom, useStickToBottomContext } from '~/lib/hooks';
 import type { ModelInfo } from '~/lib/modules/llm/types';
+import { useLlmPolicy } from '~/lib/stores/llmPolicy';
 import { currentProject } from '~/lib/stores/project';
 import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
 import { useCompanyGit } from '~/lib/stores/session';
@@ -163,6 +167,9 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const showWorkbench = useStore(workbenchStore.showWorkbench);
 
     const project = useStore(currentProject);
+
+    // Public demo prompts follow the public starters: off in org mode until the admin allows them.
+    const publicExamples = useLlmPolicy()?.starters !== false;
 
     // Inside an existing project the workspace is shared: no clone, import or starter template over it.
     const offerNewProject = !chatStarted && !project;
@@ -478,6 +485,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 </div>
                 {chatMode === 'build' && <ToolApprovalTray messages={messages} addToolOutput={addToolOutput} />}
                 {incomingProgressAnnotations && <ProgressCompilation data={incomingProgressAnnotations} />}
+                <TemplateProgress chatStarted={chatStarted} />
+                <TemplateConfirm />
                 <ChatBox
                   isModelSettingsCollapsed={isModelSettingsCollapsed}
                   setIsModelSettingsCollapsed={setIsModelSettingsCollapsed}
@@ -558,6 +567,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
               )}
               <div className="flex flex-col gap-5">
                 {!chatStarted &&
+                  publicExamples &&
                   ExamplePrompts((event, messageInput) => {
                     if (isStreaming) {
                       handleStop?.();
@@ -566,6 +576,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
                     handleSendMessage?.(event, messageInput);
                   })}
+                {offerNewProject && <TemplateCatalog />}
                 {offerNewProject && <StarterTemplates />}
               </div>
             </div>

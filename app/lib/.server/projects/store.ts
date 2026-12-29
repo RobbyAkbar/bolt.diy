@@ -1,5 +1,6 @@
 import { CAN } from './access';
 import { randomSandboxId, slugify, uniqueSlug, UNTITLED } from './ids';
+import { migrate } from '~/lib/.server/db/migrations';
 import { matchesAdminUsers, type Role } from '~/lib/.server/org/auth';
 import { readEnv, type UsageContext } from '~/lib/.server/usage/identity';
 
@@ -28,6 +29,8 @@ export type Project = {
   prId: string | null;
   prUrl: string | null;
   prState: 'open' | 'merged' | 'closed' | null;
+  templateId: string | null;
+  templateSha: string | null;
 };
 
 export type Member = {
@@ -64,6 +67,8 @@ type ProjectRow = {
   pr_id: string | null;
   pr_url: string | null;
   pr_state: string | null;
+  template_id: string | null;
+  template_sha: string | null;
 };
 
 const toProject = (r: ProjectRow): Project => ({
@@ -89,6 +94,8 @@ const toProject = (r: ProjectRow): Project => ({
   prId: r.pr_id,
   prUrl: r.pr_url,
   prState: r.pr_state === 'open' || r.pr_state === 'merged' || r.pr_state === 'closed' ? r.pr_state : null,
+  templateId: r.template_id,
+  templateSha: r.template_sha,
 });
 
 export function activeLease(p: Pick<Project, 'leaseUserId' | 'leaseExpiresAt'>, now: number): Lease | null {
@@ -243,6 +250,43 @@ export async function updateProjectGit(
     .prepare(`UPDATE projects SET ${sets.join(', ')} WHERE id = ?`)
     .bind(...values, id)
     .run();
+}
+
+/** false when the project already has a template: the first claim wins. */
+export async function claimTemplate(db: D1Database, projectId: string, templateId: string): Promise<boolean> {
+  await migrate(db);
+
+  const res = await db
+    .prepare('UPDATE projects SET template_id = ? WHERE id = ? AND template_id IS NULL')
+    .bind(templateId, projectId)
+    .run();
+
+  return res.meta.changes > 0;
+}
+
+/** Undoes a claim that never got applied. */
+export async function releaseTemplate(db: D1Database, projectId: string): Promise<void> {
+  await migrate(db);
+  await db
+    .prepare('UPDATE projects SET template_id = NULL WHERE id = ? AND template_sha IS NULL')
+    .bind(projectId)
+    .run();
+}
+
+export async function markTemplateApplied(
+  db: D1Database,
+  projectId: string,
+  templateId: string,
+  sha: string,
+): Promise<boolean> {
+  await migrate(db);
+
+  const res = await db
+    .prepare('UPDATE projects SET template_sha = ? WHERE id = ? AND template_id = ? AND template_sha IS NULL')
+    .bind(sha, projectId, templateId)
+    .run();
+
+  return res.meta.changes > 0;
 }
 
 /** Replaces the default name once (first chat title); the slug follows. Later calls are no-ops. */

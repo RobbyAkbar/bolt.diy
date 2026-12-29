@@ -50,7 +50,7 @@ export async function call(method: string, url: string, body?: unknown): Promise
 
     const json = (await res.json().catch(() => null)) as any;
 
-    return { ok: res.ok, body: res.ok ? json : { error: json?.error ?? res.statusText } };
+    return { ok: res.ok, body: res.ok ? json : { ...json, error: json?.error ?? res.statusText } };
   } catch (error) {
     return { ok: false, body: { error: error instanceof Error ? error.message : 'Network error' } };
   }
