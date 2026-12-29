@@ -32,7 +32,10 @@ vi.mock('~/lib/stores/workbench', () => ({
 vi.mock('./ripgrepClient', () => ({ searchWithRipgrep: vi.fn() }));
 
 import { callProjectMcpTool, closeProjectMcpBridge, createProjectMcpBridge, startRestoredProject } from './projectMcp';
+import { currentProject } from '~/lib/stores/project';
+import { sessionStore, type Me } from '~/lib/stores/session';
 import { workbenchStore } from '~/lib/stores/workbench';
+import { templateState } from '~/lib/templates/client';
 
 let bridge: Awaited<ReturnType<typeof createProjectMcpBridge>> | undefined;
 
@@ -822,5 +825,53 @@ describe('project_run', () => {
     );
     expect(weird.isError).toBe(true);
     expect((weird.content as Array<{ text: string }>)[0].text).toContain('weird');
+  });
+});
+
+describe('template protected paths', () => {
+  const content = 'echo ok\n';
+
+  const signIn = (role: Me['role']) => {
+    sessionStore.set({ status: 'ready', me: { userId: 'u', role } as Me });
+    currentProject.set({ id: 'p1', held: true } as never);
+    templateState.set({ projectId: 'p1', view: { template: null, state: 'applied', protectedPaths: ['eng/**'] } });
+    workbenchStore.files.set({
+      '/home/project/eng': { type: 'folder' },
+      '/home/project/eng/gates.sh': { type: 'file', content, isBinary: false },
+    });
+    saveFileContent.mockClear();
+  };
+
+  afterEach(() => {
+    currentProject.set(undefined);
+    templateState.set(null);
+    sessionStore.set({ status: 'loading', me: null });
+  });
+
+  it('refuses a business user write and folder delete with the refusal text', async () => {
+    signIn('business');
+    bridge = await createProjectMcpBridge();
+
+    for (const [tool, args] of [
+      ['project_write_file', { path: 'eng/gates.sh', content: 'echo no\n' }],
+      ['project_delete_path', { path: 'eng', recursive: true }],
+    ] as const) {
+      const result = await bridge.callTool(tool, args);
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual([{ type: 'text', text: expect.stringContaining('dikelola tim IT') }]);
+    }
+
+    expect(saveFileContent).not.toHaveBeenCalled();
+    expect(workbenchStore.files.get()['/home/project/eng/gates.sh']).toMatchObject({ content });
+  });
+
+  it('lets a developer write', async () => {
+    signIn('developer');
+    bridge = await createProjectMcpBridge();
+
+    const result = await bridge.callTool('project_write_file', { path: 'eng/gates.sh', content: 'echo yes\n' });
+
+    expect(result.isError).not.toBe(true);
+    expect(saveFileContent).toHaveBeenCalledOnce();
   });
 });

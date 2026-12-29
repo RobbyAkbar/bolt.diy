@@ -2,7 +2,8 @@ import type { UIMessage } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
 import { openThreadWorkspace, planThreadOpen, settleWorkspace, threadSummary } from './projectWorkspace';
 
-const { remote, enterProject, loadRepo } = vi.hoisted(() => ({
+const { remote, enterProject, loadRepo, loadTemplateView } = vi.hoisted(() => ({
+  loadTemplateView: vi.fn(async () => undefined),
   remote: { sandboxId: vi.fn(), fresh: vi.fn(), settle: vi.fn() },
   enterProject: vi.fn(async (..._args: unknown[]): Promise<Record<string, unknown>> => ({ held: true })),
   loadRepo: vi.fn(async () => undefined),
@@ -11,6 +12,7 @@ const { remote, enterProject, loadRepo } = vi.hoisted(() => ({
 vi.mock('~/lib/runtime-adapter', () => ({ runtime: Promise.resolve({ kind: 'remote', remote }) }));
 vi.mock('~/lib/stores/project', () => ({ enterProject }));
 vi.mock('~/lib/repo/client', () => ({ loadRepo }));
+vi.mock('~/lib/templates/client', () => ({ loadTemplateView }));
 
 describe('planThreadOpen', () => {
   it.each([
@@ -101,6 +103,16 @@ describe('openThreadWorkspace', () => {
     enterProject.mockResolvedValueOnce({ held: true, repoPath: 'g/a', workBranch: null });
     await openThreadWorkspace({ projectId: 'p1' });
     expect(loadRepo).toHaveBeenCalledTimes(2);
+  });
+
+  it('a project with a template loads its template view', async () => {
+    remote.fresh.mockResolvedValue(false);
+    await openThreadWorkspace({ projectId: 'p1' });
+    expect(loadTemplateView).not.toHaveBeenCalled();
+
+    enterProject.mockResolvedValueOnce({ held: true, templateId: 't1' });
+    await openThreadWorkspace({ projectId: 'p1' });
+    expect(loadTemplateView).toHaveBeenCalledTimes(1);
   });
 
   it('settleWorkspace swallows a failed settle', async () => {

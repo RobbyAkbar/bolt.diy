@@ -11,6 +11,9 @@ import {
   setMember,
   updateProject,
   activeLease,
+  claimTemplate,
+  markTemplateApplied,
+  releaseTemplate,
 } from './store';
 import { projectsKit } from './test-kit';
 import type { OrgEnv } from '~/lib/.server/org/auth';
@@ -29,6 +32,23 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('project store', () => {
+  it('template: claimed once, applied once for that template, released only before it is applied', async () => {
+    const p = await createProject(db, { name: 'Gudang', ownerId: ani.userId });
+    expect(p).toMatchObject({ templateId: null, templateSha: null });
+
+    expect(await claimTemplate(db, p.id, 't1')).toBe(true);
+    expect(await claimTemplate(db, p.id, 't2')).toBe(false);
+    await releaseTemplate(db, p.id);
+    expect(await getProject(db, p.id)).toMatchObject({ templateId: null });
+
+    expect(await claimTemplate(db, p.id, 't1')).toBe(true);
+    expect(await markTemplateApplied(db, p.id, 't2', 'abc')).toBe(false);
+    expect(await markTemplateApplied(db, p.id, 't1', 'abc')).toBe(true);
+    expect(await markTemplateApplied(db, p.id, 't1', 'def')).toBe(false);
+    await releaseTemplate(db, p.id);
+    expect(await getProject(db, p.id)).toMatchObject({ templateId: 't1', templateSha: 'abc' });
+  });
+
   it('createProject: unique slug, random sandbox, prefix p/<id>, creator becomes owner', async () => {
     const a = await createProject(db, { name: 'Gudang', ownerId: ani.userId });
     const b = await createProject(db, { name: 'Gudang', ownerId: ani.userId });

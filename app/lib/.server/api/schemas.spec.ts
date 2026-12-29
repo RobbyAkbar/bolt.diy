@@ -349,6 +349,15 @@ describe('chatRequestSchema projectContext', () => {
     expect(chatRequestSchema.safeParse({ ...base, projectContext: { rules: 'é'.repeat(8193) } }).success).toBe(false);
   });
 
+  it('accepts a project overview up to 16384 UTF-8 bytes and rejects one byte more', () => {
+    expect(chatRequestSchema.safeParse({ ...base, projectContext: { overview: 'a'.repeat(16384) } }).success).toBe(
+      true,
+    );
+    expect(chatRequestSchema.safeParse({ ...base, projectContext: { overview: 'a'.repeat(16385) } }).success).toBe(
+      false,
+    );
+  });
+
   it('drops unknown projectContext fields', () => {
     const r = chatRequestSchema.parse({ ...base, projectContext: { rules: 'x', later: 'y' } });
     expect(r.projectContext).toEqual({ rules: 'x' });

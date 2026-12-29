@@ -212,5 +212,10 @@ export function sendBlock(chatMode: ChatMode): string | null {
     return 'repo.chat.blocked';
   }
 
+  // The template replaces the workspace's files, so nothing is written before it is there.
+  if (chatMode !== 'discuss' && project?.templateId && !project.templateSha) {
+    return 'template.chat.blocked';
+  }
+
   return chatMode !== 'discuss' && project && !holdsLease() ? 'project.readonly.send' : null;
 }

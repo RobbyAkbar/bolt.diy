@@ -313,6 +313,60 @@ describe('runtime server', () => {
       expect((await post({ 'x-rakit-internal': INTERNAL }, { op: 'nope' })).status).toBe(400);
     });
 
+    describe('template init', () => {
+      const call = (route: string, headers: Record<string, string>, body: unknown = {}, id = HEX) =>
+        fetch(`http://${base}/runtime/internal/sandboxes/${id}/${route}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: JSON.stringify(body),
+        });
+      const ok = { 'x-rakit-internal': INTERNAL };
+      const request = {
+        slug: 't', sha: 'builtin-1', author: { name: 'A', email: 'a@b' }, source: null, generator: ['true'],
+        variableFiles: [], values: {}, setup: [], requires: [],
+      };
+
+      it.each(['template-init', 'template-status'])('answers 404 on %s without the secret', async (route) => {
+        const res = await call(route, {}, request);
+        expect(res.status).toBe(404);
+        expect(await res.json()).toEqual({ error: 'Not found' });
+        expect(provider.exec).not.toHaveBeenCalled();
+      });
+
+      it('refuses a stopped sandbox and an invalid body', async () => {
+        const stopped = await call('template-init', ok, request, 'f'.repeat(16));
+        expect(stopped.status).toBe(409);
+        expect(await stopped.json()).toEqual({ error: 'Sandbox is not running' });
+
+        const invalid = await call('template-init', ok, { ...request, slug: '../x' });
+        expect(invalid.status).toBe(400);
+        expect(await invalid.json()).toEqual({ error: 'slug is invalid' });
+      });
+
+      it('starts a job and answers 202', async () => {
+        let release!: (code: number) => void;
+        const exit = new Promise<number>((r) => (release = r));
+        provider.exec.mockImplementationOnce(async () => ({ ...fakeSession(), onData: vi.fn(), exit }));
+        const res = await call('template-init', ok, request);
+        expect(res.status).toBe(202);
+        expect(await res.json()).toEqual({ job: { state: 'running', step: 'check' } });
+
+        // Ended here: the job holds this sandbox's git lock, which the tests after this one need.
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        release(1);
+        await vi.waitFor(async () => expect(await (await call('template-status', ok)).json()).toMatchObject({ job: { state: 'failed' } }));
+        warn.mockRestore();
+      });
+
+      it('answers the status of a sandbox without a job, running or not', async () => {
+        for (const id of [HEX.split('').reverse().join(''), 'f'.repeat(16)]) {
+          const res = await call('template-status', ok, {}, id);
+          expect(res.status).toBe(200);
+          expect(await res.json()).toEqual({ job: null });
+        }
+      });
+    });
+
     describe('remote operations', () => {
       const HEADER = 'Authorization: Basic b2F1dGgyOnRvaw==';
       const remote = { url: 'https://git.example.com/g/r.git', authHeader: HEADER };

@@ -21,6 +21,15 @@ describe('ciFixPrompt', () => {
     expect(text.indexOf(DATA_NOTE)).toBeLessThan(text.indexOf('boom'));
   });
 
+  it('forbids steps that fetch tools from the internet, after the fenced data', () => {
+    const text = ciFixPrompt(job('node: command not found'));
+    const rule = 'jangan menambah langkah yang mengunduh atau memasang alat, runtime, atau biner dari internet';
+
+    expect(text).toContain(rule);
+    expect(text).toContain('sebutkan alat yang kurang');
+    expect(text.indexOf(rule)).toBeGreaterThan(text.lastIndexOf('```'));
+  });
+
   it('outgrows the backticks in a log', () => {
     expect(ciFixPrompt(job('a ``` b'))).toContain('````\nJob "test" (tahap test)\na ``` b\n````');
   });

@@ -1,6 +1,7 @@
 import { APICallError, jsonSchema, simulateReadableStream, tool, toUIMessageStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildRulesPrompt } from './rules-prompt';
 import { streamText } from './stream-text';
 import { mockProvider } from '~/lib/.server/org/llm-test-kit';
 import { LLMManager } from '~/lib/modules/llm/manager';
@@ -98,6 +99,14 @@ describe('context prompt and chat mode', () => {
       expect(await run({ chatMode, contextPrompt: '<company_rules>\nATURAN-UJI\n</company_rules>' })).toContain(
         'ATURAN-UJI',
       );
+    },
+  );
+
+  it.each(['build', 'discuss'] as const)(
+    'the project overview block reaches the %s system prompt',
+    async (chatMode) => {
+      const contextPrompt = buildRulesPrompt(null, { overview: 'IKHTISAR-UJI' });
+      expect(await run({ chatMode, contextPrompt })).toContain('<project_overview>');
     },
   );
 

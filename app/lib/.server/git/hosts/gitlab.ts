@@ -201,6 +201,22 @@ export function gitlabClient(baseUrl: string, token: string, doFetch: typeof fet
       return res !== null && (await json<{ name?: unknown }>(res)).name === branch;
     },
 
+    async resolveRef(path, ref) {
+      const res = await request(`${project(path)}/repository/commits/${encodeURIComponent(ref)}`);
+
+      if (!res) {
+        return null;
+      }
+
+      const { id } = await json<{ id?: unknown }>(res);
+
+      if (typeof id !== 'string' || !/^[0-9a-f]{40}$/.test(id)) {
+        throw new GitHostError('Git host sent an invalid answer', 'failed');
+      }
+
+      return id;
+    },
+
     async listNamespaces() {
       type Row = { full_path: string; name: string; kind?: HostNamespace['kind'] };
 

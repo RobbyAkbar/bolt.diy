@@ -28,6 +28,8 @@ export type ProjectView = {
   prId?: string | null;
   prUrl?: string | null;
   prState?: 'open' | 'merged' | 'closed' | null;
+  templateId?: string | null;
+  templateSha?: string | null;
 };
 
 export type Member = {

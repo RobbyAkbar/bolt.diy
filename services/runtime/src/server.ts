@@ -18,6 +18,8 @@ import { resolveProjectPath } from './parse.js';
 import { parsePreviewHost, signToken, verifyToken, type PreviewClaims } from './preview.js';
 import type { SandboxProvider } from './provider.js';
 import { createSandboxOps, type SandboxOps } from './sandbox-ops.js';
+import { parseTemplateInit, runTemplateInit } from './template-init.js';
+import { createTemplateJobs } from './template-jobs.js';
 
 type Manager = Pick<
   SandboxManager,
@@ -663,20 +665,38 @@ export function createServer(
     return { user, id: match[1], rest };
   };
 
+  const templateJobs = createTemplateJobs(runTemplateInit, (id) => manager.touch(id));
+
   async function handleInternal(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
     if (!sameSecret(req.headers['x-rakit-internal'], options.internalSecret)) {
       throw new HttpError(404, 'Not found');
     }
 
-    const match = /^\/runtime\/internal\/sandboxes\/([^/]+)\/git$/.exec(url.pathname);
+    const match = /^\/runtime\/internal\/sandboxes\/([^/]+)\/(git|template-init|template-status)$/.exec(url.pathname);
 
     if (!match || req.method !== 'POST' || !SANDBOX_ID.test(match[1])) {
       throw new HttpError(404, 'Not found');
     }
 
+    if (match[2] === 'template-status') {
+      return send(res, 200, { job: templateJobs.status(match[1]) });
+    }
+
     // Stopped counts too (idle, or the holder opened another workspace): git in a stopped container is a server error.
     if (!manager.info(match[1])?.running) {
       throw new HttpError(409, 'Sandbox is not running');
+    }
+
+    if (match[2] === 'template-init') {
+      let init;
+
+      try {
+        init = parseTemplateInit(await json(req));
+      } catch (error) {
+        throw error instanceof GitRequestError ? new HttpError(400, error.message) : error;
+      }
+
+      return send(res, 202, { job: templateJobs.start(provider, match[1], init) });
     }
 
     // The body of clone/fetch/push carries the auth header: it is never logged, and runRemote's errors are scrubbed.

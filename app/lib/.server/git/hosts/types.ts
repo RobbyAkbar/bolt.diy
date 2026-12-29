@@ -31,6 +31,9 @@ export interface GitHostClient {
   /** null = 404. */
   getRepo(path: string): Promise<HostRepo | null>;
   hasBranch(path: string, branch: string): Promise<boolean>;
+
+  /** The full 40-hex commit SHA that a branch, tag or SHA names; null = 404. */
+  resolveRef(path: string, ref: string): Promise<string | null>;
   listNamespaces(): Promise<HostNamespace[]>;
 
   /** null = 404; a body over 1 MiB is a GitHostError 'failed'. */
