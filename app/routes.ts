@@ -29,6 +29,7 @@ export default [
       { file: 'routes/admin.network.tsx', path: 'network' },
       { file: 'routes/admin.rules.tsx', path: 'rules' },
       { file: 'routes/admin.git.tsx', path: 'git' },
+      { file: 'routes/admin.templates.tsx', path: 'templates' },
     ],
   },
   { file: 'routes/well-known.chrome-devtools.ts', path: '/.well-known/appspecific/com.chrome.devtools.json' },
