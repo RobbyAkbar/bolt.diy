@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { card, cell, tableWrap } from '~/components/admin/llm/api';
 import { request, type Audience, type Host, type HostRepo, type RegisteredRepo } from '~/components/repos/api';
 import { ConfirmationDialog } from '~/components/ui/Dialog';
+import { Select } from '~/components/ui/Select';
 import { t } from '~/lib/i18n';
 import { createProject } from '~/lib/persistence/serverProjects';
 import { setRuntimeChoice } from '~/lib/runtime-adapter/choice';
@@ -303,21 +304,15 @@ export function ReposPage() {
         <section className={card}>
           <label className="flex flex-col gap-1 text-sm">
             {t('repos.add.host')}
-            <select
-              className={field}
+            <Select
               value={hostId}
-              onChange={(e) => {
-                setHostId(e.target.value);
+              placeholder={t('admin.llm.choose')}
+              onValueChange={(id) => {
+                setHostId(id);
                 setPicked(null);
               }}
-            >
-              <option value="" />
-              {hosts.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {h.name}
-                </option>
-              ))}
-            </select>
+              options={hosts.map((h) => ({ value: h.id, label: h.name }))}
+            />
           </label>
           <label className="flex flex-col gap-1 text-sm">
             {t('repos.add.search')}
@@ -350,13 +345,11 @@ export function ReposPage() {
               </label>
               <label className="flex flex-col gap-1 text-sm">
                 {t('repos.add.audience')}
-                <select className={field} value={audience} onChange={(e) => setAudience(e.target.value as Audience)}>
-                  {AUDIENCES.map((a) => (
-                    <option key={a} value={a}>
-                      {t(`repos.audience.${a}`)}
-                    </option>
-                  ))}
-                </select>
+                <Select
+                  value={audience}
+                  onValueChange={setAudience}
+                  options={AUDIENCES.map((a) => ({ value: a, label: t(`repos.audience.${a}`) }))}
+                />
               </label>
               <div>
                 <button type="button" className={btn} onClick={() => void register()}>

@@ -29,6 +29,11 @@ const repo = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+const pick = (label: string, option: string) => {
+  fireEvent.keyDown(screen.getByLabelText(label), { key: 'ArrowDown' });
+  fireEvent.click(screen.getByRole('menuitemradio', { name: option }));
+};
+
 type Call = { url: string; method: string; body: any };
 
 let calls: Call[];
@@ -148,13 +153,13 @@ describe('ReposPage', () => {
     );
     render(<ReposPage />);
     await screen.findByLabelText('Corp GitLab');
-    fireEvent.change(screen.getByLabelText(t('repos.add.host')), { target: { value: 'h1' } });
+    pick(t('repos.add.host'), 'Corp GitLab');
     fireEvent.change(screen.getByLabelText(t('repos.add.search')), { target: { value: 'gud' } });
 
     fireEvent.click(await screen.findByRole('button', { name: /team\/gudang/ }, { timeout: 2000 }));
     expect(calls[0].url).toBe('/api/git/hosts/h1/repos?q=gud');
     expect((screen.getByLabelText(t('repos.add.base')) as HTMLInputElement).value).toBe('develop');
-    fireEvent.change(screen.getByLabelText(t('repos.add.audience')), { target: { value: 'all' } });
+    pick(t('repos.add.audience'), t('repos.audience.all'));
     fireEvent.click(screen.getByRole('button', { name: t('repos.add') }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
     expect(calls.find((c) => c.method === 'POST')).toEqual({
@@ -174,7 +179,7 @@ describe('ReposPage', () => {
     );
     render(<ReposPage />);
     await screen.findByLabelText('Corp GitLab');
-    fireEvent.change(screen.getByLabelText(t('repos.add.host')), { target: { value: 'h1' } });
+    pick(t('repos.add.host'), 'Corp GitLab');
     fireEvent.change(screen.getByLabelText(t('repos.add.search')), { target: { value: 'gud' } });
     fireEvent.click(await screen.findByRole('button', { name: /team\/gudang/ }, { timeout: 2000 }));
     fireEvent.change(screen.getByLabelText(t('repos.add.base')), { target: { value: 'rilis' } });
