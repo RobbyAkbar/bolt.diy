@@ -61,6 +61,7 @@ const DOM_TESTS = [
   'app/components/chat/ImportZipButton.spec.tsx',
   'app/components/chat/APIKeyManager.spec.tsx',
   'app/components/onboarding/FirstRunOnboarding.spec.tsx',
+  'app/components/workbench/FileTree.spec.tsx',
   'app/components/workbench/RunControls.spec.tsx',
   'app/components/workbench/terminal/RunLogTerminal.spec.tsx',
   'app/components/workbench/terminal/useRunLogTarget.spec.tsx',

@@ -9,6 +9,7 @@ const fs = vi.hoisted(() => ({
   mkdir: vi.fn(async () => undefined),
   readFile: vi.fn(),
   readdir: vi.fn(async () => []),
+  rm: vi.fn(async () => undefined),
 }));
 
 vi.mock('~/lib/runtime-adapter', () => ({
@@ -41,17 +42,23 @@ async function modelWrites(filePath: string, content: string) {
 function signIn(role: Me['role']) {
   sessionStore.set({ status: 'ready', me: { userId: 'u', role } as Me });
   currentProject.set({ id: 'p1', held: true } as never);
-  templateState.set({ projectId: 'p1', view: { template: null, state: 'applied', protectedPaths: ['eng/**'] } });
+  templateState.set({
+    projectId: 'p1',
+    view: { template: null, state: 'applied', protectedPaths: ['eng/**', 'src/04.WebApi/Program.cs'] },
+  });
 }
 
 const existing = '/home/project/eng/gates.sh';
 
 beforeEach(() => {
-  const files = { [existing]: { type: 'file' as const, content: 'old', isBinary: false } };
-  workbenchStore.files.set({ ...files });
+  const file = { type: 'file' as const, content: 'old', isBinary: false };
+  const files = { [existing]: file, '/home/project/src/04.WebApi/Program.cs': file };
+  workbenchStore.files.set({ ...files, '/home/project/src': { type: 'folder' } });
   workbenchStore.setDocuments(files);
   workbenchStore.setSelectedFile(undefined);
   fs.writeFile.mockClear();
+  fs.mkdir.mockClear();
+  fs.rm.mockClear();
 });
 
 describe('model file actions on protected paths', () => {
@@ -90,5 +97,31 @@ describe('model file actions on protected paths', () => {
     expect(action.status).toBe('complete');
     expect(fs.writeFile).toHaveBeenCalledWith(filePath, content);
     expect(workbenchStore.selectedFile.get()).toBe(`/home/project/${filePath}`);
+  });
+});
+
+describe('workbench write methods on protected paths', () => {
+  it.each([
+    ['saveFile', () => workbenchStore.saveFile(existing)],
+    ['saveFileContent', () => workbenchStore.saveFileContent(existing, 'new')],
+    ['createFile', () => workbenchStore.createFile('/home/project/eng/new.sh', 'x')],
+    ['createFolder', () => workbenchStore.createFolder('/home/project/eng/dir')],
+    ['deleteFile', () => workbenchStore.deleteFile(existing)],
+    ['deleteFolder', () => workbenchStore.deleteFolder('/home/project/src')],
+  ])('%s refuses a business user and touches nothing', async (_name, call) => {
+    signIn('business');
+
+    await expect(call()).rejects.toThrow('dikelola tim IT');
+    expect(fs.writeFile).not.toHaveBeenCalled();
+    expect(fs.mkdir).not.toHaveBeenCalled();
+    expect(fs.rm).not.toHaveBeenCalled();
+  });
+
+  it('lets a developer delete a folder holding a protected file', async () => {
+    signIn('developer');
+
+    await workbenchStore.deleteFolder('/home/project/src');
+
+    expect(fs.rm).toHaveBeenCalledWith('src', { recursive: true });
   });
 });
