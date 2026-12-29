@@ -222,9 +222,12 @@ export function approvalPreview(name: string, rawInput: unknown): ApprovalPrevie
       name === 'project_replace_lines' ? [input.startLine, input.endLine] : [range?.start, range?.end];
 
     if (typeof start === 'number' && typeof end === 'number') {
+      // One line reads "Line 2", not "Lines 2–2".
+      const lines = start === end ? 'Line' : 'Lines';
+
       return newText === ''
-        ? [target, { label: t('chat.approval.preview.deleteLines', { start, end }) }]
-        : [target, previewSection(t('chat.approval.preview.replaceLines', { start, end }), newText)];
+        ? [target, { label: t(`chat.approval.preview.delete${lines}`, { start, end }) }]
+        : [target, previewSection(t(`chat.approval.preview.replace${lines}`, { start, end }), newText)];
     }
 
     if (name === 'project_patch_file' && typeof input.oldText === 'string') {

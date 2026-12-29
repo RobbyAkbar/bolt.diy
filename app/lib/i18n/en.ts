@@ -17,6 +17,8 @@ export const en: Record<string, string> = {
   'chat.approval.preview.write': 'New file contents (replaces everything in the file if it already exists):',
   'chat.approval.preview.replaceLines': 'Lines {start}–{end} will be replaced with:',
   'chat.approval.preview.deleteLines': 'Lines {start}–{end} will be deleted.',
+  'chat.approval.preview.replaceLine': 'Line {start} will be replaced with:',
+  'chat.approval.preview.deleteLine': 'Line {start} will be deleted.',
   'chat.approval.preview.oldText': 'Text that will be replaced:',
   'chat.approval.preview.newText': 'Replacement text:',
   'chat.approval.preview.removeText': 'This text will be deleted:',
