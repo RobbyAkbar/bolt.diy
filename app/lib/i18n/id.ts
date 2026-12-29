@@ -481,5 +481,7 @@ export const id: Record<string, string> = {
   'template.fail.bad-variable': 'Nilai {key} tidak sesuai aturan kerangka.',
   'template.fail.interrupted': 'Penyiapan kerangka terhenti sebelum selesai.',
   'template.fail.timeout': 'Penyiapan kerangka melewati batas waktu.',
+  'template.fail.failed': 'Kerangka belum berhasil dipasang. Coba lagi; kalau masih gagal, hubungi admin RakIT.',
+  'template.fail.repo-project': 'Proyek ini tidak bisa memakai kerangka.',
   'template.fail.other': 'Kerangka tidak bisa dipasang. Coba lagi.',
 };

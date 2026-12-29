@@ -1,7 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TemplateProgress } from './TemplateProgress';
-import { setLang } from '~/lib/i18n';
 import { en } from '~/lib/i18n/en';
 import { id } from '~/lib/i18n/id';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
@@ -72,25 +71,46 @@ describe('TemplateProgress', () => {
     expect(screen.queryByRole('button', { name: RETRY })).toBeNull();
   });
 
-  it.each([
-    ['id' as const, id],
-    ['en' as const, en],
-  ])('no failure text (%s) speaks of Git', (lang, texts) => {
-    setLang(lang);
+  const GIT_WORDS = /git|repo|token|template\.json/i;
 
-    const codes = Object.keys(texts)
+  it('no failure text speaks of Git', () => {
+    const codes = Object.keys(id)
       .filter((key) => key.startsWith('template.fail.'))
       .map((key) => key.slice('template.fail.'.length));
 
     expect(codes).toEqual(
-      expect.arrayContaining(['auth', 'unreachable', 'no-sha', 'no-host', 'no-token', 'has-repo', 'not-running']),
+      expect.arrayContaining([
+        'auth',
+        'unreachable',
+        'no-sha',
+        'no-host',
+        'no-token',
+        'has-repo',
+        'not-running',
+        'failed',
+        'repo-project',
+      ]),
     );
 
     for (const code of codes) {
       const text = fail(code, { error: 'Git repo token', key: 'APP_NAME' }).querySelector('p')!.textContent;
       expect(text).toBeTruthy();
-      expect(text).not.toMatch(/git|repo|token|template\.json/i);
+      expect(text).not.toMatch(GIT_WORDS);
       cleanup();
+    }
+  });
+
+  // The texts themselves: there is no localStorage here, so setLang cannot switch the rendered language.
+  it('no English failure text speaks of Git', () => {
+    const texts = Object.entries(en).filter(([key]) => key.startsWith('template.fail.'));
+
+    expect(texts.map(([key]) => key)).toEqual(
+      expect.arrayContaining(['template.fail.failed', 'template.fail.repo-project']),
+    );
+
+    for (const [, text] of texts) {
+      expect(text).toBeTruthy();
+      expect(text).not.toMatch(GIT_WORDS);
     }
   });
 

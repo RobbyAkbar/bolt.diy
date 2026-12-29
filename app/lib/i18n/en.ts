@@ -476,5 +476,8 @@ export const en: Record<string, string> = {
   'template.fail.bad-variable': "The value of {key} does not follow the skeleton's rules.",
   'template.fail.interrupted': 'Setting up the skeleton stopped before it finished.',
   'template.fail.timeout': 'Setting up the skeleton took too long.',
+  'template.fail.failed':
+    'The skeleton could not be set up yet. Try again; if it still fails, contact the RakIT admin.',
+  'template.fail.repo-project': 'This project cannot use a skeleton.',
   'template.fail.other': 'The skeleton could not be set up. Try again.',
 };
