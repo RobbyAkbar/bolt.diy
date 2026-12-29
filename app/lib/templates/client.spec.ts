@@ -146,7 +146,7 @@ describe('templates client', () => {
     postAnswer = () => json({ error: 'x', code: 'not-running' }, 409);
 
     expect(await applyTemplate(input)).toEqual({ ok: false, code: 'not-running', error: 'x' });
-    expect(currentProject.get()!.templateId).toBeUndefined();
+    expect(currentProject.get()!.templateId).toBeNull();
     expect(templateState.get()).toEqual({
       projectId: 'p1',
       view: { template: null, state: 'failed', failure: { code: 'not-running', error: 'x' }, protectedPaths: [] },
@@ -217,6 +217,9 @@ describe('templates client', () => {
     mocks.container.remote = undefined;
 
     expect(await applyTemplate(input)).toMatchObject({ ok: false, code: 'webcontainer' });
+    currentProject.set(undefined);
+    expect(await applyTemplate(input)).toMatchObject({ ok: false, code: 'webcontainer' });
+    expect(mocks.createProject).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -234,6 +237,75 @@ describe('templates client', () => {
     currentProject.set({ id: 'p2', held: true } as any);
     expect(await retryTemplate()).toMatchObject({ ok: false, code: 'left' });
     expect(posts()).toHaveLength(2);
+  });
+
+  it('a lost POST answer is checked: a running job is followed to the end', async () => {
+    const { applyTemplate, currentProject } = await load();
+    currentProject.set({ ...open } as any);
+
+    postAnswer = () => {
+      throw new TypeError('down');
+    };
+    views = [view('running'), view('applied', { sha: 'abc' })];
+
+    expect(await finish(applyTemplate(input))).toEqual({ ok: true });
+    expect(currentProject.get()).toMatchObject({ templateId: 't1', templateSha: 'abc' });
+  });
+
+  it('a lost POST answer with no job on the server shows the POST error', async () => {
+    const { applyTemplate, templateState, currentProject } = await load();
+    currentProject.set({ ...open } as any);
+
+    postAnswer = () => {
+      throw new TypeError('down');
+    };
+    views = [view('none', { template: null })];
+
+    expect(await finish(applyTemplate(input))).toEqual({ ok: false, code: 'other', error: 'down' });
+    expect(currentProject.get()!.templateId).toBeNull();
+    expect(templateState.get()!.view).toMatchObject({ state: 'failed', failure: { code: 'other', error: 'down' } });
+  });
+
+  it('the chat is blocked while the start is pending, even if a view is asked then', async () => {
+    const { applyTemplate, loadTemplateView, currentProject } = await load();
+    const real = await vi.importActual<typeof import('~/lib/stores/project')>('~/lib/stores/project');
+    currentProject.set({ ...open } as any);
+    views = [view('none', { template: null })];
+
+    let answer!: (response: Response) => void;
+    postAnswer = () => new Promise<Response>((resolve) => (answer = resolve)) as unknown as Response;
+
+    const result = applyTemplate(input);
+    await vi.advanceTimersByTimeAsync(0);
+    await finish(loadTemplateView());
+
+    expect(currentProject.get()!.templateId).toBe('t1');
+    real.currentProject.set(currentProject.get());
+    expect(real.sendBlock('build')).toBe('template.chat.blocked');
+
+    answer(json({ error: 'x', code: 'not-running' }, 409));
+    await finish(result);
+    expect(currentProject.get()!.templateId).toBeNull();
+  });
+
+  it('retryTemplate after a reload uses the kept failed view', async () => {
+    const { loadTemplateView, retryTemplate, currentProject } = await load();
+    currentProject.set({ ...open, name: 'Toko', templateId: 't1' } as any);
+    views = [view('failed', { failure: { code: 'not-empty', error: 'isi' } })];
+    await finish(loadTemplateView());
+
+    views = [view('applied', { sha: 'abc' })];
+    expect(await finish(retryTemplate())).toEqual({ ok: true });
+    expect(JSON.parse(posts()[0][1].body)).toEqual({ op: 'init', templateId: 't1', replace: true });
+  });
+
+  it('a refused variable keeps its key', async () => {
+    const { applyTemplate, templateState, currentProject } = await load();
+    currentProject.set({ ...open } as any);
+    postAnswer = () => json({ error: 'x', code: 'bad-variable', key: 'app' }, 400);
+
+    expect(await applyTemplate(input)).toEqual({ ok: false, code: 'bad-variable', error: 'x', key: 'app' });
+    expect(templateState.get()!.view.failure).toEqual({ code: 'bad-variable', error: 'x', key: 'app' });
   });
 
   it('loadCatalog asks once per page load; a failing request gives []', async () => {

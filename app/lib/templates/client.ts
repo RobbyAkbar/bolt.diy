@@ -22,19 +22,21 @@ export type CatalogEntry = {
   variables: TemplateVariable[];
 };
 
+type Failure = { code: string; error: string; detail?: string; key?: string };
+
 export type TemplateView = {
   template: { id: string; slug: string; name: string } | null;
   state: 'none' | 'running' | 'applied' | 'failed';
   step?: 'check' | 'fetch' | 'generate' | 'setup' | 'commit';
   sha?: string;
-  failure?: { code: string; error: string; detail?: string };
+  failure?: Failure;
   setupFailed?: { command: string; tail: string };
   protectedPaths: string[];
 };
 
 export type Suggestion = { templateId: string; name: string; reason: string; title: string };
 
-export type ApplyResult = { ok: true } | { ok: false; code: string; error: string; detail?: string };
+export type ApplyResult = { ok: true } | ({ ok: false } & Failure);
 
 type ApplyInput = {
   templateId: string;
@@ -70,15 +72,22 @@ export function loadCatalog(): Promise<CatalogEntry[]> {
   return catalog;
 }
 
+/** Clears the mark of a template that is not coming: the chat must not keep waiting for it. */
+function release(id: string) {
+  const open = currentProject.get();
+
+  if (open?.id === id && open.templateId && !open.templateSha) {
+    currentProject.set({ ...open, templateId: null });
+  }
+}
+
 /** Brings the open project and its workspace up to what a finished view says. */
 async function conclude(view: TemplateView) {
   const open = currentProject.get()!;
 
   if (view.state !== 'applied') {
-    // The server has released the claim: the chat must not keep waiting for this template.
-    if (open.templateId && !open.templateSha) {
-      currentProject.set({ ...open, templateId: null });
-    }
+    // The server has released the claim.
+    release(open.id);
 
     return;
   }
@@ -98,6 +107,14 @@ async function conclude(view: TemplateView) {
 
 let polls = 0;
 let following: Promise<TemplateView | null>;
+
+/** The project whose start is in flight: until the server has the claim, a view would say `none`. */
+let starting: string | undefined;
+
+function stopPolls() {
+  polls++;
+  following = Promise.resolve(null);
+}
 
 /** Asks until the view is no longer `running`; null = the project was left or the time ran out. A newer call takes over. */
 function follow(projectId: string): Promise<TemplateView | null> {
@@ -141,7 +158,7 @@ export async function loadTemplateView(): Promise<void> {
   const shown = templateState.get();
 
   // A failure stays: the server has released the claim, so asking again would only answer `none`.
-  if (!id || (shown?.projectId === id && shown.view.state === 'failed')) {
+  if (!id || id === starting || (shown?.projectId === id && shown.view.state === 'failed')) {
     return;
   }
 
@@ -150,68 +167,126 @@ export async function loadTemplateView(): Promise<void> {
 
 let last: { input: ApplyInput; projectId: string | undefined } | undefined;
 
+const thrown = (error: unknown): Failure => {
+  const { code, message } = error as Error & { code?: string };
+
+  return { code: code ?? 'other', error: message };
+};
+
+/** Opens the sandbox and posts init: why it was refused, or what is already known of the job (to be followed). */
+async function start(
+  id: string,
+  init: Omit<ApplyInput, 'projectName'>,
+): Promise<{ view?: TemplateView; refused?: Failure }> {
+  const left = () => currentProject.get()?.id !== id;
+  const gone = { refused: { code: 'left', error: '' } };
+
+  try {
+    await (await runtime).remote!.sandboxId();
+  } catch (error) {
+    return { refused: thrown(error) };
+  }
+
+  if (left()) {
+    return gone;
+  }
+
+  templateState.set(null);
+
+  const res = await request('POST', url(id), { op: 'init', ...init });
+
+  if (left()) {
+    return gone;
+  }
+
+  if (res.ok) {
+    return { view: res.body };
+  }
+
+  const { error, code, detail, key } = res.body;
+
+  // Without a code the answer may be lost while the job runs: the server's view decides.
+  if (!code) {
+    const check = await request('GET', url(id));
+
+    if (left()) {
+      return gone;
+    }
+
+    if (!check.ok) {
+      return {};
+    }
+
+    if (check.body?.state && check.body.state !== 'none') {
+      return { view: check.body };
+    }
+  }
+
+  const refused: Failure = { code: code ?? 'other', error, ...(detail ? { detail } : {}), ...(key ? { key } : {}) };
+  templateState.set({ projectId: id, view: { template: null, state: 'failed', failure: refused, protectedPaths: [] } });
+
+  return { refused };
+}
+
 export async function applyTemplate(input: ApplyInput): Promise<ApplyResult> {
   const run = { input, projectId: currentProject.get()?.id };
   last = run;
-  templateState.set(null);
 
   const { projectName, ...init } = input;
 
   try {
+    // Before the project is created: a WebContainer page must not leave an empty one behind.
+    if (!(await runtime).remote) {
+      return failed('webcontainer', t('template.fail.webcontainer'));
+    }
+
     if (!currentProject.get()) {
       const created = await createProject(projectName);
       run.projectId = (await enterProject(created.id)).id;
     }
-
-    if (!holdsLease()) {
-      return failed('not-held');
-    }
-
-    const remote = (await runtime).remote;
-
-    if (!remote) {
-      return failed('webcontainer', t('template.fail.webcontainer'));
-    }
-
-    // Opens the sandbox.
-    await remote.sandboxId();
   } catch (error) {
-    const { code, message } = error as Error & { code?: string };
-
-    return failed(code ?? 'other', message);
+    return { ok: false, ...thrown(error) };
   }
 
-  const id = run.projectId!;
-
-  if (currentProject.get()?.id !== id) {
-    return failed('left');
-  }
-
-  const res = await request('POST', url(id), { op: 'init', ...init });
   const open = currentProject.get();
 
-  if (open?.id !== id) {
+  if (!open || open.id !== run.projectId) {
     return failed('left');
   }
 
-  if (!res.ok) {
-    const { error, code = 'other', detail } = res.body;
-    const failure = { code, error, ...(detail ? { detail } : {}) };
-    templateState.set({
-      projectId: id,
-      view: { template: null, state: 'failed', failure, protectedPaths: [] },
-    });
-
-    return { ok: false, ...failure };
+  if (!holdsLease()) {
+    return failed('not-held');
   }
 
-  currentProject.set({ ...open, templateId: input.templateId });
+  const { id } = open;
+  stopPolls();
+  starting = id;
 
-  if (res.body?.state) {
-    templateState.set({ projectId: id, view: res.body });
+  // Already now, so that `sendBlock` covers the start, which can take many seconds.
+  if (!open.templateSha) {
+    currentProject.set({ ...open, templateId: input.templateId });
   }
 
-  const view = await follow(id);
+  const { view: known, refused } = await start(id, init).finally(() => (starting = undefined));
+
+  if (refused) {
+    release(id);
+
+    return { ok: false, ...refused };
+  }
+
+  if (known?.state) {
+    templateState.set({ projectId: id, view: known });
+  }
+
+  let view: TemplateView | null;
+
+  if (known?.state && known.state !== 'running') {
+    await conclude(known);
+    view = known;
+  } else {
+    view = await follow(id);
+  }
 
   if (view?.state === 'applied') {
     return { ok: true };
@@ -228,13 +303,21 @@ export async function applyTemplate(input: ApplyInput): Promise<ApplyResult> {
   return failed(currentProject.get()?.id === id ? 'timeout' : 'left');
 }
 
-/** The last `applyTemplate` of this page load again, emptying the workspace; only for the project it was meant for. */
+/** The last `applyTemplate` (or, after a reload, the kept failure) again, emptying the workspace of its own project. */
 export async function retryTemplate(): Promise<ApplyResult> {
-  if (!last || last.projectId !== currentProject.get()?.id) {
-    return failed('left');
+  const open = currentProject.get();
+
+  if (last && last.projectId === open?.id) {
+    return applyTemplate({ ...last.input, replace: true });
   }
 
-  return applyTemplate({ ...last.input, replace: true });
+  const shown = templateState.get();
+
+  if (open && shown?.projectId === open.id && shown.view.state === 'failed' && shown.view.template) {
+    return applyTemplate({ templateId: shown.view.template.id, projectName: open.name, replace: true });
+  }
+
+  return failed('left');
 }
 
 export async function suggestTemplate(text: string): Promise<{ suggestion: Suggestion | null; count: number }> {
