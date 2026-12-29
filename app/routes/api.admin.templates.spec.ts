@@ -124,7 +124,7 @@ describe('admin templates api', () => {
     const [status, created] = await answer(await send('POST', BASE, { builtin: 'dotnet-react' }));
 
     expect(status).toBe(201);
-    expect(created).toMatchObject({ slug: 'dotnet-react', status: 'hidden', syncedSha: 'builtin-1' });
+    expect(created).toMatchObject({ slug: 'dotnet-react', status: 'hidden', syncedSha: 'builtin-2' });
     expect(await answer(await send('POST', BASE, { builtin: 'dotnet-react' }))).toEqual([
       409,
       { error: expect.any(String), code: 'duplicate' },
@@ -135,7 +135,7 @@ describe('admin templates api', () => {
     ]);
 
     const path = `${BASE}/${(created as any).id}`;
-    expect(await answer(await send('POST', path, { op: 'sync' }))).toMatchObject([200, { syncedSha: 'builtin-1' }]);
+    expect(await answer(await send('POST', path, { op: 'sync' }))).toMatchObject([200, { syncedSha: 'builtin-2' }]);
     expect((await send('POST', path, { op: 'other' })).status).toBe(400);
     expect(await answer(await send('POST', `${BASE}/nope`, { op: 'sync' }))).toEqual([
       404,

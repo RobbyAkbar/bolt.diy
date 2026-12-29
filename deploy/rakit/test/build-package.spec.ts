@@ -285,6 +285,7 @@ describe('build-package.sh', () => {
         VERSION: '1.0.0\n',
         'templates/Microo.Templates.1.0.0.nupkg': 't',
         'nuget/A.1.0.0.nupkg': 'a',
+        'npm/_cacache/index-v5/x': 'n',
         ...files,
       };
 
@@ -317,7 +318,9 @@ describe('build-package.sh', () => {
 
       const feed = d.find((a) => a[0] === 'build' && a.includes('rakit-feed-dotnet:1.0.0'));
       expect(feed).toEqual(expect.arrayContaining(['--platform', 'linux/amd64', real]));
-      expect(readFileSync(join(tmpDir(), 'calls.feed'), 'utf8')).toBe('FROM scratch\nCOPY nuget /nuget\n');
+      expect(readFileSync(join(tmpDir(), 'calls.feed'), 'utf8')).toBe(
+        'FROM scratch\nCOPY nuget /nuget\nCOPY npm /npm\n',
+      );
 
       for (const i of ['rakit-feed-dotnet:1.0.0', SDK, ASPNET]) {
         expect(saved('deploy.tar')).toContain(i);
@@ -343,6 +346,7 @@ describe('build-package.sh', () => {
     it.each<[string, () => string, string]>([
       ['no directory', () => '/nonexistent-feed', 'not a directory'],
       ['no VERSION', () => feedDir({}, ['VERSION']), 'VERSION'],
+      ['no npm cache', () => feedDir({}, ['npm/_cacache/index-v5/x']), 'npm/_cacache'],
       ['a two line VERSION', () => feedDir({ VERSION: '1.0.0\nx\n' }), 'VERSION'],
       ['a VERSION docker cannot tag', () => feedDir({ VERSION: '1.0.0+b1\n' }), 'VERSION'],
       ['no template', () => feedDir({}, ['templates/Microo.Templates.1.0.0.nupkg']), 'templates/'],

@@ -3,7 +3,7 @@
 #
 #   check-image.sh <image> "<toolchains>" [feed-version]
 #     e.g. check-image.sh bolt-sandbox:site "node python java"
-# With dotnet, feed-version also checks the offline NuGet feed and the project template.
+# With dotnet, feed-version also checks the offline NuGet and npm feed and the project template.
 #
 # Prints one `PASS <tool>` or `FAIL <tool>` line per tool; exit 0 only when all pass.
 # Unknown toolchain word: exit 2.
@@ -37,7 +37,7 @@ t pip pip -V
 t postgres sh -c '/usr/lib/postgresql/*/bin/postgres --version'
 t initdb sh -c '/usr/lib/postgresql/*/bin/initdb --version'
 "
-      [ -z "$feed" ] || script="${script}t feed sh -c '[ \"\$(cat /opt/rakit/feeds/VERSION)\" = $feed ] && [ -f /opt/rakit/feeds/NuGet.Config ] && ls /opt/rakit/feeds/nuget/*.nupkg'
+      [ -z "$feed" ] || script="${script}t feed sh -c '[ \"\$(cat /opt/rakit/feeds/VERSION)\" = $feed ] && [ -f /opt/rakit/feeds/NuGet.Config ] && [ -d /opt/rakit/feeds/npm/_cacache ] && ls /opt/rakit/feeds/nuget/*.nupkg'
 t template dotnet new list microo-api
 " ;;
     java) script="${script}t java java -version

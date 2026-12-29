@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { templateState } from './client';
 import { assertNotProtected, matchesProtected, protectedBlock } from './protected';
+import { BUILTIN_TEMPLATES } from '~/lib/.server/templates/builtin';
 import { currentProject } from '~/lib/stores/project';
 import { sessionStore, type Me } from '~/lib/stores/session';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -51,6 +52,28 @@ afterEach(() => {
   currentProject.set(undefined);
   templateState.set(null);
   sessionStore.set({ status: 'loading', me: null });
+});
+
+describe('built-in .NET template', () => {
+  const { manifest } = BUILTIN_TEMPLATES[0];
+
+  it.each([
+    'package.json',
+    'package-lock.json',
+    'vite.config.ts',
+    'eslint.config.js',
+    'tsconfig.json',
+    '.npmrc',
+    'openapi.json',
+    'src/api/schema.d.ts',
+  ])('protects src/05.Web/%s from the write tools', (file) => {
+    expect(matchesProtected(`src/05.Web/${file}`, manifest.protectedPaths)).toBe(true);
+  });
+
+  it('leaves the pages editable and asks for Node too', () => {
+    expect(matchesProtected('src/05.Web/src/App.tsx', manifest.protectedPaths)).toBe(false);
+    expect(manifest.generator?.requires).toEqual(['dotnet', 'node']);
+  });
 });
 
 describe('matchesProtected', () => {

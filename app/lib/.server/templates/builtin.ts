@@ -1,6 +1,6 @@
 import type { TemplateManifest } from '~/lib/common/template-manifest';
 
-export const BUILTIN_SHA = 'builtin-1';
+export const BUILTIN_SHA = 'builtin-2';
 
 export const BUILTIN_TEMPLATES: {
   slug: string;
@@ -12,7 +12,7 @@ export const BUILTIN_TEMPLATES: {
   {
     slug: 'dotnet-react',
     name: 'Aplikasi internal .NET + React',
-    description: 'Backend .NET 10 (Clean Architecture) dari Microo-Template',
+    description: 'Backend .NET 10 (Clean Architecture) with a React web app, from Microo-Template',
     stackTags: ['dotnet', 'react'],
     manifest: {
       version: 1,
@@ -20,7 +20,7 @@ export const BUILTIN_TEMPLATES: {
       whenToUse: 'Aplikasi internal dengan form, tabel, persetujuan, dan laporan',
       variables: [{ key: 'APP_NAME', label: 'Nama aplikasi', pattern: '^[A-Z][A-Za-z0-9]*(\\.[A-Z][A-Za-z0-9]*)*$' }],
       variableFiles: [],
-      generator: { command: 'dotnet new microo-api -n {{APP_NAME}} -o . --rakit', requires: ['dotnet'] },
+      generator: { command: 'dotnet new microo-api -n {{APP_NAME}} -o . --rakit', requires: ['dotnet', 'node'] },
       setup: ['dotnet restore'],
       protectedPaths: [
         '.rakit/gates.json',
@@ -40,6 +40,14 @@ export const BUILTIN_TEMPLATES: {
         'azure-pipelines.yml',
         'tests/Architecture.Tests/**',
         'tests/**/Platform*',
+        'src/05.Web/package.json',
+        'src/05.Web/package-lock.json',
+        'src/05.Web/vite.config.ts',
+        'src/05.Web/eslint.config.js',
+        'src/05.Web/tsconfig.json',
+        'src/05.Web/.npmrc',
+        'src/05.Web/openapi.json',
+        'src/05.Web/src/api/schema.d.ts',
       ],
     },
   },
