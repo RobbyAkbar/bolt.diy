@@ -63,6 +63,7 @@ describe('built-in .NET template', () => {
     'vite.config.ts',
     'eslint.config.js',
     'tsconfig.json',
+    'tsconfig.node.json',
     '.npmrc',
     'openapi.json',
     'src/api/schema.d.ts',

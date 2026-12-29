@@ -45,6 +45,7 @@ export const BUILTIN_TEMPLATES: {
         'src/05.Web/vite.config.ts',
         'src/05.Web/eslint.config.js',
         'src/05.Web/tsconfig.json',
+        'src/05.Web/tsconfig.node.json',
         'src/05.Web/.npmrc',
         'src/05.Web/openapi.json',
         'src/05.Web/src/api/schema.d.ts',

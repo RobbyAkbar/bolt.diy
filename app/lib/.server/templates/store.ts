@@ -189,6 +189,7 @@ export async function saveSync(
     manifest: TemplateManifest;
     sha: string;
     name?: string;
+    description?: string;
     whenToUse?: string;
     expect?: { ref: string | null; subdir: string };
   },
@@ -199,13 +200,14 @@ export async function saveSync(
   // `expect`: a sync in flight must not land an old manifest on a ref or subdir changed meanwhile.
   const res = await db
     .prepare(
-      `UPDATE templates SET manifest = ?, synced_sha = ?, name = COALESCE(?, name), when_to_use = COALESCE(?, when_to_use),
+      `UPDATE templates SET manifest = ?, synced_sha = ?, name = COALESCE(?, name), description = COALESCE(?, description), when_to_use = COALESCE(?, when_to_use),
          updated_by = ?, updated_at = ? WHERE id = ?${sync.expect ? ' AND ref IS ? AND subdir = ?' : ''}`,
     )
     .bind(
       JSON.stringify(sync.manifest),
       sync.sha,
       sync.name ?? null,
+      sync.description ?? null,
       sync.whenToUse ?? null,
       userId,
       Date.now(),

@@ -72,7 +72,7 @@ export async function syncTemplate(env: OrgEnv, context: UsageContext, id: strin
       throw new TemplateError(404, 'no-builtin', 'Template bawaan ini tidak lagi disertakan.');
     }
 
-    read = { manifest: builtin.manifest, sha: BUILTIN_SHA };
+    read = { manifest: builtin.manifest, sha: BUILTIN_SHA, description: builtin.description };
   } else {
     const mk = await loadMasterKey(context);
 
