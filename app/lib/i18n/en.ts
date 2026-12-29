@@ -1,6 +1,7 @@
 export const en: Record<string, string> = {
   'common.signOut': 'Sign out',
   'chat.rules.tooLarge': '.rakit/rules.md is larger than {max}, so the AI ignores it. Shorten the file.',
+  'chat.overview.tooLarge': '.rakit/overview.md is larger than {max}, so it is not sent to the AI.',
   'chat.mode.interview': 'Interview',
   'chat.mode.interviewHint': 'Shape the requirements by Q&A',
   'chat.requirements.summaryTitle': 'Requirements ready',

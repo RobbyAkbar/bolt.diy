@@ -1,6 +1,7 @@
 export const id: Record<string, string> = {
   'common.signOut': 'Keluar',
   'chat.rules.tooLarge': 'Berkas .rakit/rules.md lebih dari {max}, jadi tidak dipakai AI. Ringkas berkas itu.',
+  'chat.overview.tooLarge': '.rakit/overview.md lebih besar dari {max}, jadi tidak dikirim ke AI.',
   'chat.mode.interview': 'Wawancara',
   'chat.mode.interviewHint': 'Susun kebutuhan lewat tanya-jawab',
   'chat.requirements.summaryTitle': 'Kebutuhan siap',

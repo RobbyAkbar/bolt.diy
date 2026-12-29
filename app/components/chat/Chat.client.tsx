@@ -320,6 +320,7 @@ export const ChatImpl = memo(
     requestSettingsRef.current = requestSettings;
 
     const rulesWarnedRef = useRef(false);
+    const overviewWarnedRef = useRef(false);
     const requirementsWarnedRef = useRef(false);
 
     const [transport] = useState(
@@ -330,11 +331,19 @@ export const ChatImpl = memo(
           // Read the latest project files on send without subscribing the chat UI to file updates.
           body: () => {
             const settings = requestSettingsRef.current;
-            const { projectContext, oversize, requirementsInvalid } = readProjectContext(workbenchStore.files.get());
+
+            const { projectContext, oversize, overviewOversize, requirementsInvalid } = readProjectContext(
+              workbenchStore.files.get(),
+            );
 
             if (oversize && !rulesWarnedRef.current) {
               rulesWarnedRef.current = true;
               toast.warning(t('chat.rules.tooLarge', { max: `${RULES_LIMITS.PROJECT_BYTES / 1024} KB` }));
+            }
+
+            if (overviewOversize && !overviewWarnedRef.current) {
+              overviewWarnedRef.current = true;
+              toast.warning(t('chat.overview.tooLarge', { max: `${RULES_LIMITS.OVERVIEW_BYTES / 1024} KB` }));
             }
 
             if (requirementsInvalid && !requirementsWarnedRef.current) {

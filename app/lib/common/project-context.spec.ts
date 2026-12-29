@@ -11,6 +11,7 @@ describe('readProjectContext', () => {
     expect(readProjectContext({ [key]: { type: 'file', content: '# Aturan', isBinary: false } })).toEqual({
       projectContext: { rules: '# Aturan' },
       oversize: false,
+      overviewOversize: false,
       requirementsInvalid: false,
     });
   });
@@ -22,13 +23,36 @@ describe('readProjectContext', () => {
       { [key]: { type: 'file', content: 'x', isBinary: true } },
       { [key]: { type: 'folder' } },
     ]) {
-      expect(readProjectContext(files as FileMap)).toEqual({ oversize: false, requirementsInvalid: false });
+      expect(readProjectContext(files as FileMap)).toEqual({
+        oversize: false,
+        overviewOversize: false,
+        requirementsInvalid: false,
+      });
     }
   });
 
   it('an oversize file is reported, never sent', () => {
     const r = readProjectContext({ [key]: { type: 'file', content: 'é'.repeat(8193), isBinary: false } });
-    expect(r).toEqual({ oversize: true, requirementsInvalid: false });
+    expect(r).toEqual({ oversize: true, overviewOversize: false, requirementsInvalid: false });
+  });
+});
+
+describe('readProjectContext overview', () => {
+  const file = (content: string) => ({ type: 'file' as const, content, isBinary: false });
+  const overviewKey = `${WORK_DIR}/.rakit/overview.md`;
+
+  it('sends the overview file content', () => {
+    expect(readProjectContext({ [overviewKey]: file('# Modul') }).projectContext).toEqual({ overview: '# Modul' });
+  });
+
+  it('reports an oversize overview, never sends it, and still sends the rules', () => {
+    const r = readProjectContext({ [overviewKey]: file('a'.repeat(17 * 1024)), [key]: file('# Aturan') });
+    expect(r).toEqual({
+      projectContext: { rules: '# Aturan' },
+      oversize: false,
+      overviewOversize: true,
+      requirementsInvalid: false,
+    });
   });
 });
 
@@ -53,7 +77,11 @@ describe('readProjectContext requirements', () => {
   });
 
   it('flags a broken file and sends no requirements', () => {
-    expect(readProjectContext(file('{'))).toEqual({ oversize: false, requirementsInvalid: true });
+    expect(readProjectContext(file('{'))).toEqual({
+      oversize: false,
+      overviewOversize: false,
+      requirementsInvalid: true,
+    });
   });
 
   it('does not send an oversize valid file', () => {
@@ -82,6 +110,7 @@ describe('readProjectContext requirements', () => {
     expect(readProjectContext(files)).toEqual({
       projectContext: { rules: '# Aturan' },
       oversize: false,
+      overviewOversize: false,
       requirementsInvalid: true,
     });
   });
