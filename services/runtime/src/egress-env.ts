@@ -189,7 +189,8 @@ export function mirrorEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 
 /**
  * Variables that point package restores in a sandbox at the site: the NuGet source instead of the project's
- * nuget.config, and the packaged npm cache when there is neither a NuGet nor an npm mirror.
+ * nuget.config, and the packaged npm cache when sandbox internet is off and there is neither a NuGet nor an npm mirror.
+ * RAKIT_OFFLINE_NUGET alone is not enough for npm: set by hand with internet on, it would break every other install.
  */
 export function nugetEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   // Both files are baked into the sandbox image.
@@ -205,10 +206,11 @@ export function nugetEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   return {
     RestoreConfigFile: '/opt/rakit/feeds/NuGet.Config',
     GATES_OFFLINE: '1',
-    ...(!mirrorUrl(env.RAKIT_NPM_REGISTRY) && {
-      npm_config_cache: '/opt/rakit/feeds/npm',
-      npm_config_offline: 'true',
-    }),
+    ...(env.RAKIT_EGRESS_INTERNET === 'off' &&
+      !mirrorUrl(env.RAKIT_NPM_REGISTRY) && {
+        npm_config_cache: '/opt/rakit/feeds/npm',
+        npm_config_offline: 'true',
+      }),
   };
 }
 

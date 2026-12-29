@@ -52,7 +52,7 @@ done
 for w in $TC; do printf '%s\n' "$w" | grep -Eq '^[a-z]+$' || die "bad toolchain word: $w" 2; done
 [ -n "$TC" ] || die "empty toolchain list" 2
 case " $TC " in
-  *" dotnet "*) [ -n "$FEED" ] || die "toolchain dotnet needs --feed <dir> (output of Microo-Template eng/offline-feed.sh)" 2 ;;
+  *" dotnet "*) [ -n "$FEED" ] || die "toolchain dotnet needs --feed <dir> (output of Microo-Template eng/offline-feed.sh, then eng/offline-feed-npm.sh)" 2 ;;
   *) [ -z "$FEED" ] || die "--feed is only for the dotnet toolchain (--toolchains ...,dotnet)" 2 ;;
 esac
 
@@ -82,7 +82,7 @@ if [ -n "$FEED" ]; then
     die "the feed needs exactly templates/Microo.Templates.$FEEDV.nupkg and no other template nupkg: $FEED" 2
   set -- "$FEED"/nuget/*.nupkg
   [ -f "$1" ] || die "no nuget/*.nupkg in the feed: $FEED" 2
-  [ -d "$FEED/npm/_cacache" ] || die "no npm/_cacache in the feed: $FEED" 2
+  [ -d "$FEED/npm/_cacache" ] || die "no npm/_cacache in the feed (run Microo-Template eng/offline-feed-npm.sh): $FEED" 2
 fi
 
 DIRTY=$(cd "$REPO" && git status --porcelain) || die "git status failed"

@@ -137,20 +137,20 @@ describe('NuGet source', () => {
   it('falls back to the packaged feed', () => {
     const env = { RAKIT_OFFLINE_NUGET: '1', RAKIT_DOTNET_FEED_IMAGE: 'rakit-feed-dotnet:1.0.0' };
 
-    expect(nugetEnv(env)).toEqual({
-      RestoreConfigFile: feed,
-      GATES_OFFLINE: '1',
-      npm_config_cache: '/opt/rakit/feeds/npm',
-      npm_config_offline: 'true',
-    });
+    expect(nugetEnv(env)).toEqual({ RestoreConfigFile: feed, GATES_OFFLINE: '1' });
     expect(feedBuildArgs(env)).toEqual({ PACKAGE_FEED_IMAGE: 'rakit-feed-dotnet:1.0.0' });
   });
 
-  it('leaves npm online when the client has an npm mirror', () => {
-    const env = { RAKIT_OFFLINE_NUGET: '1', RAKIT_NPM_REGISTRY: 'https://npm.corp.example' };
+  it('points npm at the packaged cache only with internet off and no npm mirror', () => {
+    const env = { RAKIT_OFFLINE_NUGET: '1', RAKIT_EGRESS_INTERNET: 'off' };
+    const base = { RestoreConfigFile: feed, GATES_OFFLINE: '1' };
+    const npm = { npm_config_cache: '/opt/rakit/feeds/npm', npm_config_offline: 'true' };
 
-    expect(nugetEnv(env)).toEqual({ RestoreConfigFile: feed, GATES_OFFLINE: '1' });
-    expect(nugetEnv({ ...env, RAKIT_NPM_REGISTRY: 'not a url' })).toHaveProperty('npm_config_offline', 'true');
+    expect(nugetEnv(env)).toEqual({ ...base, ...npm });
+    expect(nugetEnv({ ...env, RAKIT_NPM_REGISTRY: 'https://npm.corp.example' })).toEqual(base);
+    expect(nugetEnv({ ...env, RAKIT_NPM_REGISTRY: 'not a url' })).toEqual({ ...base, ...npm });
+    expect(nugetEnv({ ...env, RAKIT_EGRESS_INTERNET: 'on' })).toEqual(base);
+    expect(nugetEnv({ ...env, RAKIT_EGRESS_INTERNET: 'proxy:http://10.0.0.9:3128' })).toEqual(base);
   });
 
   it('changes nothing without either', () => {

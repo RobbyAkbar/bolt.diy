@@ -334,7 +334,9 @@ describe('build-package.sh', () => {
     it('needs --feed with dotnet, and dotnet with --feed', () => {
       const a = build('0.1.0', DOTNET);
       expect(a.status).toBe(2);
-      expect(a.stderr).toContain('toolchain dotnet needs --feed <dir> (output of Microo-Template eng/offline-feed.sh)');
+      expect(a.stderr).toContain(
+        'toolchain dotnet needs --feed <dir> (output of Microo-Template eng/offline-feed.sh, then eng/offline-feed-npm.sh)',
+      );
       expect(calls('docker')).toEqual([]);
 
       const b = build('0.1.0', ['--feed', feedDir()]);
@@ -346,7 +348,7 @@ describe('build-package.sh', () => {
     it.each<[string, () => string, string]>([
       ['no directory', () => '/nonexistent-feed', 'not a directory'],
       ['no VERSION', () => feedDir({}, ['VERSION']), 'VERSION'],
-      ['no npm cache', () => feedDir({}, ['npm/_cacache/index-v5/x']), 'npm/_cacache'],
+      ['no npm cache', () => feedDir({}, ['npm/_cacache/index-v5/x']), 'eng/offline-feed-npm.sh'],
       ['a two line VERSION', () => feedDir({ VERSION: '1.0.0\nx\n' }), 'VERSION'],
       ['a VERSION docker cannot tag', () => feedDir({ VERSION: '1.0.0+b1\n' }), 'VERSION'],
       ['no template', () => feedDir({}, ['templates/Microo.Templates.1.0.0.nupkg']), 'templates/'],
