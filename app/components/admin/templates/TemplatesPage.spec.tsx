@@ -141,7 +141,7 @@ describe('TemplatesPage', () => {
 
     const boxes = screen.getAllByLabelText(t('admin.templates.status.active')) as HTMLInputElement[];
     expect(boxes.map((box) => box.checked)).toEqual([false, true]);
-    expect(screen.queryByText('Tersembunyi')).toBeNull();
+    expect(screen.getAllByRole('checkbox')).toHaveLength(2);
   });
 
   it('activating an unsynced row shows the not-synced message', async () => {

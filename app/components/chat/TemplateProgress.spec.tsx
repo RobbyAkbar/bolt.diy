@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TemplateProgress } from './TemplateProgress';
+import { t } from '~/lib/i18n';
 import { en } from '~/lib/i18n/en';
 import { id } from '~/lib/i18n/id';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
@@ -52,7 +53,7 @@ describe('TemplateProgress', () => {
 
     show({ state: 'applied', template });
     expect(screen.getByRole('status').textContent).toBe(
-      'Proyek "Cuti" siap dari template Web Internal. Tulis apa yang ingin Anda buat.',
+      t('template.ready', { project: 'Cuti', template: 'Web Internal' }),
     );
     cleanup();
 
