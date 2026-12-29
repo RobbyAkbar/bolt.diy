@@ -334,6 +334,82 @@ describe('agent build loop', () => {
     expect(getAgentLoopInstructions(denied)).toContain('without claiming success');
   });
 
+  it('asks for the whole planned change before the first run, and for every reported error before a rerun', () => {
+    const next = (...parts: Record<string, unknown>[]) =>
+      getAgentLoopInstructions(getAgentLoopProgress([user, response(planned, ...parts)], true), true)
+        .split('NEXT REQUIRED ACTION: ')[1]
+        .split('\n')[0];
+
+    const afterEdit = next(edited);
+    expect(afterEdit).toContain('Finish every planned edit first');
+    expect(afterEdit).toContain('database migration');
+    expect(afterEdit.indexOf('Finish every planned edit first')).toBeLessThan(afterEdit.indexOf('project_run'));
+
+    const afterFailedRun = next(edited, result('project_run', { isError: true, previewReady: false }));
+    expect(afterFailedRun).toContain('logTail');
+    expect(afterFailedRun).toContain('Fix every reported error');
+  });
+
+  it('does not ask for a repair after a search without matches, but does after a failed search', () => {
+    const search = (output: Record<string, unknown>) =>
+      getAgentLoopProgress([user, response(planned, result('project_search_content', output))], true).needsRepair;
+
+    expect(search({ matches: [], exitCode: 1 })).toBe(false);
+    expect(search({ exitCode: 2 })).toBe(true);
+    expect(search({ isError: true, exitCode: 1 })).toBe(true);
+  });
+
+  it('does not spend task steps on waiting for a running command, up to a separate limit', () => {
+    const poll = (output: Record<string, unknown>) =>
+      response({ type: 'step-start' }, result('project_get_process_output', { processId: 'p', ...output }));
+
+    const waiting = poll({ purpose: 'other', status: 'running' });
+    const working = response({ type: 'step-start' }, result('project_read_file', { content: 'source' }));
+
+    expect(getAgentLoopProgress([user, working, waiting, waiting], true).steps).toBe(1);
+    expect(getAgentLoopProgress([user, poll({ purpose: 'other', status: 'exited', exitCode: 0 })], true).steps).toBe(1);
+    expect(getAgentLoopProgress([user, poll({ purpose: 'run', status: 'running' })], true).steps).toBe(1);
+
+    const polls = (length: number) => getAgentLoopProgress([user, ...Array.from({ length }, () => waiting)], true);
+    expect(polls(MAX_AGENT_STEPS - 1).status).toBe('pending');
+    expect(polls(MAX_AGENT_STEPS).status).toBe('limited');
+  });
+
+  it('counts mixed steps inside one message', () => {
+    const progress = getAgentLoopProgress(
+      [
+        user,
+        response(
+          { type: 'step-start' },
+          result('project_read_file', { content: 'source' }),
+          { type: 'step-start' },
+          result('project_get_process_output', { processId: 'p', purpose: 'test', status: 'running' }),
+          { type: 'step-start' },
+          { type: 'text', text: 'Next.' },
+        ),
+      ],
+      true,
+    );
+    expect(progress.steps).toBe(2);
+  });
+
+  it('allows 64 steps and tells the user how to continue at the limit', () => {
+    const steps = (length: number) =>
+      getAgentLoopProgress(
+        [
+          user,
+          ...Array.from({ length }, () =>
+            response({ type: 'step-start' }, result('project_read_file', { content: 'source' })),
+          ),
+        ],
+        true,
+      );
+
+    expect(steps(63).status).toBe('pending');
+    expect(steps(64).status).toBe('limited');
+    expect(getAgentLoopInstructions(steps(64))).toContain('a new message continues the work');
+  });
+
   it('rejects completion while project operations are still pending', () => {
     const progress = getAgentLoopProgress(
       [
@@ -358,7 +434,7 @@ describe('a plan with nothing to run', () => {
 
     const next = getAgentLoopInstructions(working, true);
     expect(next).toContain('NEXT REQUIRED ACTION: Call agent_complete alone');
-    expect(next).not.toContain('Run the changed app now');
+    expect(next).not.toContain('Finish every planned edit first');
     expect(next).not.toContain('Run the app/program');
     expect(next).toContain('nothing to run');
 
