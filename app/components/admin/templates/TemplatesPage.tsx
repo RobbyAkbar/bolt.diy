@@ -191,7 +191,11 @@ export function TemplatesPage() {
                     )}
                   </td>
                   <td className={cell}>
-                    <code>{template.syncedSha?.slice(0, 8) ?? t('admin.templates.unsynced')}</code>
+                    {/* Only a commit is cut short: a built-in version (`builtin-1`) is shown whole. */}
+                    <code>
+                      {template.syncedSha?.replace(/^([0-9a-f]{8})[0-9a-f]{32}$/, '$1') ??
+                        t('admin.templates.unsynced')}
+                    </code>
                   </td>
                   <td className={cell}>
                     <Select
@@ -211,7 +215,7 @@ export function TemplatesPage() {
                           void change(template.id, 'PATCH', { status: e.target.checked ? 'active' : 'hidden' })
                         }
                       />
-                      {t(`admin.templates.status.${template.status}`)}
+                      {t('admin.templates.status.active')}
                     </label>
                   </td>
                   <td className={cell}>

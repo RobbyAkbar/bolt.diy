@@ -435,6 +435,9 @@ async function fetchSource(
       '(', '-path', own, '!', '-type', 'd', '-o', '-path', `${own}/template.json`, '-o', '-path', `${own}/requirements.json`, ')',
       '-exec', 'rm', '-rf', '--', '{}', '+',
     ]);
+
+    // A `.rakit` that held nothing else must not land as a bare folder.
+    await ok('rm', ['find', dir, '-mindepth', '1', '-maxdepth', '1', '-path', own, '-type', 'd', '-empty', '-delete']);
     await ok('copy', ['cp', '-a', `${dir}/.`, `${project}/`]);
   } finally {
     await helper.remove();

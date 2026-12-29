@@ -179,12 +179,14 @@ export function ProjectList({
 }) {
   const { me } = useSession();
   const [projects, setProjects] = useState<ProjectView[] | undefined>(undefined);
+  const openId = useStore(currentProject)?.id;
 
+  // Again whenever another project is opened: one created on this page would otherwise be missing until a reload.
   useEffect(() => {
     listProjects()
       .then(setProjects)
       .catch((error) => toast.error(message(error)));
-  }, []);
+  }, [openId]);
 
   const needle = query.trim().toLowerCase();
   const shown = (projects ?? []).filter((project) => project.name.toLowerCase().includes(needle));

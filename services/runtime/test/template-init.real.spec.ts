@@ -89,6 +89,9 @@ describe.skipIf(!hasGit || !hasHttpBackend)('runTemplateInit with real git', () 
     await fromRepo(publish(), {}, 'apps/web');
     expect(committed()).toEqual(['index.html']);
     expect(existsSync(join(project, 'top.txt'))).toBe(false);
+
+    // The manifest was its only file: no empty folder is left behind.
+    expect(existsSync(join(project, '.rakit'))).toBe(false);
   });
 
   it('the pinned commit lands, not the branch tip', async () => {

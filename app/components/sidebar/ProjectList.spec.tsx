@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -92,6 +92,16 @@ afterEach(() => {
 });
 
 describe('ProjectList', () => {
+  it('reads the list again when another project is opened, so a new one appears', async () => {
+    renderList();
+    await screen.findByText('Gudang');
+    expect(screen.queryByText('Cuti karyawan')).toBeNull();
+
+    mocks.listProjects.mockResolvedValue([project(), project({ id: 'p9', name: 'Cuti karyawan', lease: null })]);
+    act(() => currentProject.set({ id: 'p9', name: 'Cuti karyawan' } as never));
+    expect(await screen.findByText('Cuti karyawan')).toBeInTheDocument();
+  });
+
   it('shows projects and who holds them', async () => {
     renderList();
     expect(await screen.findByText('Gudang')).toBeInTheDocument();
