@@ -157,7 +157,7 @@ describe('template sync', () => {
     expect(await getTemplate(kit.db, id)).toMatchObject({ subdir: 'app', syncedSha: null, manifest: null });
   });
 
-  it('built-in: installs hidden at builtin-1 without any host request', async () => {
+  it('built-in: installs hidden at builtin-2 without any host request', async () => {
     const t = await installBuiltin(env, 'dotnet-react');
 
     expect(t).toMatchObject({
@@ -168,10 +168,16 @@ describe('template sync', () => {
       subdir: '',
       audience: 'all',
       status: 'hidden',
-      syncedSha: 'builtin-1',
+      syncedSha: 'builtin-2',
       manifest: BUILTIN_TEMPLATES[0].manifest,
     });
-    expect((await syncTemplate(env, context(), t.id)).syncedSha).toBe('builtin-1');
+
+    // An upgrade ships a new description: a sync brings it to the installed row.
+    await updateTemplate(kit.db, t.id, { description: 'old' }, 'u1');
+    expect(await syncTemplate(env, context(), t.id)).toMatchObject({
+      syncedSha: 'builtin-2',
+      description: BUILTIN_TEMPLATES[0].description,
+    });
     expect(requests).toEqual([]);
 
     await expect(installBuiltin(env, 'dotnet-react')).rejects.toMatchObject({ status: 409, code: 'duplicate' });

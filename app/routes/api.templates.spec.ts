@@ -20,7 +20,7 @@ it('GET /api/templates answers the catalog of the role', async () => {
     whenToUse: null,
     stackTags: ['dotnet'],
     icon: null,
-    requires: ['dotnet'],
+    requires: ['dotnet', 'node'],
     variables: [],
   };
 
