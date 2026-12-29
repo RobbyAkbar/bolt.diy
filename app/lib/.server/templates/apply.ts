@@ -9,7 +9,7 @@ import { audit } from '~/lib/.server/org/audit';
 import type { OrgEnv } from '~/lib/.server/org/auth';
 import type { ProjectEnv } from '~/lib/.server/projects/access';
 import { claimTemplate, getProject, markTemplateApplied, releaseTemplate } from '~/lib/.server/projects/store';
-import { callRuntime, RuntimeError } from '~/lib/.server/runtime/client';
+import { callRuntime, RUNTIME_UNREACHABLE, RuntimeError } from '~/lib/.server/runtime/client';
 import { loadMasterKey } from '~/lib/.server/settings/crypto';
 import type { UsageContext } from '~/lib/.server/usage/identity';
 import {
@@ -136,12 +136,11 @@ async function remoteSource(env: ProjectEnv, context: UsageContext, template: Te
   };
 }
 
+/** The runtime may have started the job: no answer came, or a 2xx whose body could not be read. */
+const outcomeUnknown = (error: unknown) => !(error instanceof RuntimeError) || error.message === RUNTIME_UNREACHABLE;
+
 /** Fixed messages: the runtime's own text is never forwarded. */
-function startFailure(error: unknown): TemplateError {
-  const status = error instanceof RuntimeError ? error.status : 0;
-
-  console.error('[template] init call failed', status || 'unexpected');
-
+function startFailure({ status }: RuntimeError): TemplateError {
   if (status === 409) {
     return new TemplateError(409, 'not-running', 'Workspace belum berjalan.');
   }
@@ -183,7 +182,7 @@ export async function startTemplateInit(
   const generator = manifest.generator ? checkedArgv(manifest, manifest.generator.command, values) : null;
   const source = generator ? null : await remoteSource(env, context, template);
 
-  const started: TemplateView = {
+  let started: TemplateView = {
     template: brief(template),
     state: 'running',
     step: 'check',
@@ -217,8 +216,15 @@ export async function startTemplateInit(
       15_000,
     );
   } catch (error) {
-    await releaseTemplate(db, project.id);
-    throw startFailure(error);
+    console.error('[template] init call failed', error instanceof RuntimeError ? error.status : 'unexpected answer');
+
+    if (!outcomeUnknown(error)) {
+      await releaseTemplate(db, project.id);
+      throw startFailure(error as RuntimeError);
+    }
+
+    // The claim stays and the next poll decides; released, another template could adopt this one's running job.
+    started = { template: brief(template), state: 'running', protectedPaths: [] };
   }
 
   // A poll between the claim and the start reads the previous job and releases the claim; a no-op otherwise.

@@ -223,7 +223,8 @@ describe('startTemplateInit', () => {
   it.each([
     [new RuntimeError('Sandbox is not running', 409), 409, 'not-running'],
     [new RuntimeError('values is invalid', 400), 400, 'invalid'],
-    [new RuntimeError('Runtime unreachable', 503), 503, 'unavailable'],
+    [new RuntimeError('boom', 500), 503, 'unavailable'],
+    [new RuntimeError('Runtime not configured', 503), 503, 'unavailable'],
   ])('%s releases the claim', async (error, status, code) => {
     const { id: templateId } = await seedTemplate(kit.db, 'net', { manifest });
     const env = await projectEnv('ani');
@@ -232,6 +233,22 @@ describe('startTemplateInit', () => {
     await expect(start(env, { templateId })).rejects.toMatchObject({ status, code });
     expect((await fresh(env)).templateId).toBeNull();
   });
+
+  it.each([new RuntimeError('Runtime unreachable', 503), new SyntaxError('Unexpected end of JSON input')])(
+    '%s: the outcome is unknown → running without a step, the claim stays',
+    async (error) => {
+      const template = await seedTemplate(kit.db, 'net', { manifest });
+      const env = await projectEnv('ani');
+      runtime.mockRejectedValue(error);
+
+      expect(await start(env, { templateId: template.id })).toEqual({
+        template: brief(template),
+        state: 'running',
+        protectedPaths: [],
+      });
+      expect((await fresh(env)).templateId).toBe(template.id);
+    },
+  );
 
   it('keeps the claim when a poll saw the previous job and released it while the start was on its way', async () => {
     const { id: templateId } = await seedTemplate(kit.db, 'net', { manifest });
