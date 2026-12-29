@@ -45,6 +45,7 @@ const DOM_TESTS = [
   'app/components/chat/Chat.spec.tsx',
   'app/components/chat/RequirementsSummaryCard.spec.tsx',
   'app/components/chat/RuntimeToggle.spec.tsx',
+  'app/components/chat/ToolApprovalTray.preview.spec.tsx',
   'app/components/chat/TemplateCatalog.spec.tsx',
   'app/components/chat/TemplateConfirm.spec.tsx',
   'app/components/chat/TemplateProgress.spec.tsx',
