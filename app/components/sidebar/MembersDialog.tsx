@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Dialog, DialogButton, DialogDescription, DialogRoot, DialogTitle } from '~/components/ui/Dialog';
+import { Select } from '~/components/ui/Select';
 import { t } from '~/lib/i18n';
 import {
   listMembers,
@@ -42,19 +43,18 @@ function RoleSelect({
   onChange: (role: ProjectRole) => void;
 }) {
   return (
-    <select
+    <Select
       aria-label={label}
       value={value}
       disabled={disabled}
-      onChange={(event) => onChange(event.target.value as ProjectRole)}
-      className="rounded border border-bolt-elements-borderColor bg-transparent px-2 py-1 text-sm"
-    >
-      {ROLES.map((role) => (
-        <option key={role} value={role} disabled={role === 'reviewer' && business}>
-          {t(`project.role.${role}`)}
-        </option>
-      ))}
-    </select>
+      onValueChange={onChange}
+      className="!w-auto"
+      options={ROLES.map((role) => ({
+        value: role,
+        label: t(`project.role.${role}`),
+        disabled: role === 'reviewer' && business,
+      }))}
+    />
   );
 }
 
@@ -162,18 +162,16 @@ function MembersBody({ project, onClose }: { project: ProjectView; onClose: () =
           />
           {candidates.length > 0 && (
             <>
-              <select
+              <Select
                 aria-label={t('project.members.candidate')}
                 value={picked}
-                onChange={(event) => setPicked(event.target.value)}
-                className="rounded border border-bolt-elements-borderColor bg-transparent px-2 py-1 text-sm"
-              >
-                {candidates.map((c) => (
-                  <option key={c.userId} value={c.userId}>
-                    {c.email ? `${c.name} (${c.email})` : c.name}
-                  </option>
-                ))}
-              </select>
+                onValueChange={setPicked}
+                className="!w-auto"
+                options={candidates.map((c) => ({
+                  value: c.userId,
+                  label: c.email ? `${c.name} (${c.email})` : c.name,
+                }))}
+              />
               <RoleSelect
                 label={t('project.members.newRole')}
                 value={newRole}

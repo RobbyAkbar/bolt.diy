@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Select } from '~/components/ui/Select';
 import type { RequirementItem } from '~/lib/common/requirements';
 import { t } from '~/lib/i18n';
 
@@ -63,31 +64,19 @@ export function RequirementItemEditor({ item, error, onSave, onCancel }: Props) 
       <div className="flex gap-3">
         <label className="flex-1 text-xs text-bolt-elements-textSecondary">
           {t('requirements.field.priority')}
-          <select
-            className={FIELD}
+          <Select
             value={draft.priority}
-            onChange={(e) => set({ priority: e.target.value as RequirementItem['priority'] })}
-          >
-            {PRIORITIES.map((p) => (
-              <option key={p} value={p}>
-                {t(`requirements.priority.${p}`)}
-              </option>
-            ))}
-          </select>
+            onValueChange={(priority) => set({ priority })}
+            options={PRIORITIES.map((value) => ({ value, label: t(`requirements.priority.${value}`) }))}
+          />
         </label>
         <label className="flex-1 text-xs text-bolt-elements-textSecondary">
           {t('requirements.field.status')}
-          <select
-            className={FIELD}
+          <Select
             value={draft.status}
-            onChange={(e) => set({ status: e.target.value as RequirementItem['status'] })}
-          >
-            {STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {t(`requirements.status.${s}`)}
-              </option>
-            ))}
-          </select>
+            onValueChange={(status) => set({ status })}
+            options={STATUSES.map((value) => ({ value, label: t(`requirements.status.${value}`) }))}
+          />
         </label>
       </div>
       {error && (
