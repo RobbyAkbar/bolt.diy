@@ -62,6 +62,24 @@ describe('gitlab host client', () => {
     expect(await client(reply(200, [{ name: 'main' }])).hasBranch('g/r', '.')).toBe(false);
   });
 
+  it('resolveRef asks for the commit of the ref, name encoded; 404 is null; a non-SHA id is refused', async () => {
+    const sha = 'a'.repeat(40);
+    const f = reply(200, { id: sha });
+
+    expect(await client(f).resolveRef('g/p', 'main')).toBe(sha);
+    expect(call(f)[0]).toBe(`${BASE}/api/v4/projects/g%2Fp/repository/commits/main`);
+
+    const slashed = reply(200, { id: sha });
+    await client(slashed).resolveRef('g/p', 'rilis/1');
+    expect(call(slashed)[0]).toBe(`${BASE}/api/v4/projects/g%2Fp/repository/commits/rilis%2F1`);
+
+    expect(await client(reply(404)).resolveRef('g/p', 'x')).toBeNull();
+
+    for (const body of [{ id: 'abc' }, { id: 'A'.repeat(40) }, [{ id: sha }]]) {
+      expect((await codeOf(client(reply(200, body)).resolveRef('g/p', '.'))).code).toBe('failed');
+    }
+  });
+
   it('listNamespaces joins the namespaces with the groups the token works in, each once', async () => {
     // A group access token (Developer): `/namespaces` is empty, its group shows only under `/groups`.
     const f = vi.fn(async (url: string) =>

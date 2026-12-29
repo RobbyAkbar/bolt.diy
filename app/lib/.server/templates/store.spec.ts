@@ -77,6 +77,16 @@ describe('templates store', () => {
     expect(await saveSync(db, id, sync, 'u1')).toMatchObject({ name: 'X', whenToUse: 'Y' });
   });
 
+  it('saveSync with expect writes only while ref and subdir are unchanged', async () => {
+    const { id } = await create();
+    expect(await saveSync(db, id, { ...sync, expect: { ref: 'v1', subdir: '' } }, 'u1')).toBeNull();
+    expect(await saveSync(db, id, { ...sync, expect: { ref: 'main', subdir: 'app' } }, 'u1')).toBeNull();
+    expect(await getTemplate(db, id)).toMatchObject({ syncedSha: null, manifest: null });
+    expect(await saveSync(db, id, { ...sync, expect: { ref: 'main', subdir: '' } }, 'u1')).toMatchObject({
+      syncedSha: 'abc',
+    });
+  });
+
   it('unreadable JSON reads as empty', async () => {
     const { id } = await create();
     await db.prepare("UPDATE templates SET stack_tags = '{', manifest = '{' WHERE id = ?").bind(id).run();

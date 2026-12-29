@@ -185,19 +185,36 @@ export async function updateTemplate(
 export async function saveSync(
   db: D1Database,
   id: string,
-  sync: { manifest: TemplateManifest; sha: string; name?: string; whenToUse?: string },
+  sync: {
+    manifest: TemplateManifest;
+    sha: string;
+    name?: string;
+    whenToUse?: string;
+    expect?: { ref: string | null; subdir: string };
+  },
   userId: string,
 ): Promise<Template | null> {
   await migrate(db);
-  await db
+
+  // `expect`: a sync in flight must not land an old manifest on a ref or subdir changed meanwhile.
+  const res = await db
     .prepare(
       `UPDATE templates SET manifest = ?, synced_sha = ?, name = COALESCE(?, name), when_to_use = COALESCE(?, when_to_use),
-         updated_by = ?, updated_at = ? WHERE id = ?`,
+         updated_by = ?, updated_at = ? WHERE id = ?${sync.expect ? ' AND ref IS ? AND subdir = ?' : ''}`,
     )
-    .bind(JSON.stringify(sync.manifest), sync.sha, sync.name ?? null, sync.whenToUse ?? null, userId, Date.now(), id)
+    .bind(
+      JSON.stringify(sync.manifest),
+      sync.sha,
+      sync.name ?? null,
+      sync.whenToUse ?? null,
+      userId,
+      Date.now(),
+      id,
+      ...(sync.expect ? [sync.expect.ref, sync.expect.subdir] : []),
+    )
     .run();
 
-  return getTemplate(db, id);
+  return res.meta.changes > 0 ? getTemplate(db, id) : null;
 }
 
 export async function deleteTemplate(db: D1Database, id: string): Promise<'deleted' | 'in-use' | 'missing'> {
