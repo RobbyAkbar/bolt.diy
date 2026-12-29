@@ -9,6 +9,7 @@ import { getMessageAnnotations } from './messageMigration';
 import { loadRepo } from '~/lib/repo/client';
 import { runtime } from '~/lib/runtime-adapter';
 import { enterProject } from '~/lib/stores/project';
+import { loadTemplateView } from '~/lib/templates/client';
 
 export type ThreadPlan = { materialize: boolean; restore: boolean; replay: boolean };
 
@@ -52,6 +53,10 @@ export async function openThreadWorkspace(chat: { projectId?: string; authorId?:
    */
   if (project?.repoPath) {
     void loadRepo();
+  }
+
+  if (project?.templateId) {
+    void loadTemplateView();
   }
 
   const workspace: ThreadWorkspace = {

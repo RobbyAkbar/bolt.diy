@@ -249,6 +249,18 @@ describe('project session', () => {
     expect(sendBlock('discuss')).toBeNull();
   });
 
+  it('sendBlock: a project waits for its template (no templateSha yet); discuss does not', async () => {
+    const { enterProject, sendBlock, currentProject } = await load();
+    await enterProject('p1');
+    currentProject.set({ ...currentProject.get()!, templateId: 't1', templateSha: null });
+
+    expect(sendBlock('build')).toBe('template.chat.blocked');
+    expect(sendBlock('discuss')).toBeNull();
+
+    currentProject.set({ ...currentProject.get()!, templateSha: 'abc' });
+    expect(sendBlock('build')).toBeNull();
+  });
+
   it('sendBlock: an interview needs the lease like a build; discuss does not', async () => {
     const { enterProject, sendBlock, currentProject } = await load();
     await enterProject('p1');

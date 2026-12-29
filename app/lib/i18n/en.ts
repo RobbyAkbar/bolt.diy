@@ -434,4 +434,6 @@ export const en: Record<string, string> = {
     'Nothing to send yet: this work branch has no changes beyond the base branch. Change something first, then send again. If its merge request was already merged on the Git host, press "Refresh".',
   'repo.error.unavailable':
     'The workspace service did not answer. Try again in a moment; if it keeps happening, contact an admin.',
+  'template.chat.blocked': 'The app skeleton is being set up. Wait until it finishes.',
+  'template.fail.webcontainer': 'Templates can only be used on the Remote runtime.',
 };

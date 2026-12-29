@@ -439,4 +439,6 @@ export const id: Record<string, string> = {
     'Belum ada yang bisa dikirim: branch kerja ini tidak punya perubahan di luar branch induk. Ubah sesuatu dulu, lalu kirim lagi. Bila permintaan gabungnya sudah digabung di host Git, tekan "Segarkan".',
   'repo.error.unavailable':
     'Layanan workspace tidak menjawab. Coba lagi beberapa saat lagi; bila terus begini, hubungi admin.',
+  'template.chat.blocked': 'Kerangka aplikasi sedang disiapkan. Tunggu sampai selesai.',
+  'template.fail.webcontainer': 'Template hanya bisa dipakai di runtime Remote.',
 };
