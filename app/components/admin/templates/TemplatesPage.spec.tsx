@@ -59,13 +59,18 @@ function stub(templates: unknown[], answer: (c: Call) => Response = () => Respon
 const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }));
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
+const pick = (label: string, option: string) => {
+  fireEvent.keyDown(screen.getByLabelText(label), { key: 'ArrowDown' });
+  fireEvent.click(screen.getByRole('menuitemradio', { name: option }));
+};
+
 async function add() {
-  await screen.findByRole('option', { name: 'GL' });
+  await waitFor(() => expect(screen.getByLabelText(t('admin.templates.host')).textContent).toBe('GL'));
   type(t('admin.templates.repoPath'), 'corp/web');
   type(t('admin.templates.ref'), 'main');
   type(t('admin.templates.subdir'), 'apps/web');
   type(t('admin.templates.name'), 'Web Internal');
-  type(t('admin.templates.audience'), 'all');
+  pick(t('admin.templates.audience'), t('admin.templates.audience.all'));
   await click(t('admin.templates.add'));
 }
 
@@ -139,7 +144,7 @@ describe('TemplatesPage', () => {
     stub([synced], () => Response.json({ error: 'Template tidak ditemukan.', code: 'missing' }, { status: 404 }));
     render(<TemplatesPage />);
     await screen.findByText('Web Internal');
-    type(`${t('admin.templates.audience')}: Web Internal`, 'business');
+    pick(`${t('admin.templates.audience')}: Web Internal`, t('admin.templates.audience.business'));
     expect(await screen.findByText('Template tidak ditemukan.')).toBeTruthy();
     expect(calls[0]).toMatchObject({ url: '/api/admin/templates/t1', method: 'PATCH', body: { audience: 'business' } });
   });

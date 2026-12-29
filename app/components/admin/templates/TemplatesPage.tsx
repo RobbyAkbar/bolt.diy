@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { call, card, cell, th, tableWrap } from '~/components/admin/llm/api';
 import { errorText, type Template, type TemplatesState } from '~/components/admin/templates/api';
+import { Select } from '~/components/ui/Select';
 import { t } from '~/lib/i18n';
 
 const btn =
@@ -21,11 +22,9 @@ const BLANK = {
 
 const AUDIENCES = ['developer', 'business', 'all'] as const;
 
-const audienceOptions = AUDIENCES.map((audience) => (
-  <option key={audience} value={audience}>
-    {t(`admin.templates.audience.${audience}`)}
-  </option>
-));
+// Built per render: t() follows the language chosen at that moment.
+const audienceOptions = () =>
+  AUDIENCES.map((audience) => ({ value: audience, label: t(`admin.templates.audience.${audience}`) }));
 
 const url = (id: string) => `${BASE}/${encodeURIComponent(id)}`;
 
@@ -127,13 +126,12 @@ export function TemplatesPage() {
       <section className={card}>
         <label className="flex flex-col gap-1 text-sm">
           {t('admin.templates.host')}
-          <select className={field} value={form.gitHostId} onChange={(e) => set({ gitHostId: e.target.value })}>
-            {state?.hosts.map((host) => (
-              <option key={host.id} value={host.id}>
-                {host.name}
-              </option>
-            ))}
-          </select>
+          <Select
+            value={form.gitHostId || state?.hosts[0]?.id || ''}
+            placeholder={t('admin.llm.choose')}
+            onValueChange={(gitHostId) => set({ gitHostId })}
+            options={(state?.hosts ?? []).map((host) => ({ value: host.id, label: host.name }))}
+          />
         </label>
         {textField('repoPath')}
         {textField('ref')}
@@ -141,13 +139,7 @@ export function TemplatesPage() {
         {textField('name')}
         <label className="flex flex-col gap-1 text-sm">
           {t('admin.templates.audience')}
-          <select
-            className={field}
-            value={form.audience}
-            onChange={(e) => set({ audience: e.target.value as Template['audience'] })}
-          >
-            {audienceOptions}
-          </select>
+          <Select value={form.audience} onValueChange={(audience) => set({ audience })} options={audienceOptions()} />
         </label>
         {failure && (
           <p role="alert" className="text-sm">
@@ -202,14 +194,13 @@ export function TemplatesPage() {
                     <code>{template.syncedSha?.slice(0, 8) ?? t('admin.templates.unsynced')}</code>
                   </td>
                   <td className={cell}>
-                    <select
-                      className={field}
+                    <Select
+                      className="!w-auto"
                       aria-label={`${t('admin.templates.audience')}: ${template.name}`}
                       value={template.audience}
-                      onChange={(e) => void change(template.id, 'PATCH', { audience: e.target.value })}
-                    >
-                      {audienceOptions}
-                    </select>
+                      onValueChange={(audience) => void change(template.id, 'PATCH', { audience })}
+                      options={audienceOptions()}
+                    />
                   </td>
                   <td className={cell}>
                     <label className="flex items-center gap-2">
