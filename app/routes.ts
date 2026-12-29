@@ -97,6 +97,7 @@ export default [
   { file: 'routes/api.system.disk-info.ts', path: '/api/system/disk-info' },
   { file: 'routes/api.system.git-info.ts', path: '/api/system/git-info' },
   { file: 'routes/api.templates.ts', path: '/api/templates' },
+  { file: 'routes/api.templates.suggest.ts', path: '/api/templates/suggest' },
   { file: 'routes/api.update.ts', path: '/api/update' },
   { file: 'routes/api.user-secrets.$name.ts', path: '/api/user-secrets/:name' },
   { file: 'routes/api.user-settings.ts', path: '/api/user-settings' },
