@@ -145,4 +145,53 @@ describe('POST /api/internal/authorize', () => {
     });
     expect(await ask({ subject: 'ani', sandboxId: p.sandboxId })).toMatchObject({ access: 'none' }); // 'ani' lives under oidc
   });
+
+  it('app: any known, active user may open it, without any project', async () => {
+    const erik = await kit.user('erik'); // business role, member of nothing
+
+    expect(await ask({ subject: 'erik', app: 'todo' })).toEqual({
+      access: 'read',
+      quotaOwner: null,
+      retain: true,
+      profile: { name: 'erik', email: null },
+    });
+
+    await db.prepare("UPDATE users SET status = 'disabled' WHERE id = ?").bind(erik.userId).run();
+    expect(await ask({ subject: 'erik', app: 'todo' })).toEqual({ access: 'none', quotaOwner: null, retain: true });
+  });
+
+  it('app: profile carries the display name and email; empty display name -> subject', async () => {
+    const set = (name: string | null) =>
+      db.prepare("UPDATE users SET display_name = ?, email = 'a@example.com' WHERE id = ?").bind(name, ani).run();
+
+    await set('Ani Lestari');
+    expect(await ask({ subject: 'ani', app: 'todo' })).toMatchObject({
+      profile: { name: 'Ani Lestari', email: 'a@example.com' },
+    });
+
+    for (const empty of ['', null]) {
+      await set(empty);
+      expect(await ask({ subject: 'ani', app: 'todo' })).toMatchObject({ profile: { name: 'ani' } });
+    }
+  });
+
+  it('app: unknown or missing subject -> none, and no new user row', async () => {
+    const before = await count('users');
+    const none = { access: 'none', quotaOwner: null, retain: true };
+
+    expect(await ask({ subject: 'nobody', app: 'todo' })).toEqual(none);
+    expect(await ask({ app: 'todo' })).toEqual(none);
+    expect(await count('users')).toBe(before);
+  });
+
+  it('app: wins over sandboxId and host; an invalid value -> none', async () => {
+    await acquireLease(db, p.id, budi, Date.now());
+
+    const q = { subject: 'budi', sandboxId: p.sandboxId, host: `p-${p.sandboxId}-5173.rakit.example` };
+    expect(await ask({ ...q, app: 'todo' })).toMatchObject({ access: 'read', quotaOwner: null });
+
+    for (const app of ['', null, 1, ['todo']]) {
+      expect(await ask({ ...q, app })).toEqual({ access: 'none', quotaOwner: null, retain: true });
+    }
+  });
 });
