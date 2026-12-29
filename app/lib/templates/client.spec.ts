@@ -104,7 +104,12 @@ describe('templates client', () => {
 
     expect(await finish(applyTemplate({ ...input, variables: { app: 'x' } }))).toEqual({ ok: true });
     expect(mocks.log).toEqual(['create Toko', 'enter p1', 'sandbox', 'POST /api/projects/p1/template']);
-    expect(JSON.parse(posts()[0][1].body)).toEqual({ op: 'init', templateId: 't1', variables: { app: 'x' } });
+    expect(JSON.parse(posts()[0][1].body)).toEqual({
+      op: 'init',
+      templateId: 't1',
+      projectName: 'Toko',
+      variables: { app: 'x' },
+    });
   });
 
   it('a project that is not held is refused before anything is sent', async () => {
@@ -251,7 +256,13 @@ describe('templates client', () => {
     postAnswer = () => json({ error: 'x', code: 'not-empty' }, 409);
     await applyTemplate(input);
     await retryTemplate();
-    expect(JSON.parse(posts()[1][1].body)).toEqual({ op: 'init', templateId: 't1', replace: true });
+    expect(JSON.parse(posts()[0][1].body)).toEqual({ op: 'init', templateId: 't1', projectName: 'Toko' });
+    expect(JSON.parse(posts()[1][1].body)).toEqual({
+      op: 'init',
+      templateId: 't1',
+      projectName: 'Toko',
+      replace: true,
+    });
 
     currentProject.set({ id: 'p2', held: true } as any);
     expect(await retryTemplate()).toMatchObject({ ok: false, code: 'left' });
@@ -327,7 +338,7 @@ describe('templates client', () => {
     expect(templateState.get()!.view.failure).toEqual({ code: 'bad-variable', error: 'x', key: 'app' });
   });
 
-  it('loadCatalog asks once per page load; a failing request gives []', async () => {
+  it('loadCatalog asks once per page load; a failing request gives [] and is asked again', async () => {
     const first = await load();
     fetchMock.mockResolvedValueOnce(json({ templates: [{ id: 't1' }] }));
     expect(await first.loadCatalog()).toEqual([{ id: 't1' }]);
@@ -337,6 +348,8 @@ describe('templates client', () => {
     const second = await load();
     fetchMock.mockRejectedValueOnce(new TypeError('down'));
     expect(await second.loadCatalog()).toEqual([]);
+    fetchMock.mockResolvedValueOnce(json({ templates: [{ id: 't1' }] }));
+    expect(await second.loadCatalog()).toEqual([{ id: 't1' }]);
   });
 
   it('suggestTemplate posts the text', async () => {

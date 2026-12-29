@@ -8,7 +8,13 @@ import { gitAuthor } from '~/lib/.server/git/workflow';
 import { audit } from '~/lib/.server/org/audit';
 import type { OrgEnv } from '~/lib/.server/org/auth';
 import type { ProjectEnv } from '~/lib/.server/projects/access';
-import { claimTemplate, getProject, markTemplateApplied, releaseTemplate } from '~/lib/.server/projects/store';
+import {
+  adoptProjectName,
+  claimTemplate,
+  getProject,
+  markTemplateApplied,
+  releaseTemplate,
+} from '~/lib/.server/projects/store';
 import { callRuntime, RUNTIME_UNREACHABLE, RuntimeError } from '~/lib/.server/runtime/client';
 import { loadMasterKey } from '~/lib/.server/settings/crypto';
 import type { UsageContext } from '~/lib/.server/usage/identity';
@@ -153,7 +159,7 @@ function startFailure({ status }: RuntimeError): TemplateError {
 export async function startTemplateInit(
   env: ProjectEnv,
   context: UsageContext,
-  input: { templateId: string; variables?: Record<string, string>; replace?: boolean },
+  input: { templateId: string; projectName?: string; variables?: Record<string, string>; replace?: boolean },
 ): Promise<TemplateView> {
   const { db, project, user } = env;
 
@@ -172,7 +178,12 @@ export async function startTemplateInit(
   }
 
   const manifest = template.manifest ?? EMPTY_MANIFEST;
-  const resolved = resolveVariables(manifest, user.role === 'business' ? undefined : input.variables, project.name);
+
+  const resolved = resolveVariables(
+    manifest,
+    user.role === 'business' ? undefined : input.variables,
+    input.projectName ?? project.name,
+  );
 
   if (!resolved.ok) {
     throw badVariable(resolved.key);
@@ -181,6 +192,11 @@ export async function startTemplateInit(
   const { values } = resolved;
   const generator = manifest.generator ? checkedArgv(manifest, manifest.generator.command, values) : null;
   const source = generator ? null : await remoteSource(env, context, template);
+
+  // Before the claim: a failure here must not leave one behind.
+  if (input.projectName) {
+    await adoptProjectName(db, project.id, input.projectName);
+  }
 
   let started: TemplateView = {
     template: brief(template),

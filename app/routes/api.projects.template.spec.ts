@@ -73,6 +73,14 @@ describe('/api/projects/:id/template', () => {
     expect(await answer('vera', 'GET')).toEqual([200, running]);
   });
 
+  it('takes the typed name, trimmed', async () => {
+    const { id } = await seedTemplate(kit.db, 'net', { manifest });
+    const body = { op: 'init', templateId: id, projectName: ' Stok gudang ' };
+
+    expect((await answer('ani', 'POST', body))[0]).toBe(200);
+    expect(runtime.mock.calls[0][2]).toMatchObject({ values: { APP_NAME: 'StokGudang' } });
+  });
+
   it.each(['--force', 'X'.repeat(5_000)])(
     'a refused value (option-like, over-long; case %#) → 400 naming the variable, nothing claimed',
     async (value) => {
@@ -108,6 +116,8 @@ describe('/api/projects/:id/template', () => {
       { op: 'init', templateId, source: { url: 'https://evil.example/x.git' } },
       { op: 'init', templateId, variables: many },
       { op: 'init', templateId, replace: 'yes' },
+      { op: 'init', templateId, projectName: 'x'.repeat(81) },
+      { op: 'init', templateId, projectName: '  ' },
     ]) {
       expect(await answer('ani', 'POST', body)).toEqual([400, { error: 'Permintaan tidak valid.' }]);
     }

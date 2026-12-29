@@ -65,9 +65,15 @@ const failed = (code: string, error = ''): ApplyResult => ({ ok: false, code, er
 
 let catalog: Promise<CatalogEntry[]> | undefined;
 
-/** Once per page load; [] when the request fails. */
+/** Once per page load; a failed request gives [] and is not kept. */
 export function loadCatalog(): Promise<CatalogEntry[]> {
-  catalog ??= request('GET', '/api/templates').then(({ ok, body }) => (ok ? (body?.templates ?? []) : []));
+  catalog ??= request('GET', '/api/templates').then(({ ok, body }) => {
+    if (!ok) {
+      catalog = undefined;
+    }
+
+    return ok ? (body?.templates ?? []) : [];
+  });
 
   return catalog;
 }
@@ -176,7 +182,7 @@ const thrown = (error: unknown): Failure => {
 /** Opens the sandbox and posts init: why it was refused, or what is already known of the job (to be followed). */
 async function start(
   id: string,
-  init: Omit<ApplyInput, 'projectName'>,
+  init: Omit<ApplyInput, 'projectName'> & { projectName?: string },
 ): Promise<{ view?: TemplateView; refused?: Failure }> {
   const left = () => currentProject.get()?.id !== id;
   const gone = { refused: { code: 'left', error: '' } };
@@ -267,7 +273,9 @@ async function apply(input: ApplyInput): Promise<ApplyResult> {
     currentProject.set({ ...open, templateId: input.templateId });
   }
 
-  const { view: known, refused } = await start(id, init).finally(() => (starting = undefined));
+  const { view: known, refused } = await start(id, { ...init, projectName: projectName || undefined }).finally(
+    () => (starting = undefined),
+  );
 
   if (refused) {
     release(id);
@@ -331,7 +339,8 @@ export async function retryTemplate(): Promise<ApplyResult> {
   const shown = templateState.get();
 
   if (open && shown?.projectId === open.id && shown.view.state === 'failed' && shown.view.template) {
-    return applyTemplate({ templateId: shown.view.template.id, projectName: open.name, replace: true });
+    // No typed name is left after a reload: the server takes the project's own.
+    return applyTemplate({ templateId: shown.view.template.id, projectName: '', replace: true });
   }
 
   return failed('left');

@@ -11,6 +11,7 @@ const initSchema = z
   .object({
     op: z.literal('init'),
     templateId: z.string(),
+    projectName: z.string().trim().min(1).max(80).optional(),
 
     // No length limit here: resolveVariables refuses a long value and names its variable.
     variables: z

@@ -40,9 +40,10 @@ afterEach(() => {
 async function projectEnv(
   subject: string,
   repo?: { id: string; gitHostId: string; repoPath: string; baseBranch: string },
+  name = 'Cuti karyawan',
 ): Promise<ProjectEnv> {
   const env = await kit.user(subject);
-  const project = await createProject(kit.db, { name: 'Cuti karyawan', ownerId: env.userId, repo });
+  const project = await createProject(kit.db, { name, ownerId: env.userId, repo });
 
   return { ...env, project, role: 'owner' };
 }
@@ -169,6 +170,27 @@ describe('startTemplateInit', () => {
 
     await start(env, { templateId, variables: { APP_NAME: 'Cuti.Baru' }, replace: true });
     expect(sentBody()).toMatchObject({ values: { APP_NAME: 'Cuti.Baru' }, replace: true });
+  });
+
+  it('the typed name names the app of an untitled project, and the project', async () => {
+    const { id: templateId } = await seedTemplate(kit.db, 'net', { manifest });
+    const env = await projectEnv('ani', undefined, 'Proyek baru');
+
+    await start(env, { templateId, projectName: 'Cuti karyawan' });
+    expect(sentBody()).toMatchObject({
+      generator: ['dotnet', 'new', 'microo-api', '-n', 'CutiKaryawan', '-o', '.', '--rakit'],
+      values: { APP_NAME: 'CutiKaryawan' },
+    });
+    expect(await fresh(env)).toMatchObject({ name: 'Cuti karyawan', slug: 'cuti-karyawan' });
+  });
+
+  it('a project with a real name keeps it; the APP_NAME of a developer wins over the typed name', async () => {
+    const { id: templateId } = await seedTemplate(kit.db, 'net', { manifest });
+    const env = await projectEnv('dev-eko');
+
+    await start(env, { templateId, projectName: 'Stok gudang', variables: { APP_NAME: 'Lain' } });
+    expect(sentBody()).toMatchObject({ values: { APP_NAME: 'Lain' } });
+    expect((await fresh(env)).name).toBe('Cuti karyawan');
   });
 
   it('refuses an argv item the runtime would refuse, naming its variable; nothing claimed', async () => {
