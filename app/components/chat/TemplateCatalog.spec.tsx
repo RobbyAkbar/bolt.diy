@@ -91,6 +91,20 @@ describe('TemplateCatalog', () => {
     await waitFor(() => expect(submit().disabled).toBe(false));
   });
 
+  it('runs one apply at a time: every other card is disabled meanwhile', async () => {
+    let finish!: (result: unknown) => void;
+    mocks.applyTemplate.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    mocks.loadCatalog.mockResolvedValue([entry, { ...entry, id: 't2', name: 'Situs publik' }]);
+    await openForm();
+
+    const other = screen.getByRole('button', { name: /Situs publik/ }) as HTMLButtonElement;
+    fireEvent.click(submit());
+    expect(other.disabled).toBe(true);
+
+    finish({ ok: true });
+    await waitFor(() => expect(other.disabled).toBe(false));
+  });
+
   it('shows a failure that has no project to be shown in', async () => {
     mocks.applyTemplate.mockResolvedValue({ ok: false, code: 'webcontainer', error: 'x' });
     await openForm();

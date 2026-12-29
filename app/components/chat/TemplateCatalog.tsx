@@ -12,6 +12,9 @@ export function TemplateCatalog() {
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [openId, setOpenId] = useState<string>();
 
+  // One for all cards: a second apply before the project is open would create a second project.
+  const [busy, setBusy] = useState(false);
+
   useEffect(() => {
     if (offered) {
       void loadCatalog().then(setCatalog);
@@ -33,8 +36,9 @@ export function TemplateCatalog() {
           >
             <button
               type="button"
+              disabled={busy}
               aria-expanded={openId === entry.id}
-              className="flex w-full flex-col items-start gap-1 bg-transparent p-3 text-left text-bolt-elements-textPrimary"
+              className="flex w-full flex-col items-start gap-1 bg-transparent p-3 text-left text-bolt-elements-textPrimary disabled:opacity-50"
               onClick={() => setOpenId(entry.id)}
             >
               <span className="font-medium">{entry.name}</span>
@@ -54,7 +58,7 @@ export function TemplateCatalog() {
                 </span>
               )}
             </button>
-            {openId === entry.id && <NewProjectForm entry={entry} />}
+            {openId === entry.id && <NewProjectForm entry={entry} busy={busy} setBusy={setBusy} />}
           </li>
         ))}
       </ul>
@@ -62,10 +66,15 @@ export function TemplateCatalog() {
   );
 }
 
-function NewProjectForm({ entry }: { entry: CatalogEntry }) {
+interface NewProjectFormProps {
+  entry: CatalogEntry;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
+}
+
+function NewProjectForm({ entry, busy, setBusy }: NewProjectFormProps) {
   const [name, setName] = useState('');
   const [values, setValues] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const projectName = name.trim();
 

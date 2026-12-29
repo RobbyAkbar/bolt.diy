@@ -117,6 +117,29 @@ describe('ChatImpl first message', () => {
     expect(mocks.selectStarterTemplate).not.toHaveBeenCalled();
   });
 
+  it('gives the typed text back after a stop, but keeps what was typed meanwhile', async () => {
+    mocks.templateGate.mockResolvedValue('stop');
+    renderChat();
+
+    const type = (value: string) => act(() => mocks.baseChatProps!.handleInputChange({ target: { value } }));
+
+    // As BaseChat does with speech recognition: it clears the input without waiting for the send.
+    const sendThen = async (value: string) => {
+      const sent = mocks.baseChatProps!.sendMessage({});
+      type(value);
+      await act(async () => {
+        await sent;
+      });
+    };
+
+    type('buat aplikasi');
+    await sendThen('');
+    expect(mocks.baseChatProps!.input).toBe('buat aplikasi');
+
+    await sendThen('teks baru');
+    expect(mocks.baseChatProps!.input).toBe('teks baru');
+  });
+
   it('sends the message into the project the gate has just created, without a public starter', async () => {
     mocks.templateGate.mockImplementation(async () => {
       currentProject.set(project);

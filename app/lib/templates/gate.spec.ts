@@ -1,12 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CatalogEntry } from './client';
 import { templateAsk, templateChoosing, templateGate } from './gate';
+import { t } from '~/lib/i18n';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
 import { sessionStore, type Me } from '~/lib/stores/session';
 import { workbenchStore } from '~/lib/stores/workbench';
 
 const mocks = vi.hoisted(() => ({ loadCatalog: vi.fn(), suggestTemplate: vi.fn(), applyTemplate: vi.fn() }));
 
+const toastError = vi.hoisted(() => vi.fn());
+
+vi.mock('react-toastify', () => ({ toast: { error: toastError } }));
 vi.mock('./client', () => mocks);
 vi.mock('~/lib/stores/workbench', async () => {
   const { map } = await import('nanostores');
@@ -153,6 +157,28 @@ describe('templateGate', () => {
     templateAsk.get()!.resolve(answer);
 
     expect(await gate).toBe('stop');
+  });
+
+  it('tells a failure that has no project to be shown in, and only that', async () => {
+    const run = async (result: unknown) => {
+      mocks.applyTemplate.mockResolvedValue(result);
+
+      const gate = templateGate('buat');
+      await asked();
+      templateAsk.get()!.resolve(answer);
+      expect(await gate).toBe('stop');
+    };
+
+    await run({ ok: false, code: 'left', error: '' });
+    expect(toastError).not.toHaveBeenCalled();
+
+    await run({ ok: false, code: 'webcontainer', error: '' });
+    expect(toastError.mock.calls).toEqual([[t('template.fail.webcontainer')]]);
+
+    // TemplateProgress shows it in an open project.
+    currentProject.set(project);
+    await run({ ok: false, code: 'auth', error: '' });
+    expect(toastError).toHaveBeenCalledTimes(1);
   });
 
   it('cuts the text to the 6 000 characters the server takes', async () => {

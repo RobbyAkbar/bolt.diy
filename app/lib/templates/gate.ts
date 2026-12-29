@@ -1,6 +1,8 @@
 /** The company-template question in front of a business user's first build message. */
 import { atom } from 'nanostores';
+import { toast } from 'react-toastify';
 import { applyTemplate, loadCatalog, suggestTemplate, type CatalogEntry, type Suggestion } from './client';
+import { failureText } from '~/components/chat/TemplateProgress';
 import { readRequirements } from '~/lib/requirements/client';
 import { currentProject } from '~/lib/stores/project';
 import { sessionStore } from '~/lib/stores/session';
@@ -75,7 +77,22 @@ async function ask(messageText: string): Promise<'proceed' | 'stop'> {
   unlisten?.();
   templateAsk.set(null);
 
-  return answer && (await applyTemplate(answer)).ok ? 'proceed' : 'stop';
+  if (!answer) {
+    return 'stop';
+  }
+
+  const result = await applyTemplate(answer);
+
+  if (result.ok) {
+    return 'proceed';
+  }
+
+  // With a project open, TemplateProgress shows it.
+  if (result.code !== 'left' && !currentProject.get()) {
+    toast.error(failureText(result));
+  }
+
+  return 'stop';
 }
 
 let asking = false;

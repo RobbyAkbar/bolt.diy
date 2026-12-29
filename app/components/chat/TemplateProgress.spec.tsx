@@ -1,6 +1,9 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TemplateProgress } from './TemplateProgress';
+import { setLang } from '~/lib/i18n';
+import { en } from '~/lib/i18n/en';
+import { id } from '~/lib/i18n/id';
 import { currentProject, type OpenProject } from '~/lib/stores/project';
 import { templateState, type TemplateView } from '~/lib/templates/client';
 
@@ -56,7 +59,8 @@ describe('TemplateProgress', () => {
   });
 
   it.each([
-    ['auth', {}, 'Server Git menolak token layanan. Hubungi admin RakIT.'],
+    ['auth', {}, 'Kerangka tidak bisa diambil dari server perusahaan. Hubungi admin RakIT.'],
+    ['no-sha', { error: 'Host Git menolak' }, 'Kerangka ini perlu disiapkan ulang oleh admin RakIT.'],
     ['timeout', {}, 'Penyiapan kerangka melewati batas waktu.'],
     ['bad-variable', { key: 'APP_NAME' }, 'Nilai APP_NAME tidak sesuai aturan kerangka.'],
     ['bad-variable', { error: 'Nilai variabel template tidak valid.' }, 'Nilai variabel template tidak valid.'],
@@ -66,6 +70,28 @@ describe('TemplateProgress', () => {
     fail(code, rest);
     expect(screen.getByText(text)).toBeTruthy();
     expect(screen.queryByRole('button', { name: RETRY })).toBeNull();
+  });
+
+  it.each([
+    ['id' as const, id],
+    ['en' as const, en],
+  ])('no failure text (%s) speaks of Git', (lang, texts) => {
+    setLang(lang);
+
+    const codes = Object.keys(texts)
+      .filter((key) => key.startsWith('template.fail.'))
+      .map((key) => key.slice('template.fail.'.length));
+
+    expect(codes).toEqual(
+      expect.arrayContaining(['auth', 'unreachable', 'no-sha', 'no-host', 'no-token', 'has-repo', 'not-running']),
+    );
+
+    for (const code of codes) {
+      const text = fail(code, { error: 'Git repo token', key: 'APP_NAME' }).querySelector('p')!.textContent;
+      expect(text).toBeTruthy();
+      expect(text).not.toMatch(/git|repo|token|template\.json/i);
+      cleanup();
+    }
   });
 
   it('keeps the output of a failed generator collapsed', () => {

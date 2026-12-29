@@ -1112,6 +1112,9 @@ export const ChatImpl = memo(
       }
 
       if (chatMode === 'build' && (await templateGate(finalMessageContent)) === 'stop') {
+        // BaseChat may have cleared it already; text typed meanwhile stays.
+        setInput((current) => current || input);
+
         return;
       }
 
