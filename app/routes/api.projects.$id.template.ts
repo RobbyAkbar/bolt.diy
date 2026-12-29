@@ -11,8 +11,10 @@ const initSchema = z
   .object({
     op: z.literal('init'),
     templateId: z.string(),
+
+    // No length limit here: resolveVariables refuses a long value and names its variable.
     variables: z
-      .record(z.string(), z.string().max(MANIFEST_LIMITS.VALUE_CHARS))
+      .record(z.string(), z.string())
       .refine((variables) => Object.keys(variables).length <= MANIFEST_LIMITS.VARIABLES)
       .optional(),
     replace: z.boolean().optional(),

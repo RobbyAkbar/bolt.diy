@@ -73,15 +73,19 @@ describe('/api/projects/:id/template', () => {
     expect(await answer('vera', 'GET')).toEqual([200, running]);
   });
 
-  it('an option-like value → 400 naming the variable, nothing claimed', async () => {
-    const { id } = await seedTemplate(kit.db, 'net', { manifest });
+  it.each(['--force', 'X'.repeat(5_000)])(
+    'a refused value (option-like, over-long; case %#) → 400 naming the variable, nothing claimed',
+    async (value) => {
+      const { id } = await seedTemplate(kit.db, 'net', { manifest });
 
-    expect(await answer('dev-eko', 'POST', { op: 'init', templateId: id, variables: { APP_NAME: '--force' } })).toEqual(
-      [400, { error: expect.any(String), code: 'bad-variable', key: 'APP_NAME' }],
-    );
-    expect(runtime).not.toHaveBeenCalled();
-    expect(await claimed()).toBeNull();
-  });
+      expect(await answer('dev-eko', 'POST', { op: 'init', templateId: id, variables: { APP_NAME: value } })).toEqual([
+        400,
+        { error: expect.any(String), code: 'bad-variable', key: 'APP_NAME' },
+      ]);
+      expect(runtime).not.toHaveBeenCalled();
+      expect(await claimed()).toBeNull();
+    },
+  );
 
   it('a template outside the audience → 404 and no runtime call', async () => {
     const { id } = await seedTemplate(kit.db, 'dev', { audience: 'developer', manifest });
@@ -102,7 +106,6 @@ describe('/api/projects/:id/template', () => {
       { op: 'nope', templateId },
       { op: 'init' },
       { op: 'init', templateId, source: { url: 'https://evil.example/x.git' } },
-      { op: 'init', templateId, variables: { APP_NAME: 'x'.repeat(201) } },
       { op: 'init', templateId, variables: many },
       { op: 'init', templateId, replace: 'yes' },
     ]) {

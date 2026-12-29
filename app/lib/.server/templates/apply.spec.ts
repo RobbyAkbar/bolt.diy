@@ -357,6 +357,20 @@ describe('templateView', () => {
     expect(await applied()).toEqual([]);
   });
 
+  it('a retry after an interrupted start claims and starts again', async () => {
+    forgotten();
+    expect(await view(env)).toEqual(interrupted());
+
+    runtime.mockReset();
+    job({ state: 'running', step: 'check' });
+    env.project = await fresh(env);
+    expect(await start(env, { templateId: template.id })).toMatchObject({ state: 'running', step: 'check' });
+    expect(runtime.mock.calls.map((c) => c[1])).toEqual([
+      `/runtime/internal/sandboxes/${env.project.sandboxId}/template-init`,
+    ]);
+    expect((await fresh(env)).templateId).toBe(template.id);
+  });
+
   it('no job but the template commit is there → applied with the sha of the commit', async () => {
     const old = 'c'.repeat(40);
     forgotten('Ubah judul', `Dari template net@${old}`);
