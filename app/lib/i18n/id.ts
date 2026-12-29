@@ -17,6 +17,8 @@ export const id: Record<string, string> = {
   'chat.approval.preview.write': 'Isi baru berkas (menggantikan seluruh isi lama bila berkasnya sudah ada):',
   'chat.approval.preview.replaceLines': 'Baris {start}–{end} akan diganti dengan:',
   'chat.approval.preview.deleteLines': 'Baris {start}–{end} akan dihapus.',
+  'chat.approval.preview.replaceLine': 'Baris {start} akan diganti dengan:',
+  'chat.approval.preview.deleteLine': 'Baris {start} akan dihapus.',
   'chat.approval.preview.oldText': 'Teks yang akan diganti:',
   'chat.approval.preview.newText': 'Teks penggantinya:',
   'chat.approval.preview.removeText': 'Teks ini akan dihapus:',

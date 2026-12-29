@@ -51,10 +51,25 @@ describe('approvalPreview', () => {
         expectedRevision: REVISION,
         newText: 'new',
       }),
-    ).toEqual([
-      file('a.ts'),
-      { label: t('chat.approval.preview.replaceLines', { start: 2, end: 2 }), text: 'new', cut: 0 },
+    ).toEqual([file('a.ts'), { label: t('chat.approval.preview.replaceLine', { start: 2 }), text: 'new', cut: 0 }]);
+  });
+
+  it('names a single line as one line, not as a range', () => {
+    const input = { path: 'a.ts', startLine: 2, endLine: 2, expectedRevision: REVISION };
+
+    const labels = ['TWO', ''].map(
+      (newText) => approvalPreview('project_replace_lines', { ...input, newText })[1].label,
+    );
+
+    expect(labels).toEqual([
+      t('chat.approval.preview.replaceLine', { start: 2 }),
+      t('chat.approval.preview.deleteLine', { start: 2 }),
     ]);
+
+    for (const label of labels) {
+      expect(label).toMatch(/\b2\b/);
+      expect(label).not.toMatch(/2–2|chat\./);
+    }
   });
 
   it('labels project_delete_path as a deletion', () => {
