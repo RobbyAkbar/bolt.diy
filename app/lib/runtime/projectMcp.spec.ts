@@ -246,6 +246,28 @@ describe('project command tools', () => {
     expect(output.structuredContent).toMatchObject({ status: 'exited', exitCode: 1 });
   });
 
+  it('waits for a running command to finish, but checks a server only briefly', async () => {
+    bridge = await createProjectMcpBridge();
+
+    const launch = async (purpose: string) => {
+      let finish!: (code: number) => void;
+      exec.mockResolvedValueOnce(processWithOutput('', new Promise<number>((resolve) => (finish = resolve))));
+
+      const result = await bridge!.callTool('project_run_command', { command: `sleep ${purpose}`, purpose });
+      const { processId } = result.structuredContent as Record<string, unknown>;
+
+      return { finish, poll: bridge!.callTool('project_get_process_output', { processId }) };
+    };
+
+    const command = await launch('other');
+    const server = await launch('run');
+
+    expect((await server.poll).structuredContent).toMatchObject({ status: 'running' });
+    command.finish(0);
+    expect((await command.poll).structuredContent).toMatchObject({ status: 'exited', exitCode: 0 });
+    server.finish(143);
+  });
+
   it('reports a live preview as tool evidence while keeping the dev server running', async () => {
     let finish!: (code: number) => void;
 

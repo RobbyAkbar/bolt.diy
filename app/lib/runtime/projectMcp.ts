@@ -19,6 +19,10 @@ const MAX_TEXT_BYTES = 256_000;
 const MAX_OUTPUT_CHARS = 32_000;
 const INSTALL_DEPENDENCY_WAIT_MS = 4_000;
 
+/** One poll waits this long for a command to finish; a server never finishes, so it gets a short look. */
+const COMMAND_POLL_WAIT_MS = 30_000;
+const SERVER_POLL_WAIT_MS = 1_000;
+
 interface ProcessRecord {
   command: string;
   purpose: 'run' | 'test' | 'install' | 'other';
@@ -941,7 +945,7 @@ export async function createProjectMcpBridge() {
         return unknownProcess(processId);
       }
 
-      await waitForProcess(record, 1000);
+      await waitForProcess(record, record.purpose === 'run' ? SERVER_POLL_WAIT_MS : COMMAND_POLL_WAIT_MS);
       assertProjectCurrent();
 
       return processResult(processId, record);

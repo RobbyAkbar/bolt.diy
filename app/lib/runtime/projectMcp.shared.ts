@@ -138,7 +138,7 @@ export const projectToolDefinitions = {
   },
   project_get_process_output: {
     description:
-      'Get combined output, exit status, and previewReady for a project command. Check running installs before dependent commands and check dev servers for readiness.',
+      'Get combined output, exit status, and previewReady for a project command. Waits up to 30 seconds for a command to finish. Check running installs before dependent commands and check dev servers for readiness.',
     inputSchema: z.strictObject({ processId }),
   },
   project_stop_process: {

@@ -91,7 +91,7 @@ describe('agent plan and completion tools', () => {
 
     expect(step.toolChoice).toBe('required');
     expect(step.instructions).toContain('NEXT REQUIRED ACTION: Call agent_complete alone');
-    expect(step.instructions).not.toContain('Run the changed app now');
+    expect(step.instructions).not.toContain('Finish every planned edit first');
     expect(step.instructions).not.toContain('start the app with project_run');
   });
 
