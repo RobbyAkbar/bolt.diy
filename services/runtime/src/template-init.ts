@@ -47,6 +47,8 @@ const PROBE = `for w in ${[...TOOLCHAINS.values()].join(' ')}; do if command -v 
 const MAX_KEPT = 65_536;
 const MAX_TAIL = 2_000;
 const KILL_WAIT_MS = 5_000;
+// Build daemons outlive their command and would keep the exec's output stream open, so it would never seem to end.
+const NO_BUILD_DAEMONS = { MSBUILDDISABLENODEREUSE: '1', DOTNET_CLI_USE_MSBUILD_SERVER: '0' };
 
 /*
  * Reads `{ files, values }` from stdin. The files come from the template, so each must be its own real path inside the
@@ -202,7 +204,7 @@ export async function runTemplateInit(
   const inSandbox = (argv: string[], opts: ExecOptions) => provider.exec(id, argv, opts);
   const sandbox = (argv: string[], stdin?: string, until = deadline) =>
     execUntil(inSandbox, until, argv, stdin, { cwd: projectDir });
-  const step = (argv: string[]) => runStep(inSandbox, deadline, argv, { cwd: projectDir });
+  const step = (argv: string[]) => runStep(inSandbox, deadline, argv, { cwd: projectDir, env: NO_BUILD_DAEMONS });
   const ok = async (what: string, run: Promise<Run>) => {
     const r = await run;
 

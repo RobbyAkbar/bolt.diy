@@ -282,3 +282,21 @@ describe('runTemplateInit from a generator', () => {
     expect(f.keys().slice(-2)).toEqual(EMPTY);
   });
 });
+
+describe('runTemplateInit build daemons', () => {
+  const NO_DAEMONS = { MSBUILDDISABLENODEREUSE: '1', DOTNET_CLI_USE_MSBUILD_SERVER: '0' };
+
+  it('are off for the generator and setup commands, and for nothing else', async () => {
+    const g = fake();
+    await g.init({ ...generated, setup: ['dotnet restore'] });
+    const s = fake();
+    await s.init({ ...sourced, setup: ['dotnet restore'] });
+
+    const withEnv = (calls: Call[]) => calls.filter((c) => 'MSBUILDDISABLENODEREUSE' in (c.opts.env ?? {}));
+    const setup = 'S: bash -lc dotnet restore';
+    expect(withEnv(g.calls).map((c) => c.key)).toEqual(['S: gen -n A B; $(x)', setup]);
+    expect(withEnv(s.calls).map((c) => c.key)).toEqual([setup]);
+    withEnv([...g.calls, ...s.calls]).forEach((c) => expect(c.opts.env).toEqual(NO_DAEMONS));
+    expect(s.keys()).toContain(FETCH);
+  });
+});
