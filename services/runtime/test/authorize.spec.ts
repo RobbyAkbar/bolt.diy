@@ -87,6 +87,37 @@ describe('authorize client', () => {
     expect(await ask(q)).toMatchObject({ access: 'read' });
   });
 
+  it('asks about an app under a cache key of its own and hands its profile on', async () => {
+    const profile = { name: 'José', email: null };
+    fetchMock.mockImplementation(async () =>
+      Response.json({ access: 'read', quotaOwner: null, retain: true, profile, extra: 1 }),
+    );
+
+    expect(await ask({ subject: 'u1', app: 'abc' })).toEqual({
+      access: 'read',
+      quotaOwner: null,
+      retain: true,
+      profile,
+    });
+    expect(fetchMock.mock.calls[0][1].body).toBe(JSON.stringify({ subject: 'u1', app: 'abc' }));
+    await ask({ subject: 'u1', app: 'abc' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await ask({ subject: 'u1', sandboxId: 'abc' });
+    await ask({ subject: 'u1', host: 'abc' });
+    await ask({ subject: 'u1', app: 'other' });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([null, 'x', {}, { name: 1, email: null }, { name: 'x' }, { name: 'x', email: 1 }])(
+    'a malformed profile %j is a denial',
+    async (profile) => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      fetchMock.mockResolvedValueOnce(Response.json({ access: 'read', quotaOwner: null, retain: true, profile }));
+      expect(await ask({ subject: 'u1', app: 'abc' })).toEqual(DENIED);
+    },
+  );
+
   it('logs a failed lookup at most once a minute, naming the cause but never the secret', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     fetchMock.mockRejectedValue(new TypeError('fetch failed'));

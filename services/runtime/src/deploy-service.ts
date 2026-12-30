@@ -241,7 +241,8 @@ export function createDeployService(
     await target.remove(name);
   }
 
+  const ownerOf = async (name: string) => (await target.list()).find((a) => a.name === name)?.owner;
   const exists = async (name: string) => (await target.list()).some((a) => a.name === name);
 
-  return { deploy, list, remove, exists, connect: (name: string) => target.connect(name) };
+  return { deploy, list, remove, exists, ownerOf, connect: (name: string) => target.connect(name) };
 }

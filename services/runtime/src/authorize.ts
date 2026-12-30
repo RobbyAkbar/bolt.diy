@@ -1,7 +1,15 @@
 export type Access = 'none' | 'read' | 'write';
 /** `unavailable`: the app could not be asked (down, timed out, 5xx, not JSON). Not a denial: callers may retry. */
-export type Grant = { access: Access; quotaOwner: string | null; retain: boolean; unavailable?: true };
-export type Query = { subject?: string; sandboxId?: string; host?: string };
+export type Grant = {
+  access: Access;
+  quotaOwner: string | null;
+  retain: boolean;
+  unavailable?: true;
+
+  /** Who the subject is; only in the answer to an `app` query. */
+  profile?: { name: string; email: string | null };
+};
+export type Query = { subject?: string; sandboxId?: string; host?: string; app?: string };
 /** `fresh` skips the cache for this call (the answer still refreshes it); sockets use it to see revocations. */
 export type Authorize = (query: Query, need?: 'read' | 'write', opts?: { fresh?: boolean }) => Promise<Grant>;
 
@@ -20,13 +28,23 @@ export function allows(access: Access, need: 'read' | 'write') {
 }
 
 function parse(body: any): Grant | undefined {
-  const { access, quotaOwner, retain } = body ?? {};
+  const { access, quotaOwner, retain, profile } = body ?? {};
 
   if (!(access in RANK) || typeof retain !== 'boolean' || (quotaOwner !== null && typeof quotaOwner !== 'string')) {
     return undefined;
   }
 
-  return { access, quotaOwner, retain };
+  if (profile === undefined) {
+    return { access, quotaOwner, retain };
+  }
+
+  const { name, email } = profile ?? {};
+
+  if (typeof name !== 'string' || (email !== null && typeof email !== 'string')) {
+    return undefined;
+  }
+
+  return { access, quotaOwner, retain, profile: { name, email } };
 }
 
 export function createAuthorize(opts: {
@@ -57,7 +75,8 @@ export function createAuthorize(opts: {
   };
 
   return async (query, need, call) => {
-    const key = `${query.subject ?? ''}\0${query.sandboxId ?? query.host ?? ''}`;
+    const about = query.app === undefined ? (query.sandboxId ?? query.host ?? '') : `app:${query.app}`;
+    const key = `${query.subject ?? ''}\0${about}`;
     const hit = call?.fresh ? undefined : cache.get(key);
 
     if (hit) {

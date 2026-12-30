@@ -211,6 +211,15 @@ describe('deploy service databases', () => {
   });
 });
 
+describe('ownerOf', () => {
+  it('names the owner of an existing app only', async () => {
+    const { service } = setup({ apps: [app('todo', 'robby'), app('blog', 'vera')] });
+
+    expect(await service.ownerOf('blog')).toBe('vera');
+    expect(await service.ownerOf('nope')).toBeUndefined();
+  });
+});
+
 describe('parseDotenv', () => {
   it('reads KEY=VALUE lines', () => {
     expect(parseDotenv('A=1\n\n# c\nexport B = two \nC="q x"\nD=\'s\'\nbad line\nE=a=b')).toEqual({
