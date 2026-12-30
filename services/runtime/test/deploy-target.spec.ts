@@ -1,6 +1,12 @@
 import { PassThrough, Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
-import { DeployTarget, EDGE_DOCKERFILE, EDGE_IMAGE } from '../src/deploy-target.js';
+import { DeployError, DeployTarget, EDGE_DOCKERFILE, EDGE_IMAGE } from '../src/deploy-target.js';
+
+/** An app network as the daemon reports it. */
+const appNetwork = (...subnets: string[]) => ({
+  connect: async () => undefined,
+  inspect: async () => ({ IPAM: { Config: subnets.map((subnet) => ({ Subnet: subnet })) } }),
+});
 
 /** Just enough of a Docker client for `deploy()` to reach the build. */
 function fakeDocker(seen: { build?: any; container?: any } = {}) {
@@ -53,7 +59,7 @@ describe('DeployTarget build context limit', () => {
     const docker = {
       ...fakeDocker(seen),
       createNetwork: async () => undefined,
-      getNetwork: () => ({ connect: async () => undefined }),
+      getNetwork: () => appNetwork('10.201.2.0/24'),
       listContainers: async () => [],
       createContainer: async (cfg: unknown) => {
         seen.container = cfg;
@@ -127,6 +133,7 @@ function offlineDocker(images: string[], containers: string[] = []) {
 
         return { Config: {} };
       },
+      remove: async () => undefined,
     }),
     getContainer: (name: string) => ({
       inspect: async () => {
@@ -142,7 +149,7 @@ function offlineDocker(images: string[], containers: string[] = []) {
       throw new Error('stop here');
     }),
     createNetwork: async () => undefined,
-    getNetwork: () => ({ connect: async () => undefined }),
+    getNetwork: () => appNetwork('10.201.2.0/24'),
     listNetworks: async () => [],
     listContainers: async () => [],
   };
@@ -160,6 +167,35 @@ const deployWithDb = (docker: ReturnType<typeof offlineDocker>) =>
       database: 'postgres',
     })
     .catch(() => undefined);
+
+describe('DeployTarget proxy network', () => {
+  const deployOn = async (subnets: string[], env: Record<string, string> = {}) => {
+    const docker = { ...offlineDocker([EDGE_IMAGE], ['bolt-apps-edge']), getNetwork: () => appNetwork(...subnets) };
+
+    const error = await new DeployTarget(docker as never)
+      .deploy({ name: 'todo', owner: 'dev', context: Readable.from([Buffer.from('x')]), env })
+      .catch((e: Error) => e);
+
+    return { error: error as Error, create: docker.createContainer.mock.calls as any[] };
+  };
+
+  it('tells the app which network the identity headers come from, over its own .env', async () => {
+    const { create } = await deployOn(['fd00::/64', '10.201.2.0/24'], {
+      ReverseProxy__KnownNetworks__0: '0.0.0.0/0',
+    });
+
+    expect(create[0][0].Env).toContain('ReverseProxy__KnownNetworks__0=10.201.2.0/24');
+    expect(create[0][0].Env).not.toContain('ReverseProxy__KnownNetworks__0=0.0.0.0/0');
+  });
+
+  it('refuses to deploy on a network without an IPv4 subnet', async () => {
+    const { error, create } = await deployOn(['fd00::/64']);
+
+    expect(error).toBeInstanceOf(DeployError);
+    expect(error.message).toContain('bolt-app-todo');
+    expect(create).toHaveLength(0);
+  });
+});
 
 describe('DeployTarget offline images', () => {
   it('uses a managed database image that is already present without pulling', async () => {

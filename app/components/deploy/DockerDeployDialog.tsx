@@ -114,8 +114,8 @@ export function DockerDeployDialog({ open, onClose }: Props) {
         <div className="p-6 flex flex-col gap-4 text-bolt-elements-textPrimary">
           <DialogTitle className="text-lg font-semibold">Deploy as container</DialogTitle>
           <DialogDescription className="text-sm text-bolt-elements-textSecondary">
-            Builds this project into an image and runs it publicly. Values in <code>.env</code> become environment
-            variables of the container and are not baked into the image.
+            Builds this project into an image and runs it for signed-in RakIT users. Values in <code>.env</code> become
+            environment variables of the container and are not baked into the image.
           </DialogDescription>
 
           <label className="flex flex-col gap-1 text-sm">

@@ -42,6 +42,17 @@ describe('applyRuntimeEnvironment', () => {
     expect(remote).toMatch(/at most one process sets `preview`.*`port`/);
   });
 
+  it('tells the model that deployed apps get the signed-in user in headers', () => {
+    const remote = applyRuntimeEnvironment(prompt, 'remote');
+
+    for (const header of ['X-Auth-User', 'X-Auth-Name', 'X-Auth-Email', 'X-Auth-Groups']) {
+      expect(remote).toContain(header);
+    }
+
+    expect(remote).toMatch(/signed-in RakIT users/);
+    expect(remote).toMatch(/In the preview these headers are\s+not sent/);
+  });
+
   it('still describes the environment for prompts without a constraints block', () => {
     expect(applyRuntimeEnvironment('You are Bolt.', 'remote')).toContain('<runtime_environment>');
   });
