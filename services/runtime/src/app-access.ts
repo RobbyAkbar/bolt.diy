@@ -1,7 +1,11 @@
+import { createHash } from 'node:crypto';
 import type http from 'node:http';
 import { signToken, verifyToken } from './preview.js';
 
-/** `grant`: the one-minute link from RakIT to the app. `session`: the cookie on the app host. */
+/**
+ * `grant`: the one-minute link from RakIT to the app; `state` is the hash of the state it was asked with.
+ * `session`: the cookie on the app host.
+ */
 export type AppClaims = { use: 'grant' | 'session'; app: string; subject: string; state?: string; exp: number };
 
 export const signApp = (secret: string, claims: AppClaims) => signToken(secret, claims);
@@ -18,6 +22,8 @@ export function verifyApp(
 
   return claims?.use === use && claims.app === app && claims.subject ? claims : undefined;
 }
+
+export const hashState = (state: string) => createHash('sha256').update(state).digest('base64url');
 
 // The RakIT route takes at most this much; a longer path starts at the front page instead of failing.
 const MAX_RETURN = 4096;

@@ -39,6 +39,8 @@ function fakeSession() {
   };
 }
 
+const LARGE = 20 * 1024 * 1024;
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** A bare client that has sent the start of a request. */
@@ -125,6 +127,11 @@ describe('runtime server', () => {
       if (req.url === '/page') {
         res.setHeader('content-type', 'text/html; charset=utf-8');
         return res.end(`<!doctype html><html><HEAD><title>t</title></HEAD>${req.headers['accept-encoding']}</html>`);
+      }
+
+      if (req.url === '/die') {
+        res.writeHead(200, { 'content-length': 10 }).write('part');
+        return setTimeout(() => res.destroy(), 20);
       }
 
       const framing = new URL(req.url!, 'http://app').searchParams;
@@ -1348,6 +1355,11 @@ describe('runtime server', () => {
       log.mockRestore();
     });
 
+    it('ends the connection when the server dies in the middle of a response', async () => {
+      const client = rawClient(base, 'GET /die', { host, cookie: await cookie() });
+      await new Promise((r) => client.resume().on('close', r));
+    });
+
     it('answers 502 when the sandbox port is not reachable', async () => {
       provider.connect.mockRejectedValueOnce(new Error('no such port'));
 
@@ -1412,6 +1424,31 @@ describe('deploy routes and app hosts', () => {
 
       if (req.url === '/upload') {
         return req.resume().on('end', () => res.end());
+      }
+
+      if (req.url === '/die') {
+        res.writeHead(200, { 'content-length': 10 }).write('part');
+        return setTimeout(() => res.destroy(), 20);
+      }
+
+      if (req.url === '/large') {
+        return res.end(Buffer.alloc(LARGE));
+      }
+
+      if (req.url!.startsWith('/framing')) {
+        const query = new URL(req.url!, 'http://app').searchParams;
+        res.statusCode = Number(query.get('status') ?? 200);
+
+        for (const [name, key] of [
+          ['content-security-policy', 'csp'],
+          ['x-frame-options', 'xfo'],
+        ]) {
+          if (query.has(key)) {
+            res.setHeader(name, query.get(key)!);
+          }
+        }
+
+        return res.end();
       }
 
       res.setHeader('set-cookie', [
@@ -1651,7 +1688,7 @@ describe('deploy routes and app hosts', () => {
 
     for (const [path, cookie] of [
       [`/__rakit_auth/${proxySigned}/Lw`, `__Host-rakit_app_state=${STATE}`],
-      [auth.pathname, `__Host-rakit_app_state=${STATE}`],
+      [auth.pathname, '__Host-rakit_app_state=x'],
       [auth.pathname, ''],
       [`/__rakit_auth/${session}/Lw`, `__Host-rakit_app_state=${STATE}`],
       [`/__rakit_auth/${stateless}/Lw`, ''],
@@ -1676,6 +1713,77 @@ describe('deploy routes and app hosts', () => {
 
     expect((await visit('/', { cookie: `__Host-rakit_app=${signApp(SECRET, claims)}` })).status).toBe(401);
     expect(seen).toHaveLength(0);
+  });
+
+  it('finishes sign-ins started at the same time in one browser', async () => {
+    const one = await start('/one');
+    const two = await start('/two');
+    expect(one.cookie).not.toBe(two.cookie);
+
+    // The browser keeps the cookie that came last; the other tab starts again with it, without a session.
+    const first = await visit((await grant(one.location)).pathname, { cookie: two.cookie });
+    expect([first.status, first.headers.location]).toEqual([302, '/one']);
+    expect(first.headers['set-cookie']).toBeUndefined();
+
+    for (const flow of [await start('/one', two.cookie), two]) {
+      const back = await visit((await grant(flow.location)).pathname, { cookie: two.cookie });
+      expect(back.status).toBe(302);
+      expect(back.headers['set-cookie']).toHaveLength(1);
+    }
+  });
+
+  it('keeps the state out of the sign-in link', async () => {
+    const { location } = await start('/');
+    const state = location.split('/').at(-2)!;
+    const [payload] = (await grant(location)).pathname.split('/')[2].split('.');
+
+    expect(state).toMatch(/^[0-9a-f]{32}$/);
+    expect(Buffer.from(payload, 'base64url').toString()).not.toContain(state);
+  });
+
+  it('accepts a write without an origin only when the browser calls it same-origin', async () => {
+    const post = async (site?: string) =>
+      (await visit('/', as('robby', { origin: 'null', ...(site ? { 'sec-fetch-site': site } : {}) }), 'POST')).status;
+
+    expect(await post('same-origin')).toBe(200);
+    expect(await post('same-site')).toBe(403);
+    expect(await post('cross-site')).toBe(403);
+    expect(await post('none')).toBe(403);
+    expect(await post()).toBe(403);
+    expect((await visit('/', as('robby', { origin: ORIGIN, 'sec-fetch-site': 'same-origin' }), 'POST')).status).toBe(
+      403,
+    );
+  });
+
+  it.each([
+    ['', "frame-ancestors 'self'"],
+    ['csp=img-src *', "img-src *, frame-ancestors 'self'"],
+    ["csp=img-src *; Frame-Ancestors 'none'", "img-src *; Frame-Ancestors 'none'"],
+    ["csp=img-src *, frame-ancestors 'none'", "img-src *, frame-ancestors 'none'"],
+    ['csp=report-uri /frame-ancestors', "report-uri /frame-ancestors, frame-ancestors 'self'"],
+    ['xfo=DENY', undefined],
+    ['status=304', undefined],
+  ])('limits framing to the app itself unless the app decides: %s', async (query, policy) => {
+    const res = await visit(`/framing?${encodeURI(query)}`, as('robby'));
+
+    expect(res.headers['content-security-policy']).toBe(policy);
+  });
+
+  it('ends the connection when the app dies in the middle of a response', async () => {
+    const client = rawClient(base, 'GET /die', { host: HOST, ...as('robby') });
+    await new Promise((r) => client.resume().on('close', r));
+  });
+
+  it('delivers a large response whole to a slow reader', async () => {
+    const client = rawClient(base, 'GET /large', { host: HOST, ...as('robby'), connection: 'close' });
+
+    let size = 0;
+    client.pause();
+    client.on('data', (d) => (size += d.length));
+    await sleep(100);
+    client.resume();
+    await new Promise((r) => client.on('close', r));
+    expect(size).toBeGreaterThan(LARGE);
   });
 
   it('finishes two sign-ins that were started one after the other', async () => {

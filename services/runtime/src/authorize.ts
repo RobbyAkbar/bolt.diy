@@ -62,6 +62,7 @@ export function createAuthorize(opts: {
   const denyTtlMs = opts.denyTtlMs ?? 5_000;
   const timeoutMs = opts.timeoutMs ?? 5_000;
   const cache = new Map<string, { grant: Grant; at: number }>();
+  const pending = new Map<string, Promise<Grant>>();
   let loggedAt = -Infinity;
 
   // One line a minute at most: a wrong secret or host check would otherwise flood the log. Never logs the secret.
@@ -74,20 +75,7 @@ export function createAuthorize(opts: {
     return grant;
   };
 
-  return async (query, need, call) => {
-    const about = query.app === undefined ? (query.sandboxId ?? query.host ?? '') : `app:${query.app}`;
-    const key = `${query.subject ?? ''}\0${about}`;
-    const hit = call?.fresh ? undefined : cache.get(key);
-
-    if (hit) {
-      const age = now() - hit.at;
-      const ttl = need && !allows(hit.grant.access, need) ? denyTtlMs : ttlMs;
-
-      if (age < ttl) {
-        return hit.grant;
-      }
-    }
-
+  const request = async (query: Query, key: string): Promise<Grant> => {
     let body: unknown;
 
     try {
@@ -124,5 +112,29 @@ export function createAuthorize(opts: {
     cache.set(key, { grant, at: now() });
 
     return grant;
+  };
+
+  return async (query, need, call) => {
+    const about = query.app === undefined ? (query.sandboxId ?? query.host ?? '') : `app:${query.app}`;
+    const key = `${query.subject ?? ''}\0${about}`;
+    const hit = call?.fresh ? undefined : cache.get(key);
+
+    if (hit) {
+      const age = now() - hit.at;
+      const ttl = need && !allows(hit.grant.access, need) ? denyTtlMs : ttlMs;
+
+      if (age < ttl) {
+        return hit.grant;
+      }
+    }
+
+    if (call?.fresh) {
+      return request(query, key);
+    }
+
+    const answer = pending.get(key) ?? request(query, key).finally(() => pending.delete(key));
+    pending.set(key, answer);
+
+    return answer;
   };
 }

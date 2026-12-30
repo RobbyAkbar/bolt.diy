@@ -87,6 +87,22 @@ describe('authorize client', () => {
     expect(await ask(q)).toMatchObject({ access: 'read' });
   });
 
+  it('shares one request between calls made at the same time, except fresh ones', async () => {
+    await Promise.all([ask(q), ask(q, 'read'), ask(q, 'write')]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    clock += 60_001;
+    await Promise.all([ask(q), ask(q, 'read', { fresh: true }), ask({ ...q, subject: 'u2' })]);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+
+    // A failed request is not kept.
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    clock += 60_001;
+    fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
+    expect(await Promise.all([ask(q), ask(q)])).toEqual([UNAVAILABLE, UNAVAILABLE]);
+    expect(await ask(q)).toMatchObject({ access: 'read' });
+  });
+
   it('asks about an app under a cache key of its own and hands its profile on', async () => {
     const profile = { name: 'José', email: null };
     fetchMock.mockImplementation(async () =>

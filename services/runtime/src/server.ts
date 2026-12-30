@@ -5,7 +5,15 @@ import type { Duplex } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import Docker from 'dockerode';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { decodeReturn, encodeReturn, identityHeaders, isNavigation, signApp, verifyApp } from './app-access.js';
+import {
+  decodeReturn,
+  encodeReturn,
+  hashState,
+  identityHeaders,
+  isNavigation,
+  signApp,
+  verifyApp,
+} from './app-access.js';
 import { DeployRequestError, createDeployService, type DeployService } from './deploy-service.js';
 import { DeployTarget } from './deploy-target.js';
 import { DockerProvider } from './docker-provider.js';
@@ -421,8 +429,11 @@ export function createServer(
     const origin = req.headers.origin;
     const write = upgrade || !['GET', 'HEAD'].includes(req.method ?? 'GET');
 
+    // A page with `Referrer-Policy: no-referrer` posts its own forms with a null origin.
+    const ownForm = !upgrade && origin === 'null' && req.headers['sec-fetch-site'] === 'same-origin';
+
     // Only the app's own pages may write or open sockets.
-    if (write && origin !== undefined && origin !== `https://${name}.${options.appsDomain}`) {
+    if (write && origin !== undefined && !ownForm && origin !== `https://${name}.${options.appsDomain}`) {
       throw new HttpError(403, 'Cross-site request refused');
     }
 
@@ -518,7 +529,10 @@ export function createServer(
     delete headers['x-frame-options'];
   };
 
-  /** Sends the request on. An upstream connection is freed when the exchange ends, complete or not. */
+  /**
+   * Sends the request on. An upstream connection is freed when the exchange ends, complete or not: a complete answer
+   * that comes early cuts the rest of the upload.
+   */
   const forward = (req: http.IncomingMessage, res: http.ServerResponse, proxied: http.ClientRequest) => {
     res.on('close', () => {
       if (!res.writableFinished || !proxied.writableFinished) {
@@ -527,6 +541,7 @@ export function createServer(
         proxied.destroy();
       }
     });
+    proxied.on('response', (response) => response.on('error', () => res.destroy()));
     req.pipe(proxied);
   };
 
@@ -622,7 +637,6 @@ export function createServer(
         chunks.push(chunk);
         size += chunk.length;
       });
-      response.on('error', () => res.destroy());
       response.on('end', () => {
         const raw = Buffer.concat(chunks);
 
@@ -660,7 +674,8 @@ export function createServer(
       return res.writeHead(404, { 'content-type': 'text/plain' }).end(`No app named ${name}`);
     }
 
-    const cookieState = cookieValue(req.headers.cookie, APP_STATE_COOKIE);
+    const givenState = cookieValue(req.headers.cookie, APP_STATE_COOKIE);
+    const cookieState = givenState && APP_STATE.test(givenState) ? givenState : undefined;
     const session = appSession(req, name);
 
     if (isAppAuth(req, url)) {
@@ -668,13 +683,14 @@ export function createServer(
       const grant = verifyApp(options.internalSecret, token, 'grant', name, now());
 
       // The state ties the link to the browser that asked for it.
-      if (grant?.state && grant.state === cookieState) {
+      if (grant && cookieState && grant.state === hashState(cookieState)) {
         const claims = { use: 'session' as const, app: name, subject: grant.subject, exp: now() + COOKIE_TTL_MS };
         res.setHeader('set-cookie', appCookie(APP_COOKIE, signApp(options.internalSecret, claims), COOKIE_TTL_MS));
-      } else if (!session) {
+      } else if (!session && !(grant && cookieState)) {
         return res.writeHead(401, { 'content-type': 'text/html; charset=utf-8' }).end(SIGN_IN_FAILED);
       }
 
+      // Another tab may have replaced the state meanwhile: without a session the page signs in again with that one.
       return res.writeHead(302, { location: decodeReturn(path) }).end();
     }
 
@@ -684,7 +700,7 @@ export function createServer(
       }
 
       // Kept when there is one: a second tab must not invalidate the sign-in under way in the first.
-      const state = cookieState && APP_STATE.test(cookieState) ? cookieState : randomBytes(16).toString('hex');
+      const state = cookieState ?? randomBytes(16).toString('hex');
 
       return res
         .writeHead(302, {
@@ -708,8 +724,18 @@ export function createServer(
       agent: pooledAgent(`app:${name}`, () => deployOf().connect(name)),
     });
     proxied.on('response', (response) => {
-      const headers = { ...response.headers };
+      const headers: Record<string, string | string[] | undefined> = { ...response.headers };
+      const csp = response.headers['content-security-policy'];
       res.removeHeader('cache-control');
+
+      // Other apps may not frame this one unless it says so itself. A 304 leaves the headers of the stored page alone.
+      if (
+        response.statusCode !== 304 &&
+        response.headers['x-frame-options'] === undefined &&
+        !/(^|[;,])\s*frame-ancestors(?![\w-])/i.test(String(csp ?? ''))
+      ) {
+        headers['content-security-policy'] = [...(csp ? [String(csp)] : []), "frame-ancestors 'self'"];
+      }
 
       // Apps share the apps domain's parent with bolt; they must not set cookies for the parent domain.
       const setCookie = upstreamCookies(response.headers['set-cookie']);
@@ -839,7 +865,6 @@ export function createServer(
     url: URL,
     target: { id: string; port: number },
   ) {
-    await admit(verifyClaims(cookieValue(req.headers.cookie, COOKIE), target), req.headers.host);
     const claims = verifyClaims(cookieValue(req.headers.cookie, COOKIE), target);
     await admit(claims, req.headers.host);
 
@@ -1078,7 +1103,7 @@ export function createServer(
 
       await appProfile(subject, name, { fresh: true });
 
-      const claims = { use: 'grant' as const, app: name, subject, state, exp: now() + TOKEN_TTL_MS };
+      const claims = { use: 'grant' as const, app: name, subject, state: hashState(state), exp: now() + TOKEN_TTL_MS };
       const token = signApp(options.internalSecret, claims);
 
       return res
