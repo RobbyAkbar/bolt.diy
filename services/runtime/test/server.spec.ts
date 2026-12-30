@@ -1996,7 +1996,7 @@ describe('deploy routes and app hosts', () => {
       expect(await refused(open({ ...as('robby'), host: 'nope.apps.microo.dev' }))).toBe(404);
       expect(await refused(open())).toBe(401);
       expect(await refused(open(as('robby', { origin: 'https://lain.apps.microo.dev' })))).toBe(403);
-      expect(await refused(open(as('robby', { origin: 'null' })))).toBe(403);
+      expect(await refused(open(as('robby', { origin: 'null', 'sec-fetch-site': 'same-origin' })))).toBe(403);
       expect(await refused(open(as('erik')))).toBe(403);
       expect(await refused(open(as('robby'), '/__rakit_auth/x/Lw'))).toBe(404);
       authorize.mockResolvedValueOnce(UNAVAILABLE);
