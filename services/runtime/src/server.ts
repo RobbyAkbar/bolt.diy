@@ -157,11 +157,6 @@ const cookiesWithout = (header: string | undefined, names: string[]) =>
     .filter((c) => c && !names.some((name) => c.startsWith(`${name}=`)))
     .join('; ');
 
-const headerLines = (headers: http.OutgoingHttpHeaders) =>
-  Object.entries(headers).flatMap(([name, value]) =>
-    (Array.isArray(value) ? value : [value]).map((v) => `${name}: ${v}`),
-  );
-
 class HttpError extends Error {
   constructor(
     readonly status: number,
@@ -708,8 +703,6 @@ export function createServer(
     [req.url ?? '', url.pathname].some((path) => path.startsWith(APP_AUTH_PREFIX));
 
   async function upgradeApp(req: http.IncomingMessage, socket: Duplex, head: Buffer, url: URL, name: string) {
-    socket.on('error', ignore); // `close` follows and ends the rest.
-
     const owner = await ownerOf(name);
 
     if (owner === undefined || isAppAuth(req, url)) {
@@ -725,11 +718,36 @@ export function createServer(
     const { subject } = session;
     const forwarded = await admitToApp(req, name, owner, subject, { upgrade: true });
 
+    await tunnelSocket(
+      req,
+      socket,
+      head,
+      forwarded,
+      () => deployOf().connect(name),
+      () => options.authorize({ subject, app: name }, 'read', { fresh: true }),
+    );
+  }
+
+  /** Connects a client's WebSocket to an upstream server and re-asks `authorize` while it is open. */
+  async function tunnelSocket(
+    req: http.IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    forwarded: http.OutgoingHttpHeaders,
+    connect: () => Promise<Duplex>,
+    ask: () => Promise<Grant>,
+  ) {
     if (req.method !== 'GET' || req.headers.upgrade?.toLowerCase() !== 'websocket') {
       throw new HttpError(400, 'Only WebSocket upgrades are supported');
     }
 
-    const upstream = await deployOf().connect(name);
+    const upstream = await connect();
+
+    if (socket.destroyed) {
+      upstream.destroy();
+      return;
+    }
+
     socket.on('close', () => upstream.destroy());
     upstream.on('close', () => socket.end());
 
@@ -738,7 +756,7 @@ export function createServer(
       http
         .request({ method: 'GET', path: req.url, headers: forwarded, createConnection: () => asSocket(upstream) })
         .on('upgrade', (response, _stream, rest) => resolve({ headers: response.headers, rest }))
-        .on('response', (response) => reject(new HttpError(response.statusCode ?? 502, 'The app refused the socket')))
+        .on('response', (response) => reject(new HttpError(response.statusCode ?? 502, 'The socket was refused')))
         .on('error', reject)
         .end();
     }).catch((error) => {
@@ -751,35 +769,19 @@ export function createServer(
     }
 
     const setCookie = withoutCookieDomain(accepted.headers['set-cookie']);
-    const headers = headerLines({ ...accepted.headers, ...(setCookie ? { 'set-cookie': setCookie } : {}) });
+
+    const headers = Object.entries({ ...accepted.headers, ...(setCookie ? { 'set-cookie': setCookie } : {}) }).flatMap(
+      ([name, value]) => (Array.isArray(value) ? value : [value]).map((v) => `${name}: ${v}`),
+    );
     socket.write(`HTTP/1.1 101 Switching Protocols\r\n${headers.join('\r\n')}\r\n\r\n`, 'latin1');
     socket.write(accepted.rest);
     upstream.write(head);
     upstream.on('error', () => socket.destroy());
     socket.pipe(upstream).pipe(socket);
 
-    // A disabled user must not keep an open socket.
-    const recheck = recheckEvery(
-      options.recheckMs ?? 60_000,
-      () => options.authorize({ subject, app: name }, 'read', { fresh: true }),
-      'read',
-      () => socket.destroy(),
-    );
+    // Someone who lost access must not keep an open socket.
+    const recheck = recheckEvery(options.recheckMs ?? 60_000, ask, 'read', () => socket.destroy());
     socket.on('close', () => clearInterval(recheck));
-  }
-
-  function tunnelUpgrade(
-    req: http.IncomingMessage,
-    socket: Duplex,
-    head: Buffer,
-    upstream: Duplex,
-    forwarded: http.OutgoingHttpHeaders,
-  ) {
-    upstream.write(`${req.method} ${req.url} HTTP/1.1\r\n${headerLines(forwarded).join('\r\n')}\r\n\r\n`);
-    upstream.write(head);
-    upstream.on('error', () => socket.destroy());
-    socket.on('error', () => upstream.destroy());
-    socket.pipe(upstream).pipe(socket);
   }
 
   async function upgradePreview(
@@ -793,22 +795,14 @@ export function createServer(
     const claims = verifyClaims(cookieValue(req.headers.cookie, COOKIE), target);
     await admit(claims, req.headers.host);
 
-    const upstream = await provider.connect(target.id, target.port);
-    tunnelUpgrade(req, socket, head, upstream, forwardedHeaders(req, target));
-
-    // A member removed from the project must not keep an open HMR/app socket.
-    const recheck = recheckEvery(
-      options.recheckMs ?? 60_000,
+    await tunnelSocket(
+      req,
+      socket,
+      head,
+      forwardedHeaders(req, target),
+      () => provider.connect(target.id, target.port),
       () => options.authorize({ subject: claims.owner, host: req.headers.host }, 'read', { fresh: true }),
-      'read',
-      () => {
-        socket.destroy();
-        upstream.destroy();
-      },
     );
-    const stop = () => clearInterval(recheck);
-    socket.on('close', stop);
-    upstream.on('close', stop);
   }
 
   const wss = new WebSocketServer({ noServer: true });
@@ -1340,6 +1334,8 @@ export function createServer(
   }
 
   server.on('upgrade', (req, socket, head) => {
+    socket.on('error', ignore); // `close` follows and ends the rest.
+
     const url = new URL(req.url ?? '/', 'http://runtime');
 
     try {

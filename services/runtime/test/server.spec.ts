@@ -1111,6 +1111,94 @@ describe('runtime server', () => {
       socket.close();
     });
 
+    describe('sockets on a raw server', () => {
+      let raw: net.Server;
+      let received: string;
+      let answer: string;
+
+      beforeEach(async () => {
+        received = '';
+        raw = net.createServer((s) => {
+          s.on('error', () => undefined);
+          s.on('data', (d) => {
+            const first = !received;
+            received += d;
+            s.write(first ? answer : `echo ${d}`);
+          });
+        });
+        await new Promise<void>((r) => raw.listen(0, '127.0.0.1', r));
+        provider.connect.mockImplementation(async () => net.connect((raw.address() as AddressInfo).port, '127.0.0.1'));
+      });
+
+      afterEach(async () => {
+        provider.connect.mockImplementation(async () => net.connect(targetPort, '127.0.0.1'));
+        await new Promise((r) => raw.close(r));
+      });
+
+      /** Writes an upgrade with `early` right behind it; resolves with everything received at the close. */
+      const upgrade = async (
+        early: string,
+        onData: (client: net.Socket, all: string) => void,
+        protocol = 'websocket',
+      ) => {
+        const [hostname, port] = base.split(':');
+
+        const headers = [
+          `Host: ${host}`,
+          `X-Runtime-Proxy-Secret: ${SECRET}`,
+          `Cookie: ${await cookie()}`,
+          'Connection: Upgrade',
+          `Upgrade: ${protocol}`,
+          'Sec-WebSocket-Protocol: vite-hmr',
+        ];
+
+        const client = net.connect(Number(port), hostname);
+
+        let all = '';
+        client.on('error', () => undefined);
+        client.on('data', (d) => onData(client, (all += d)));
+        client.write(`GET /hmr HTTP/1.1\r\n${headers.join('\r\n')}\r\n\r\n${early}`);
+
+        return new Promise<string>((r) => client.on('close', () => r(all)));
+      };
+
+      it('ends the connection on any answer other than a 101', async () => {
+        answer = 'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nno';
+
+        expect(await upgrade('early', (client) => client.write('later'))).toBe(
+          'HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n',
+        );
+        expect(received).toMatch(/^GET \/hmr HTTP\/1\.1\r\n/);
+        expect(received.split('\r\n\r\n')[1]).toBe('');
+      });
+
+      it('passes on what either side sent together with its handshake, and the subprotocol', async () => {
+        answer =
+          'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n' +
+          'Sec-WebSocket-Protocol: vite-hmr\r\nSet-Cookie: hmr=1; Domain=bolt.microo.dev\r\n\r\nfirst';
+
+        const all = await upgrade(
+          'early',
+          (client, soFar) => soFar.endsWith('echo early') && client.destroy(),
+          'WebSocket',
+        );
+
+        const [head, data] = all.split('\r\n\r\n');
+
+        expect(head).toMatch(/^HTTP\/1\.1 101 Switching Protocols\r\n/);
+        expect(head).toMatch(/\r\nsec-websocket-protocol: vite-hmr/i);
+        expect(head).toMatch(/\r\nset-cookie: hmr=1(\r\n|$)/i);
+        expect(data).toBe('firstecho early');
+        expect(received).toMatch(/\r\nsec-websocket-protocol: vite-hmr\r\n/i);
+        expect(received).not.toContain('bolt_preview');
+      });
+
+      it('refuses an upgrade to anything but a WebSocket', async () => {
+        expect(await upgrade('', () => undefined, 'h2c')).toMatch(/^HTTP\/1\.1 400 /);
+        expect(received).toBe('');
+      });
+    });
+
     it('refuses missing, expired or mismatched credentials without connecting', async () => {
       expect((await preview('/x')).status).toBe(401);
       expect((await preview(`/__bolt_auth/${token({ exp: Date.now() - 1 })}`)).status).toBe(401);
