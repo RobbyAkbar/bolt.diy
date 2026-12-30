@@ -42,7 +42,7 @@ const REMOTE_ENVIRONMENT = stripIndents`
       - .env values become environment variables of the deployed container; they are not available at build time.
       - Only signed-in RakIT users can open the deployed app. Every request carries the user in the X-Auth-User,
         X-Auth-Name, X-Auth-Email (may be absent) and X-Auth-Groups headers (\`admin\` = the app's owner, \`user\` =
-        everyone else). Do not build a login page unless the user asks for one. In the preview these headers are
+        everyone else). Values are UTF-8 (Node.js reads headers as latin1). Do not build a login page unless the user asks for one. In the preview these headers are
         not sent, so the app must work without them there.
   </runtime_environment>
 `;

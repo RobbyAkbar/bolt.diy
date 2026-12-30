@@ -169,18 +169,24 @@ const deployWithDb = (docker: ReturnType<typeof offlineDocker>) =>
     .catch(() => undefined);
 
 describe('DeployTarget proxy network', () => {
-  const deployOn = async (subnets: string[], env: Record<string, string> = {}) => {
-    const docker = { ...offlineDocker([EDGE_IMAGE], ['bolt-apps-edge']), getNetwork: () => appNetwork(...subnets) };
+  const deployOn = async (network: object, env: Record<string, string> = {}) => {
+    const base = offlineDocker([EDGE_IMAGE], ['bolt-apps-edge']);
+    const removeImage = vi.fn(async () => undefined);
+    const docker = {
+      ...base,
+      getImage: (name: string) => ({ ...base.getImage(name), remove: removeImage }),
+      getNetwork: () => network,
+    };
 
     const error = await new DeployTarget(docker as never)
       .deploy({ name: 'todo', owner: 'dev', context: Readable.from([Buffer.from('x')]), env })
       .catch((e: Error) => e);
 
-    return { error: error as Error, create: docker.createContainer.mock.calls as any[] };
+    return { error: error as Error, create: docker.createContainer.mock.calls as any[], removeImage };
   };
 
   it('tells the app which network the identity headers come from, over its own .env', async () => {
-    const { create } = await deployOn(['fd00::/64', '10.201.2.0/24'], {
+    const { create } = await deployOn(appNetwork('fd00::/64', '10.201.2.0/24'), {
       ReverseProxy__KnownNetworks__0: '0.0.0.0/0',
     });
 
@@ -188,12 +194,16 @@ describe('DeployTarget proxy network', () => {
     expect(create[0][0].Env).not.toContain('ReverseProxy__KnownNetworks__0=0.0.0.0/0');
   });
 
-  it('refuses to deploy on a network without an IPv4 subnet', async () => {
-    const { error, create } = await deployOn(['fd00::/64']);
+  it.each([
+    ['only IPv6', appNetwork('fd00::/64')],
+    ['no IPAM config', { ...appNetwork(), inspect: async () => ({ IPAM: { Config: null } }) }],
+  ])('refuses to deploy on a network without an IPv4 subnet (%s) and removes the image', async (_case, network) => {
+    const { error, create, removeImage } = await deployOn(network);
 
     expect(error).toBeInstanceOf(DeployError);
     expect(error.message).toContain('bolt-app-todo');
     expect(create).toHaveLength(0);
+    expect(removeImage).toHaveBeenCalledWith({ force: true });
   });
 });
 
