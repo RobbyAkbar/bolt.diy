@@ -101,6 +101,6 @@ These are accepted or open. They are listed so you can decide.
 11. **Changing the identity source orphans user data** (see [INSTALL.md](INSTALL.md)). It is not an attack, but it is
     easy to do by accident.
 12. **Signing out of RakIT does not end app sessions.** A deployed app stays open in that browser until its own cookie
-    expires. Disabling a user blocks new requests and closes open WebSockets within 60 seconds; a response already
+    expires. Disabling a user blocks new requests and closes open WebSockets within about a minute; a response already
     streaming (for example server-sent events) continues until it ends. The cookie lasts at most 12 hours; the
     limit applies to new requests, and open connections are not closed when it expires.
