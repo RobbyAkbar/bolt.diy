@@ -52,6 +52,7 @@ describe('applyRuntimeEnvironment', () => {
     expect(remote).toMatch(/signed-in RakIT users/);
     expect(remote).toMatch(/UTF-8 \(Node\.js reads headers as latin1\)/);
     expect(remote).toMatch(/In the preview these headers are\s+not sent/);
+    expect(remote).toMatch(/12 hours.*401.*reload/s);
   });
 
   it('still describes the environment for prompts without a constraints block', () => {
