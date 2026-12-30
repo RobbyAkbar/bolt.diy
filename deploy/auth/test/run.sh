@@ -149,7 +149,7 @@ check "5 GET /api/internal/authorize -> 404" $? "$out"
 # 7. Session and CSRF cookies are __Host- (no Domain=, so a preview subdomain cannot plant them).
 cookies=$(dc exec -T client cat /tmp/jar-h /tmp/jar-l | grep -i '^set-cookie:' | tr -d '\r')
 ok=0
-grep -q '__Host-rakit_session=' <<<"$cookies" && grep -q '__Host-rakit_session_csrf=' <<<"$cookies" || ok=1
+grep -q '__Host-rakit_session=' <<<"$cookies" && grep -q '__Host-rakit_session_[^=]*_csrf=' <<<"$cookies" || ok=1
 while IFS= read -r line; do
   [[ "$line" =~ ^[Ss]et-[Cc]ookie:\ __Host- ]] && [[ "$line" == *"; Secure"* ]] && [[ "$line" == *"; HttpOnly"* ]] \
     && [[ "$line" == *"Path=/;"* ]] && ! grep -qi 'domain=' <<<"$line" || ok=1

@@ -132,6 +132,7 @@ describe('rakit_render', () => {
     expect(out.stderr).toBe('');
     expect(out.file('auth.env')).toContain('OAUTH2_PROXY_OIDC_ISSUER_URL=https://login.corp.example/realms/corp\n');
     expect(out.file('auth.env')).toContain(`OAUTH2_PROXY_CLIENT_SECRET=${'x'.repeat(32)}\n`);
+    expect(out.file('auth.env')).toContain('OAUTH2_PROXY_COOKIE_CSRF_PER_REQUEST=true\n');
     expect(out.file('auth.env')).not.toContain('DEX_ADMIN');
     expect(out.file('compose.env')).toContain('COMPOSE_PROFILES=production\n');
     expect(out.exists('dex.yaml')).toBe(false);
@@ -141,6 +142,7 @@ describe('rakit_render', () => {
     const out = render('');
     expect(out.file('auth.env')).toContain('OAUTH2_PROXY_OIDC_ISSUER_URL=https://rakit.example.com/dex\n');
     expect(out.file('auth.env')).toContain('OAUTH2_PROXY_CLIENT_ID=rakit\n');
+    expect(out.file('auth.env')).toContain('OAUTH2_PROXY_COOKIE_CSRF_PER_REQUEST=true\n');
     expect(out.file('auth.env')).toContain(`OAUTH2_PROXY_CLIENT_SECRET=${'4d'.repeat(32)}\n`);
     expect(out.file('dex.env')).toContain('DEX_ADMIN_EMAIL=admin@example.com\n');
     expect(out.file('dex.env')).toContain(`DEX_ADMIN_PASSWORD_HASH=$2a$14$${'a'.repeat(53)}\n`);
