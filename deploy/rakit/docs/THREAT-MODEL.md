@@ -29,7 +29,8 @@ today; where there is a gap it says so.
    without a session gets 401. The runtime removes client-sent `X-Auth-*`, `X-Runtime-*` and `X-Rakit-*` headers and
    its own cookies, then sets `X-Auth-User`, `X-Auth-Name`, `X-Auth-Email` (when known) and `X-Auth-Groups` (`admin`
    for the app's owner, `user` for everyone else). It refuses writes and WebSockets from any other origin and
-   rechecks open sockets every 60 seconds. App tokens are signed with `RAKIT_INTERNAL_SECRET`.
+   rechecks open sockets every 60 seconds. An app's pages can be framed only by the app itself, unless the app sends
+   its own `X-Frame-Options` or `frame-ancestors`. App tokens are signed with `RAKIT_INTERNAL_SECRET`.
 4. **The runtime is called through Caddy with a shared secret** (`RUNTIME_PROXY_SECRET`, held by Caddy and the runtime
    only, not by the app), and the app calls the runtime with `RAKIT_INTERNAL_SECRET`.
 5. **Two socket guards.** The runtime never mounts a Docker socket. It talks to the sandbox daemon and the deploy daemon
@@ -101,5 +102,5 @@ These are accepted or open. They are listed so you can decide.
     easy to do by accident.
 12. **Signing out of RakIT does not end app sessions.** A deployed app stays open in that browser until its own cookie
     expires. Disabling a user blocks new requests and closes open WebSockets within 60 seconds; a response already
-    streaming (for example server-sent events) continues until it ends. The 12 hours limit new requests; open
-    connections are not closed when the cookie expires.
+    streaming (for example server-sent events) continues until it ends. The cookie lasts at most 12 hours; the
+    limit applies to new requests, and open connections are not closed when it expires.

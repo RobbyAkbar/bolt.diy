@@ -42,7 +42,8 @@ Do these before recreating the containers on a version with shared projects:
    turns every existing chat into a project with that chat as its only thread; there is no automatic way back.
 2. Put `RAKIT_INTERNAL_SECRET` (`openssl rand -hex 32`, at least 32 characters) with the **same value** in the app's
    `.env.local` and in `.env.runtime`. Without it in `.env.runtime` the runtime refuses to start, which also stops
-   previews and every deployed app it proxies; with different values every sandbox answers "Sandbox not found".
+   previews and every deployed app it proxies; with different values every sandbox answers "Sandbox not found"
+   and every deployed app answers 403.
 3. `ALLOWED_HOSTS` must include `app-prod`, or the app rejects the runtime's internal request.
 4. Recreate `runtime-docker-guard` together with `runtime` (and `app-prod`): the old guard refuses the volume check
    the new runtime makes, and opening a project whose container does not exist yet then fails.
@@ -313,7 +314,8 @@ diff <(egress-rules firewalld | grep ^rule | sort) <(firewall-cmd --permanent --
   `BUG_REPORT_TRUSTED_IP_HEADER=x-real-ip`. **Known limitation:** the committed `docker-compose.yaml` does not
   forward that variable to the worker (it is not in the `app-prod` `printf` to `.dev.vars`), so audit rows
   currently have no IP even if you set it in `.env`.
-- The session cookie is `__Host-rakit_session` (CSRF: `__Host-rakit_session_csrf`). Keep the `__Host-` prefix
+- The session cookie is `__Host-rakit_session` (CSRF, one per sign-in:
+  `__Host-rakit_session_<id>_csrf`). Keep the `__Host-` prefix
   and never set a cookie domain: previews are sibling subdomains running user code, and the prefix is what stops
   them from planting a session cookie for the app host (session fixation).
 - After login, `rd` is not URL-encoded: a deep link whose query contains `&` loses the part after it.
