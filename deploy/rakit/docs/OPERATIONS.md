@@ -139,12 +139,18 @@ All five mirror keys and `RAKIT_CA_FILE` are in [INSTALL.md](INSTALL.md); change
 - `RAKIT_DOCKER_MIRROR` becomes `registry-mirrors` of the two rootless Docker daemons.
 - `RAKIT_CA_FILE` is also added to the sandbox image's trust store.
 
-**Packaged .NET feed.** A package built with the `dotnet` toolchain carries an offline NuGet feed: in the sandbox
-image and in the image `rakit-feed-dotnet:<version>` of the deploy daemon. It is used only with
+**Packaged .NET feed.** A package built with the `dotnet` toolchain carries an offline NuGet feed and npm cache (for
+the React app of the .NET template): in the sandbox image and in the image `rakit-feed-dotnet:<version>` of the deploy
+daemon. It is used only with
 `RAKIT_EGRESS_INTERNET=off`. Sandboxes then restore from the feed, the dependency check of the quality gates reports
 "skipped", and deploy builds of Dockerfiles that declare `PACKAGE_FEED_IMAGE` get the feed image. A client mirror
-(`RAKIT_NUGET_SOURCE`) wins over the feed. A package that is not in the feed cannot be restored without internet or a
-mirror. `rakit verify` checks the feed in the sandbox image and the feed image.
+(`RAKIT_NUGET_SOURCE`) wins over the feed. With `RAKIT_EGRESS_INTERNET=off` and neither `RAKIT_NUGET_SOURCE` nor
+`RAKIT_NPM_REGISTRY`, npm in every sandbox works offline from the packaged cache (`npm_config_offline`), even when
+`RAKIT_EGRESS_ALLOW` names a public npm registry; with `RAKIT_NUGET_SOURCE` set, set
+`RAKIT_NPM_REGISTRY` too, because npm is not pointed at the cache then. A package that is not in the feed cannot be
+restored without internet or a mirror. `rakit verify` checks the feed in the sandbox image and the feed image.
+After an upgrade, press **Sync** for an already installed built-in template (admin page **Templates**): until then it
+keeps its old manifest, and the build files of the web app are not protected.
 
 The `dotnet` toolchain is **.NET 10 only**: a project that targets `net8.0` has no matching runtime in a recreated
 sandbox and must be moved to `net10.0`.
@@ -173,7 +179,10 @@ deploy images together; a git checkout rebuilds only what you tell it to. After 
    one first, to go back): `DOCKER_HOST=unix://<sandbox socket> docker build -t bolt-sandbox:latest services/runtime/image`.
    With the `dotnet` toolchain (`--build-arg "TOOLCHAINS=node python dotnet"`) the build also needs
    `--build-context dotnet=docker-image://mcr.microsoft.com/dotnet/sdk:10.0 --build-context feeds=<feed directory>`;
-   without `feeds` the image has no offline package feed and no project template. The build needs BuildKit
+   without `feeds` the image has no offline package feed and no project template. With `RAKIT_OFFLINE_NUGET=1`,
+   `RAKIT_EGRESS_INTERNET=off` and neither `RAKIT_NPM_REGISTRY` nor `RAKIT_NUGET_SOURCE`, npm is offline (even when
+   `RAKIT_EGRESS_ALLOW` names a public registry): only then does the feed directory need `npm/_cacache`, and without
+   it every `npm install` in a sandbox fails. The build needs BuildKit
    (`docker buildx`).
    `RAKIT_NUGET_SOURCE` and `RAKIT_OFFLINE_NUGET=1` set by hand need an image that has the matching file: the mirror
    file exists only in the image `services/runtime/host/build-site-image.sh` makes with `RAKIT_NUGET_SOURCE` set

@@ -93,8 +93,8 @@ describe('catalogFor', () => {
 
     const business = await catalogFor(await kit.user('ani'));
     expect(business.map((t) => [t.slug, t.variables, t.requires])).toEqual([
-      ['all', [], ['dotnet']],
-      ['biz', [], ['dotnet']],
+      ['all', [], ['dotnet', 'node']],
+      ['biz', [], ['dotnet', 'node']],
     ]);
     expect(Object.keys(business[0]).sort()).toEqual(
       ['description', 'icon', 'id', 'name', 'requires', 'slug', 'stackTags', 'variables', 'whenToUse'].sort(),
@@ -102,7 +102,7 @@ describe('catalogFor', () => {
 
     const developer = await catalogFor(await kit.user('dev-eko'));
     expect(developer.map((t) => [t.slug, t.variables, t.requires])).toEqual([
-      ['all', manifest.variables, ['dotnet']],
+      ['all', manifest.variables, ['dotnet', 'node']],
       ['dev', [], []],
     ]);
   });
@@ -156,7 +156,7 @@ describe('startTemplateInit', () => {
         variableFiles: [],
         values: { APP_NAME: 'CutiKaryawan' },
         setup: ['dotnet restore'],
-        requires: ['dotnet'],
+        requires: ['dotnet', 'node'],
       },
       15_000,
     );

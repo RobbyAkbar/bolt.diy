@@ -130,6 +130,7 @@ describe('sandbox image', () => {
     expect(script()).toContain('t feed ');
     expect(script()).toContain('t template dotnet new list microo-api');
     expect(script()).toContain('"$(cat /opt/rakit/feeds/VERSION)" = 1.0.0 ]');
+    expect(script()).toContain('[ -d /opt/rakit/feeds/npm/_cacache ]');
 
     expect(check('i', 'node', '0', '1.0.0').status).toBe(0);
     expect(script()).not.toMatch(/dotnet|feed/);

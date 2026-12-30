@@ -4,7 +4,7 @@
 #   build-package.sh <x.y.z> [--toolchains node,python,...] [--feed DIR] [--out DIR]     (default out: dist/)
 #
 # The dotnet toolchain needs --feed (and only it takes one): a directory with VERSION,
-# templates/Microo.Templates.<VERSION>.nupkg and nuget/*.nupkg.
+# templates/Microo.Templates.<VERSION>.nupkg, nuget/*.nupkg and npm/_cacache (an npm cache folder).
 # Produces <out>/rakit-<x.y.z>.tar.gz with one top directory rakit-<x.y.z>/ (layout: see PACKAGE LAYOUT below).
 # Runs on Linux or macOS (bash 3.2 ok; tar is GNU or bsdtar, sha is sha256sum or shasum). Docker is needed for the
 # images, curl for the Kata tarball. Image tags are pinned (no digests: the registries' tags are what the spec names).
@@ -52,7 +52,7 @@ done
 for w in $TC; do printf '%s\n' "$w" | grep -Eq '^[a-z]+$' || die "bad toolchain word: $w" 2; done
 [ -n "$TC" ] || die "empty toolchain list" 2
 case " $TC " in
-  *" dotnet "*) [ -n "$FEED" ] || die "toolchain dotnet needs --feed <dir> (output of Microo-Template eng/offline-feed.sh)" 2 ;;
+  *" dotnet "*) [ -n "$FEED" ] || die "toolchain dotnet needs --feed <dir> (output of Microo-Template eng/offline-feed.sh, then eng/offline-feed-npm.sh)" 2 ;;
   *) [ -z "$FEED" ] || die "--feed is only for the dotnet toolchain (--toolchains ...,dotnet)" 2 ;;
 esac
 
@@ -82,6 +82,7 @@ if [ -n "$FEED" ]; then
     die "the feed needs exactly templates/Microo.Templates.$FEEDV.nupkg and no other template nupkg: $FEED" 2
   set -- "$FEED"/nuget/*.nupkg
   [ -f "$1" ] || die "no nuget/*.nupkg in the feed: $FEED" 2
+  [ -d "$FEED/npm/_cacache" ] || die "no npm/_cacache in the feed (run Microo-Template eng/offline-feed-npm.sh): $FEED" 2
 fi
 
 DIRTY=$(cd "$REPO" && git status --porcelain) || die "git status failed"
@@ -136,7 +137,7 @@ fi
 docker build --platform "$PLAT" --build-arg "TOOLCHAINS=$TC" ${FEED_ARGS[@]+"${FEED_ARGS[@]}"} -t "$SANDBOX" "$REPO/services/runtime/image" || die "docker build $SANDBOX failed"
 printf '%b\n' "$EDGE_DF" | docker build --platform "$PLAT" -t "$EDGE_IMG" - || die "docker build $EDGE_IMG failed"
 if [ -n "$FEED" ]; then
-  printf 'FROM scratch\nCOPY nuget /nuget\n' | docker build --platform "$PLAT" -t "$FEED_IMG" -f - "$FEED" || die "docker build $FEED_IMG failed"
+  printf 'FROM scratch\nCOPY nuget /nuget\nCOPY npm /npm\n' | docker build --platform "$PLAT" -t "$FEED_IMG" -f - "$FEED" || die "docker build $FEED_IMG failed"
 fi
 
 echo "== images: pull"

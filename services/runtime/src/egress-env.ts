@@ -187,7 +187,11 @@ export function mirrorEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   return { ...(npm && { npm_config_registry: npm }), ...(pip && { PIP_INDEX_URL: pip }) };
 }
 
-/** Variables that make every NuGet restore in a sandbox use the site source instead of the project's nuget.config. */
+/**
+ * Variables that point package restores in a sandbox at the site: the NuGet source instead of the project's
+ * nuget.config, and the packaged npm cache when sandbox internet is off and there is neither a NuGet nor an npm mirror.
+ * RAKIT_OFFLINE_NUGET alone is not enough for npm: set by hand with internet on, it would break every other install.
+ */
 export function nugetEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   // Both files are baked into the sandbox image.
   if (mirrorUrl(env.RAKIT_NUGET_SOURCE)) {
@@ -195,9 +199,19 @@ export function nugetEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   }
 
   // GATES_OFFLINE: the `deps` gate reports "skipped" (exit 3) instead of failing without a registry.
-  return env.RAKIT_OFFLINE_NUGET === '1'
-    ? { RestoreConfigFile: '/opt/rakit/feeds/NuGet.Config', GATES_OFFLINE: '1' }
-    : {};
+  if (env.RAKIT_OFFLINE_NUGET !== '1') {
+    return {};
+  }
+
+  return {
+    RestoreConfigFile: '/opt/rakit/feeds/NuGet.Config',
+    GATES_OFFLINE: '1',
+    ...(env.RAKIT_EGRESS_INTERNET === 'off' &&
+      !mirrorUrl(env.RAKIT_NPM_REGISTRY) && {
+        npm_config_cache: '/opt/rakit/feeds/npm',
+        npm_config_offline: 'true',
+      }),
+  };
 }
 
 /** Build args for "Deploy as container": where a Dockerfile that declares them gets its NuGet packages. */
