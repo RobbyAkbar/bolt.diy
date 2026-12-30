@@ -94,30 +94,12 @@ if (!process.env.E2E_SKIP_DEPLOY) {
   });
   if (!deployed.ok) fail(`deploy → ${deployed.status} ${await deployed.text()}`);
 
-  step(`fetch ${appUrl} (public, real certificate)`);
+  step(`fetch ${appUrl} without a session (real certificate)`);
   const page = await fetch(appUrl).catch((e) => fail(`${appUrl}: ${e.cause?.message ?? e.message}`));
-  if (page.status !== 200 || (await page.text()) !== 'hi') fail(`${appUrl} → ${page.status}`);
+  if (page.status !== 401) fail(`${appUrl} → ${page.status}`);
 
-  step('deploy with a managed Postgres and check the data survives a redeploy');
-  await api(
-    'PUT',
-    `/runtime/sandboxes/${id}/fs?path=app.py`,
-    [
-      'import os, psycopg',
-      'from flask import Flask',
-      'app = Flask(__name__)',
-      'with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as c:',
-      '    c.execute("CREATE TABLE IF NOT EXISTS hits (n serial)")',
-      '@app.get("/")',
-      'def hi():',
-      '    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as c:',
-      '        c.execute("INSERT INTO hits DEFAULT VALUES")',
-      '        return f"hits={c.execute(\'SELECT count(*) FROM hits\').fetchone()[0]}"',
-      'app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))',
-      '',
-    ].join('\n'),
-  );
-  await api('PUT', `/runtime/sandboxes/${id}/fs?path=requirements.txt`, 'flask\npsycopg[binary]\n');
+  // Without a sign-in the app's data cannot be read here: deploy-target.integration.spec.ts covers it.
+  step('deploy with a managed Postgres, then redeploy');
 
   const deployDb = async () => {
     const res = await fetch(`${base}/runtime/sandboxes/${id}/deploy`, {
@@ -127,13 +109,9 @@ if (!process.env.E2E_SKIP_DEPLOY) {
     });
     if (!res.ok) fail(`deploy with postgres → ${res.status} ${await res.text()}`);
   };
-  const hits = async () => (await (await fetch(appUrl)).text()).trim();
 
   await deployDb();
-  if ((await hits()) !== 'hits=1' || (await hits()) !== 'hits=2') fail('postgres counter did not count');
   await deployDb();
-  const afterRedeploy = await hits();
-  if (afterRedeploy !== 'hits=3') fail(`data lost on redeploy: ${afterRedeploy}`);
 
   step('remove the deployment');
   await api('DELETE', '/runtime/deployments/e2e-flask');

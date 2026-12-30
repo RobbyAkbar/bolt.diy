@@ -87,6 +87,53 @@ describe('authorize client', () => {
     expect(await ask(q)).toMatchObject({ access: 'read' });
   });
 
+  it('shares one request between calls made at the same time, except fresh ones', async () => {
+    await Promise.all([ask(q), ask(q, 'read'), ask(q, 'write')]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    clock += 60_001;
+    await Promise.all([ask(q), ask(q, 'read', { fresh: true }), ask({ ...q, subject: 'u2' })]);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+
+    // A failed request is not kept.
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    clock += 60_001;
+    fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
+    expect(await Promise.all([ask(q), ask(q)])).toEqual([UNAVAILABLE, UNAVAILABLE]);
+    expect(await ask(q)).toMatchObject({ access: 'read' });
+  });
+
+  it('asks about an app under a cache key of its own and hands its profile on', async () => {
+    const profile = { name: 'José', email: null };
+    fetchMock.mockImplementation(async () =>
+      Response.json({ access: 'read', quotaOwner: null, retain: true, profile, extra: 1 }),
+    );
+
+    expect(await ask({ subject: 'u1', app: 'abc' })).toEqual({
+      access: 'read',
+      quotaOwner: null,
+      retain: true,
+      profile,
+    });
+    expect(fetchMock.mock.calls[0][1].body).toBe(JSON.stringify({ subject: 'u1', app: 'abc' }));
+    await ask({ subject: 'u1', app: 'abc' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await ask({ subject: 'u1', sandboxId: 'abc' });
+    await ask({ subject: 'u1', host: 'abc' });
+    await ask({ subject: 'u1', app: 'other' });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([null, 'x', {}, { name: 1, email: null }, { name: 'x' }, { name: 'x', email: 1 }])(
+    'a malformed profile %j is a denial',
+    async (profile) => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      fetchMock.mockResolvedValueOnce(Response.json({ access: 'read', quotaOwner: null, retain: true, profile }));
+      expect(await ask({ subject: 'u1', app: 'abc' })).toEqual(DENIED);
+    },
+  );
+
   it('logs a failed lookup at most once a minute, naming the cause but never the secret', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     fetchMock.mockRejectedValue(new TypeError('fetch failed'));

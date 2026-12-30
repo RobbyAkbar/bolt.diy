@@ -438,7 +438,7 @@ export async function loadUser(
   db: D1Database,
   userId: string,
   admin?: UsageContext,
-): Promise<{ userId: string; role: Role; status: 'active' | 'disabled'; name: string } | null> {
+): Promise<{ userId: string; role: Role; status: 'active' | 'disabled'; name: string; email: string | null } | null> {
   const row = await db
     .prepare('SELECT id, role, status, email, COALESCE(display_name, id) AS name FROM users WHERE id = ?')
     .bind(userId)
@@ -450,6 +450,7 @@ export async function loadUser(
         role: await effectiveGlobalRole(db, row.id, row.role as Role, row.email, admin),
         status: row.status === 'disabled' ? 'disabled' : 'active',
         name: row.name,
+        email: row.email,
       }
     : null;
 }

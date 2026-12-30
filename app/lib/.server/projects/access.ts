@@ -202,9 +202,45 @@ export async function checkedProjectId(
   return scoped instanceof Response ? scoped : projectId;
 }
 
-export type Grant = { access: 'none' | 'read' | 'write'; quotaOwner: string | null; retain: boolean };
+export type Grant = {
+  access: 'none' | 'read' | 'write';
+  quotaOwner: string | null;
+  retain: boolean;
+  profile?: { name: string; email: string | null };
+};
 
 const PREVIEW_HOST = /^p-([0-9a-f]{16})-\d{1,5}\./;
+
+/** The known user behind a proxy subject, or null. Never creates one. */
+async function userBySubject(db: D1Database, provider: string, subject: string | undefined, admin?: UsageContext) {
+  const identity = subject
+    ? await db
+        .prepare('SELECT user_id FROM user_identities WHERE provider = ? AND subject = ?')
+        .bind(provider, subject)
+        .first<{ user_id: string }>()
+    : null;
+
+  return identity ? loadUser(db, identity.user_id, admin) : null;
+}
+
+/** May `subject` open a deployed app? Every known, active user may open every app. */
+export async function authorizeApp(
+  db: D1Database,
+  provider: string,
+  subject: string | undefined,
+  admin?: UsageContext,
+): Promise<Grant> {
+  const user = await userBySubject(db, provider, subject, admin);
+
+  if (!subject || !user || user.status === 'disabled') {
+    return { access: 'none', quotaOwner: null, retain: true };
+  }
+
+  // loadUser falls back to the user id when there is no display name; the app gets the subject instead.
+  const name = user.name && user.name !== user.userId ? user.name : subject;
+
+  return { access: 'read', quotaOwner: null, retain: true, profile: { name, email: user.email } };
+}
 
 /**
  * What the runtime service may do for `subject` in the workspace named by sandboxId or preview host.
@@ -227,14 +263,7 @@ export async function authorizeWorkspace(
 
   const retain = !project.archivedAt;
 
-  const identity = query.subject
-    ? await db
-        .prepare('SELECT user_id FROM user_identities WHERE provider = ? AND subject = ?')
-        .bind(provider, query.subject)
-        .first<{ user_id: string }>()
-    : null;
-
-  const user = identity ? await loadUser(db, identity.user_id, admin) : null;
+  const user = await userBySubject(db, provider, query.subject, admin);
 
   if (!retain || !user || user.status === 'disabled') {
     return none(retain);

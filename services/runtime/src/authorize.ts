@@ -1,7 +1,15 @@
 export type Access = 'none' | 'read' | 'write';
 /** `unavailable`: the app could not be asked (down, timed out, 5xx, not JSON). Not a denial: callers may retry. */
-export type Grant = { access: Access; quotaOwner: string | null; retain: boolean; unavailable?: true };
-export type Query = { subject?: string; sandboxId?: string; host?: string };
+export type Grant = {
+  access: Access;
+  quotaOwner: string | null;
+  retain: boolean;
+  unavailable?: true;
+
+  /** Who the subject is; only in the answer to an `app` query. */
+  profile?: { name: string; email: string | null };
+};
+export type Query = { subject?: string; sandboxId?: string; host?: string; app?: string };
 /** `fresh` skips the cache for this call (the answer still refreshes it); sockets use it to see revocations. */
 export type Authorize = (query: Query, need?: 'read' | 'write', opts?: { fresh?: boolean }) => Promise<Grant>;
 
@@ -20,13 +28,23 @@ export function allows(access: Access, need: 'read' | 'write') {
 }
 
 function parse(body: any): Grant | undefined {
-  const { access, quotaOwner, retain } = body ?? {};
+  const { access, quotaOwner, retain, profile } = body ?? {};
 
   if (!(access in RANK) || typeof retain !== 'boolean' || (quotaOwner !== null && typeof quotaOwner !== 'string')) {
     return undefined;
   }
 
-  return { access, quotaOwner, retain };
+  if (profile === undefined) {
+    return { access, quotaOwner, retain };
+  }
+
+  const { name, email } = profile ?? {};
+
+  if (typeof name !== 'string' || (email !== null && typeof email !== 'string')) {
+    return undefined;
+  }
+
+  return { access, quotaOwner, retain, profile: { name, email } };
 }
 
 export function createAuthorize(opts: {
@@ -44,6 +62,7 @@ export function createAuthorize(opts: {
   const denyTtlMs = opts.denyTtlMs ?? 5_000;
   const timeoutMs = opts.timeoutMs ?? 5_000;
   const cache = new Map<string, { grant: Grant; at: number }>();
+  const pending = new Map<string, Promise<Grant>>();
   let loggedAt = -Infinity;
 
   // One line a minute at most: a wrong secret or host check would otherwise flood the log. Never logs the secret.
@@ -56,19 +75,7 @@ export function createAuthorize(opts: {
     return grant;
   };
 
-  return async (query, need, call) => {
-    const key = `${query.subject ?? ''}\0${query.sandboxId ?? query.host ?? ''}`;
-    const hit = call?.fresh ? undefined : cache.get(key);
-
-    if (hit) {
-      const age = now() - hit.at;
-      const ttl = need && !allows(hit.grant.access, need) ? denyTtlMs : ttlMs;
-
-      if (age < ttl) {
-        return hit.grant;
-      }
-    }
-
+  const request = async (query: Query, key: string): Promise<Grant> => {
     let body: unknown;
 
     try {
@@ -105,5 +112,29 @@ export function createAuthorize(opts: {
     cache.set(key, { grant, at: now() });
 
     return grant;
+  };
+
+  return async (query, need, call) => {
+    const about = query.app === undefined ? (query.sandboxId ?? query.host ?? '') : `app:${query.app}`;
+    const key = `${query.subject ?? ''}\0${about}`;
+    const hit = call?.fresh ? undefined : cache.get(key);
+
+    if (hit) {
+      const age = now() - hit.at;
+      const ttl = need && !allows(hit.grant.access, need) ? denyTtlMs : ttlMs;
+
+      if (age < ttl) {
+        return hit.grant;
+      }
+    }
+
+    if (call?.fresh) {
+      return request(query, key);
+    }
+
+    const answer = pending.get(key) ?? request(query, key).finally(() => pending.delete(key));
+    pending.set(key, answer);
+
+    return answer;
   };
 }

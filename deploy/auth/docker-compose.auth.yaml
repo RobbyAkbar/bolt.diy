@@ -59,6 +59,9 @@ services:
       OAUTH2_PROXY_COOKIE_SECURE: 'true'
       OAUTH2_PROXY_COOKIE_HTTPONLY: 'true'
       OAUTH2_PROXY_COOKIE_SAMESITE: lax
+      # One CSRF cookie per sign-in, so two tabs can sign in at once; the limit keeps the Cookie header small.
+      OAUTH2_PROXY_COOKIE_CSRF_PER_REQUEST: 'true'
+      OAUTH2_PROXY_COOKIE_CSRF_PER_REQUEST_LIMIT: '20'
       # Never set OAUTH2_PROXY_INSECURE_OIDC_ALLOW_UNVERIFIED_EMAIL: emails are identities (ADMIN_USERS).
     depends_on:
       - dex

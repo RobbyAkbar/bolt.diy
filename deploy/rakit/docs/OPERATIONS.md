@@ -94,6 +94,13 @@ version that is not newer, **back up** (no backup, no upgrade; downtime as above
 images into the three Docker daemons, switch `/opt/rakit/current`, run `rakit install --from-upgrade` and
 `rakit verify`.
 
+- **Deployed apps ask for a sign-in** after an upgrade from a release where they were public: every running app then
+  opens only for signed-in RakIT users, and webhooks and other clients without a browser are refused. An app gets
+  `ReverseProxy__KnownNetworks__0` (the network the identity headers come from) at its next deploy.
+- **Going back to a release without the app sign-in makes every running app public again.** Before you go back, stop or
+  remove the apps that must not be public. .NET apps made from the newer project template do not start when they are
+  deployed on such a release.
+- Deployed apps need the RakIT app: about a minute after it stops they answer 503, until it is back.
 - Before upgrading, remove any user name or password (any `@`) from `RAKIT_NUGET_SOURCE` in
   `/etc/rakit/rakit.env` (write an `@` in the path as `%40`). If the upgrade already failed at `install` for this
   reason, edit `rakit.env` and run `rakit install` of the current release (`/opt/rakit/current`); no restore is needed.
@@ -174,7 +181,12 @@ internal HTTPS services must ship the CA itself.
 For servers that run the repository's `docker-compose.yaml` (next section). `rakit upgrade` loads the host, sandbox and
 deploy images together; a git checkout rebuilds only what you tell it to. After every `git pull`, in this order:
 
-1. Build the app and runtime images: `docker compose --profile production build app-prod runtime`.
+1. Build the app and runtime images: `docker compose --profile production build app-prod runtime`. Upgrade both
+   together: a new runtime with an old app refuses every deployed app. Deployed apps then ask for a sign-in, and
+   webhooks and other clients without a browser are refused (see **Upgrade and go back**). Going back to a commit
+   without the app sign-in makes every running app public again: stop or remove those that must not be public first.
+   .NET apps made from the newer project template do not start when deployed there. About a minute after the RakIT app
+   stopping, deployed apps answer 503 until it is back.
 2. **If `services/runtime/image/` changed, rebuild the sandbox image** in the daemon the sandboxes run on (tag the old
    one first, to go back): `DOCKER_HOST=unix://<sandbox socket> docker build -t bolt-sandbox:latest services/runtime/image`.
    With the `dotnet` toolchain (`--build-arg "TOOLCHAINS=node python dotnet"`) the build also needs

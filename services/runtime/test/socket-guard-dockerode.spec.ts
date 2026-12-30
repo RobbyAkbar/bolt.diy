@@ -27,7 +27,9 @@ async function withDocker<T>(policy: GuardPolicy, fn: (docker: Docker, seen: str
     req.on('end', () => {
       seen.push(`${req.method} ${(req.url ?? '').split('?')[0]}`);
       res
-        .writeHead(req.url?.includes('/rename') ? 204 : 201, { 'content-type': 'application/json' })
+        .writeHead(req.url?.includes('/rename') ? 204 : req.method === 'GET' ? 200 : 201, {
+          'content-type': 'application/json',
+        })
         .end(req.url?.includes('/rename') ? undefined : JSON.stringify({ Id: 'abc123' }));
     });
   });
@@ -102,12 +104,14 @@ describe('guard with the real dockerode client', () => {
         HostConfig: { Init: true, RestartPolicy: { Name: 'unless-stopped' } },
       });
       await docker.getContainer('abc123').rename({ name: 'bolt-app-todo.3000' });
+      await docker.getNetwork('bolt-app-todo').inspect();
       expect(seen).toEqual([
         'POST /networks/create',
         'POST /containers/create',
         'POST /containers/create',
         'POST /containers/create',
         'POST /containers/abc123/rename',
+        'GET /networks/bolt-app-todo',
       ]);
     });
   });

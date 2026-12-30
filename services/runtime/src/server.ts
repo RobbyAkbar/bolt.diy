@@ -1,10 +1,19 @@
-import { timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 import http from 'node:http';
 import type { Duplex } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import Docker from 'dockerode';
 import { WebSocketServer, type WebSocket } from 'ws';
+import {
+  decodeReturn,
+  encodeReturn,
+  hashState,
+  identityHeaders,
+  isNavigation,
+  signApp,
+  verifyApp,
+} from './app-access.js';
 import { DeployRequestError, createDeployService, type DeployService } from './deploy-service.js';
 import { DeployTarget } from './deploy-target.js';
 import { DockerProvider } from './docker-provider.js';
@@ -44,9 +53,9 @@ export interface ServerOptions {
   /** How often an open exec/events socket re-asks `authorize` (default 60s). */
   recheckMs?: number;
 
-  /** Public apps at `<name>.<appsDomain>`; both unset means deploying is off. */
+  /** Deployed apps at `<name>.<appsDomain>`, for signed-in users; both unset means deploying is off. */
   appsDomain?: string;
-  deploy?: Pick<DeployService, 'deploy' | 'list' | 'remove' | 'exists' | 'connect'>;
+  deploy?: Pick<DeployService, 'deploy' | 'list' | 'remove' | 'exists' | 'ownerOf' | 'connect'>;
 }
 
 const PREVIEW_HEADERS = {
@@ -107,6 +116,24 @@ const COOKIE_TTL_MS = 12 * 60 * 60_000;
 const COOKIE = 'bolt_preview';
 // Token in the path (not the query): Preview.tsx builds URLs as `baseUrl + path`.
 const AUTH_PREFIX = '/__bolt_auth/';
+
+// The prefix keeps them host-only.
+const APP_COOKIE = '__Host-rakit_app';
+const APP_STATE_COOKIE = '__Host-rakit_app_state';
+const APP_STATE_TTL_MS = 10 * 60_000;
+const APP_AUTH_PREFIX = '/__rakit_auth/';
+const APP_STATE = /^[0-9a-f]{32}$/;
+const APP_GRANT_ROUTE = /^\/runtime\/app-grant\/([a-z0-9-]{3,40})\/([0-9a-f]{32})\/([\w-]{1,4096})$/;
+const OWNER_TTL_MS = 5_000;
+const MAX_OWNERS = 1_000;
+const HANDSHAKE_MS = 10_000;
+
+const SIGN_IN_FAILED =
+  '<!doctype html><html lang="en"><title>Sign-in expired</title><p>This sign-in link is no longer valid.</p>' +
+  '<p><a href="/">Open the app again</a></p></html>';
+
+/** Reserved for this service, with any punctuation in place of the dashes. */
+const IDENTITY_HEADER = /^x[^a-z0-9](auth|runtime|rakit)[^a-z0-9]/;
 const HOP_HEADERS = new Set(['x-runtime-proxy-secret', 'x-auth-user']);
 
 /** Caddy reaches the service over a Docker bridge (172.16.0.0/12); only that may skip the proxy secret. */
@@ -129,6 +156,16 @@ const cookieValue = (header: string | undefined, name: string) =>
     .find((part) => part.startsWith(`${name}=`))
     ?.slice(name.length + 1);
 
+const appCookie = (name: string, value: string, ttlMs: number) =>
+  `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${ttlMs / 1000}`;
+
+const cookiesWithout = (header: string | undefined, names: string[]) =>
+  header
+    ?.split(';')
+    .map((c) => c.trim())
+    .filter((c) => c && !names.some((name) => c.startsWith(`${name}=`)))
+    .join('; ');
+
 class HttpError extends Error {
   constructor(
     readonly status: number,
@@ -136,6 +173,14 @@ class HttpError extends Error {
     readonly code?: string,
   ) {
     super(message);
+  }
+}
+
+function requestUrl(req: http.IncomingMessage) {
+  try {
+    return new URL(req.url ?? '/', 'http://runtime');
+  } catch {
+    throw new HttpError(400, 'Invalid request target');
   }
 }
 
@@ -327,15 +372,91 @@ export function createServer(
   const dropApp = (name: string) => {
     agents.get(`app:${name}`)?.destroy();
     agents.delete(`app:${name}`);
+    owners.delete(name);
   };
 
-  /** Public apps see their real Host; only the service's own headers are removed. */
+  // Asked on every request, and each answer lists the containers.
+  const owners = new Map<string, { at: number; owner: Promise<string | undefined> }>();
+
+  /** The user who deployed the app; undefined when there is no such app. */
+  const ownerOf = (name: string) => {
+    const known = owners.get(name);
+
+    if (known && now() - known.at < OWNER_TTL_MS) {
+      return known.owner;
+    }
+
+    if (owners.size >= MAX_OWNERS) {
+      owners.clear();
+    }
+
+    const owner = deployOf().ownerOf(name);
+    owners.set(name, { at: now(), owner });
+    owner.catch(() => owners.delete(name));
+
+    return owner;
+  };
+
+  /** Who the user is, once the app has said that they may open this deployed app. */
+  const appProfile = async (subject: string, name: string, call?: { fresh: boolean }) => {
+    const query = { subject, app: name };
+    const grant = await (call ? options.authorize(query, 'read', call) : options.authorize(query, 'read'));
+    assertAnswered(grant);
+
+    if (!allows(grant.access, 'read')) {
+      throw new HttpError(403, 'You do not have access to this app');
+    }
+
+    // An older RakIT answers without one; the app always gets an identity.
+    if (!grant.profile) {
+      throw new HttpError(503, 'Access could not be checked right now; try again shortly');
+    }
+
+    return grant.profile;
+  };
+
+  const appSession = (req: http.IncomingMessage, name: string) =>
+    verifyApp(options.internalSecret, cookieValue(req.headers.cookie, APP_COOKIE), 'session', name, now());
+
+  /** Lets a signed-in user through to the app: returns the headers the app gets, with the user's identity. */
+  const admitToApp = async (
+    req: http.IncomingMessage,
+    name: string,
+    owner: string,
+    subject: string,
+    { upgrade = false } = {},
+  ) => {
+    const origin = req.headers.origin;
+    const write = upgrade || !['GET', 'HEAD'].includes(req.method ?? 'GET');
+
+    // A page with `Referrer-Policy: no-referrer` posts its own forms with a null origin.
+    const ownForm = !upgrade && origin === 'null' && req.headers['sec-fetch-site'] === 'same-origin';
+
+    // Only the app's own pages may write or open sockets.
+    if (write && origin !== undefined && !ownForm && origin !== `https://${name}.${options.appsDomain}`) {
+      throw new HttpError(403, 'Cross-site request refused');
+    }
+
+    const profile = await appProfile(subject, name);
+
+    return { ...appHeaders(req), ...identityHeaders(subject, profile, owner === subject) };
+  };
+
+  /** Apps see their real Host; the service's own headers and cookies, and any claimed identity, are removed. */
   const appHeaders = (req: http.IncomingMessage) => {
     const headers: http.OutgoingHttpHeaders = Object.fromEntries(
-      Object.entries(req.headers).filter(([name]) => !HOP_HEADERS.has(name)),
+      Object.entries(req.headers).filter(([name]) => !IDENTITY_HEADER.test(name)),
     );
+
+    const cookies = cookiesWithout(req.headers.cookie, [APP_COOKIE, APP_STATE_COOKIE]);
     headers['x-forwarded-host'] = req.headers.host;
     headers['x-forwarded-proto'] = 'https';
+
+    if (cookies) {
+      headers.cookie = cookies;
+    } else {
+      delete headers.cookie;
+    }
 
     return headers;
   };
@@ -370,11 +491,8 @@ export function createServer(
     const headers: http.OutgoingHttpHeaders = Object.fromEntries(
       Object.entries(req.headers).filter(([name]) => !HOP_HEADERS.has(name)),
     );
-    const cookies = req.headers.cookie
-      ?.split(';')
-      .map((c) => c.trim())
-      .filter((c) => c && !c.startsWith(`${COOKIE}=`))
-      .join('; ');
+
+    const cookies = cookiesWithout(req.headers.cookie, [COOKIE]);
 
     headers.host = `localhost:${target.port}`;
     headers['x-forwarded-host'] = req.headers.host;
@@ -389,9 +507,11 @@ export function createServer(
     return headers;
   };
 
-  // Previews share the site with the app host; an app must not plant cookies on it.
-  const withoutCookieDomain = (setCookie: string[] | undefined) =>
-    setCookie?.map((cookie) => cookie.replace(/;\s*domain=[^;]*/gi, ''));
+  // Previews share the site with the app host; an app must not plant cookies on it, nor set the ones of this service.
+  const upstreamCookies = (setCookie: string[] | undefined) =>
+    setCookie
+      ?.filter((cookie) => !/^\s*__Host-rakit_app(_state)?\s*=/i.test(cookie))
+      .map((cookie) => cookie.replace(/;\s*domain\s*=[^;]*/gi, ''));
 
   // Frameworks forbid framing by default, but the preview is a frame in the RakIT page. An app that restricts framing
   // stays restricted: to itself and that page, since other previews and deployed apps are same-site and get the cookie.
@@ -407,6 +527,22 @@ export function createServer(
     }
 
     delete headers['x-frame-options'];
+  };
+
+  /**
+   * Sends the request on. An upstream connection is freed when the exchange ends, complete or not: a complete answer
+   * that comes early cuts the rest of the upload.
+   */
+  const forward = (req: http.IncomingMessage, res: http.ServerResponse, proxied: http.ClientRequest) => {
+    res.on('close', () => {
+      if (!res.writableFinished || !proxied.writableFinished) {
+        req.unpipe(proxied);
+        req.resume();
+        proxied.destroy();
+      }
+    });
+    proxied.on('response', (response) => response.on('error', () => res.destroy()));
+    req.pipe(proxied);
   };
 
   async function handlePreview(
@@ -464,6 +600,11 @@ export function createServer(
       upstreamHeaders['accept-encoding'] = 'identity';
     }
 
+    // The client left while access was checked.
+    if (res.destroyed) {
+      return;
+    }
+
     const proxied = http.request({
       method: req.method,
       path: req.url,
@@ -474,7 +615,7 @@ export function createServer(
       const headers: http.IncomingHttpHeaders = { ...response.headers, ...PREVIEW_HEADERS };
       allowFraming(headers);
 
-      const setCookie = withoutCookieDomain(response.headers['set-cookie']);
+      const setCookie = upstreamCookies(response.headers['set-cookie']);
 
       if (setCookie) {
         headers['set-cookie'] = setCookie;
@@ -496,7 +637,6 @@ export function createServer(
         chunks.push(chunk);
         size += chunk.length;
       });
-      response.on('error', () => res.destroy());
       response.on('end', () => {
         const raw = Buffer.concat(chunks);
 
@@ -509,6 +649,10 @@ export function createServer(
       });
     });
     proxied.on('error', (error) => {
+      if (res.destroyed) {
+        return;
+      }
+
       console.error('[runtime] preview', `${target.id}:${target.port}`, error.message);
 
       if (!res.headersSent) {
@@ -517,20 +661,84 @@ export function createServer(
         res.destroy();
       }
     });
-    req.pipe(proxied);
+    forward(req, res, proxied);
   }
 
-  function handleApp(req: http.IncomingMessage, res: http.ServerResponse, name: string) {
+  async function handleApp(req: http.IncomingMessage, res: http.ServerResponse, url: URL, name: string) {
+    // For what this service answers itself; the app decides about its own responses.
+    res.setHeader('cache-control', 'no-store');
+
+    const owner = await ownerOf(name);
+
+    if (owner === undefined) {
+      return res.writeHead(404, { 'content-type': 'text/plain' }).end(`No app named ${name}`);
+    }
+
+    const givenState = cookieValue(req.headers.cookie, APP_STATE_COOKIE);
+    const cookieState = givenState && APP_STATE.test(givenState) ? givenState : undefined;
+    const session = appSession(req, name);
+
+    if (isAppAuth(req, url)) {
+      const [token, path = ''] = url.pathname.slice(APP_AUTH_PREFIX.length).split('/');
+      const grant = verifyApp(options.internalSecret, token, 'grant', name, now());
+
+      // The state ties the link to the browser that asked for it.
+      if (grant && cookieState && grant.state === hashState(cookieState)) {
+        const claims = { use: 'session' as const, app: name, subject: grant.subject, exp: now() + COOKIE_TTL_MS };
+        res.setHeader('set-cookie', appCookie(APP_COOKIE, signApp(options.internalSecret, claims), COOKIE_TTL_MS));
+      } else if (!session && !(grant && cookieState)) {
+        return res.writeHead(401, { 'content-type': 'text/html; charset=utf-8' }).end(SIGN_IN_FAILED);
+      }
+
+      // Another tab may have replaced the state meanwhile: without a session the page signs in again with that one.
+      return res.writeHead(302, { location: decodeReturn(path) }).end();
+    }
+
+    if (!session) {
+      if (!isNavigation(req)) {
+        throw new HttpError(401, 'Not authenticated');
+      }
+
+      // Kept when there is one: a second tab must not invalidate the sign-in under way in the first.
+      const state = cookieState ?? randomBytes(16).toString('hex');
+
+      return res
+        .writeHead(302, {
+          location: `${options.allowedOrigins[0]}/access/app/${name}/${state}/${encodeReturn(url.pathname + url.search)}`,
+          'set-cookie': appCookie(APP_STATE_COOKIE, state, APP_STATE_TTL_MS),
+        })
+        .end();
+    }
+
+    const forwarded = await admitToApp(req, name, owner, session.subject);
+
+    // The client left while access was checked.
+    if (res.destroyed) {
+      return;
+    }
+
     const proxied = http.request({
       method: req.method,
       path: req.url,
-      headers: appHeaders(req),
+      headers: forwarded,
       agent: pooledAgent(`app:${name}`, () => deployOf().connect(name)),
     });
     proxied.on('response', (response) => {
-      const headers = { ...response.headers };
+      const headers: Record<string, string | string[] | undefined> = { ...response.headers };
+      const csp = response.headers['content-security-policy'];
+      res.removeHeader('cache-control');
+
+      // Other apps may not frame this one unless it says so itself. A 304 leaves the headers of the stored page alone.
+      if (
+        response.statusCode !== 304 &&
+        response.headers['x-frame-options'] === undefined &&
+        !/(^|[;,])\s*frame-ancestors(?![\w-])/i.test(String(csp ?? ''))
+      ) {
+        headers['content-security-policy'] = [...(csp ? [String(csp)] : []), "frame-ancestors 'self'"];
+      }
+
       // Apps share the apps domain's parent with bolt; they must not set cookies for the parent domain.
-      const setCookie = withoutCookieDomain(response.headers['set-cookie']);
+      const setCookie = upstreamCookies(response.headers['set-cookie']);
 
       if (setCookie) {
         headers['set-cookie'] = setCookie;
@@ -540,6 +748,10 @@ export function createServer(
       response.pipe(res);
     });
     proxied.on('error', (error) => {
+      if (res.destroyed) {
+        return;
+      }
+
       if (res.headersSent) {
         return res.destroy();
       }
@@ -551,24 +763,99 @@ export function createServer(
       console.error('[runtime] app', name, error.message);
       res.writeHead(502, { 'content-type': 'text/plain' }).end(`${name} is not answering`);
     });
-    req.pipe(proxied);
+    forward(req, res, proxied);
   }
 
-  function tunnelUpgrade(
+  /** The sign-in path belongs to this service, before and after URL normalization. */
+  const isAppAuth = (req: http.IncomingMessage, url: URL) =>
+    [req.url ?? '', url.pathname].some((path) => path.startsWith(APP_AUTH_PREFIX));
+
+  async function upgradeApp(req: http.IncomingMessage, socket: Duplex, head: Buffer, url: URL, name: string) {
+    const owner = await ownerOf(name);
+
+    if (owner === undefined || isAppAuth(req, url)) {
+      throw new HttpError(404, 'Not found');
+    }
+
+    const session = appSession(req, name);
+
+    if (!session) {
+      throw new HttpError(401, 'Not authenticated');
+    }
+
+    const { subject } = session;
+    const forwarded = await admitToApp(req, name, owner, subject, { upgrade: true });
+
+    await tunnelSocket(
+      req,
+      socket,
+      head,
+      forwarded,
+      () => deployOf().connect(name),
+      () => options.authorize({ subject, app: name }, 'read', { fresh: true }),
+    );
+  }
+
+  /** Connects a client's WebSocket to an upstream server and re-asks `authorize` while it is open. */
+  async function tunnelSocket(
     req: http.IncomingMessage,
     socket: Duplex,
     head: Buffer,
-    upstream: Duplex,
     forwarded: http.OutgoingHttpHeaders,
+    connect: () => Promise<Duplex>,
+    ask: () => Promise<Grant>,
   ) {
-    const headers = Object.entries(forwarded).flatMap(([name, value]) =>
-      (Array.isArray(value) ? value : [value]).map((v) => `${name}: ${v}`),
+    if (req.method !== 'GET' || req.headers.upgrade?.toLowerCase() !== 'websocket') {
+      throw new HttpError(400, 'Only WebSocket upgrades are supported');
+    }
+
+    const upstream = await connect();
+
+    if (socket.destroyed) {
+      upstream.destroy();
+      return;
+    }
+
+    socket.on('close', () => upstream.destroy());
+
+    // Tunnel only after a 101: any other answer ends the connection.
+    let deadline: NodeJS.Timeout | undefined;
+    const accepted = await new Promise<{ headers: http.IncomingHttpHeaders; rest: Buffer }>((resolve, reject) => {
+      deadline = setTimeout(() => reject(new HttpError(504, 'The socket was not answered')), HANDSHAKE_MS);
+      http
+        .request({ method: 'GET', path: req.url, headers: forwarded, createConnection: () => asSocket(upstream) })
+        .on('upgrade', (response, _stream, rest) => {
+          upstream.on('close', () => socket.end());
+          resolve({ headers: response.headers, rest });
+        })
+        .on('response', (response) => reject(new HttpError(response.statusCode ?? 502, 'The socket was refused')))
+        .on('error', reject)
+        .end();
+    })
+      .catch((error) => {
+        refuseUpgrade(socket, error);
+        upstream.destroy();
+      })
+      .finally(() => clearTimeout(deadline));
+
+    if (!accepted || socket.destroyed) {
+      return;
+    }
+
+    const setCookie = upstreamCookies(accepted.headers['set-cookie']);
+
+    const headers = Object.entries({ ...accepted.headers, ...(setCookie ? { 'set-cookie': setCookie } : {}) }).flatMap(
+      ([name, value]) => (Array.isArray(value) ? value : [value]).map((v) => `${name}: ${v}`),
     );
-    upstream.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers.join('\r\n')}\r\n\r\n`);
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\n${headers.join('\r\n')}\r\n\r\n`, 'latin1');
+    socket.write(accepted.rest);
     upstream.write(head);
     upstream.on('error', () => socket.destroy());
-    socket.on('error', () => upstream.destroy());
     socket.pipe(upstream).pipe(socket);
+
+    // Someone who lost access must not keep an open socket.
+    const recheck = recheckEvery(options.recheckMs ?? 60_000, ask, 'read', () => socket.destroy());
+    socket.on('close', () => clearInterval(recheck));
   }
 
   async function upgradePreview(
@@ -578,26 +865,17 @@ export function createServer(
     url: URL,
     target: { id: string; port: number },
   ) {
-    await admit(verifyClaims(cookieValue(req.headers.cookie, COOKIE), target), req.headers.host);
     const claims = verifyClaims(cookieValue(req.headers.cookie, COOKIE), target);
     await admit(claims, req.headers.host);
 
-    const upstream = await provider.connect(target.id, target.port);
-    tunnelUpgrade(req, socket, head, upstream, forwardedHeaders(req, target));
-
-    // A member removed from the project must not keep an open HMR/app socket.
-    const recheck = recheckEvery(
-      options.recheckMs ?? 60_000,
+    await tunnelSocket(
+      req,
+      socket,
+      head,
+      forwardedHeaders(req, target),
+      () => provider.connect(target.id, target.port),
       () => options.authorize({ subject: claims.owner, host: req.headers.host }, 'read', { fresh: true }),
-      'read',
-      () => {
-        socket.destroy();
-        upstream.destroy();
-      },
     );
-    const stop = () => clearInterval(recheck);
-    socket.on('close', stop);
-    upstream.on('close', stop);
   }
 
   const wss = new WebSocketServer({ noServer: true });
@@ -616,9 +894,10 @@ export function createServer(
 
   // Identity comes only from Caddy's X-Auth-User; the service must never be reachable without Caddy in front.
   const userOf = (req: http.IncomingMessage) => {
-    const user = req.headers['x-auth-user'];
+    // Node gives one character per byte; RakIT knows its users by the UTF-8 text.
+    const user = Buffer.from(String(req.headers['x-auth-user'] ?? ''), 'latin1').toString('utf8');
 
-    if (typeof user !== 'string' || !user) {
+    if (!user || user.includes('\ufffd')) {
       throw new HttpError(401, 'Not authenticated');
     }
 
@@ -738,7 +1017,7 @@ export function createServer(
   }
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
-    const url = new URL(req.url ?? '/', 'http://runtime');
+    const url = requestUrl(req);
 
     // App-to-runtime channel: its own secret instead of Caddy's headers; Caddy answers 404 for it from outside.
     if (url.pathname.startsWith('/runtime/internal/')) {
@@ -750,7 +1029,7 @@ export function createServer(
     const app = appHost(req.headers.host);
 
     if (app) {
-      return handleApp(req, res, app);
+      return handleApp(req, res, url, app);
     }
 
     const target = parsePreviewHost(req.headers.host, options.previewDomain);
@@ -808,6 +1087,28 @@ export function createServer(
       }
 
       return send(res, 200, { appsDomain: options.appsDomain });
+    }
+
+    const appGrant = APP_GRANT_ROUTE.exec(url.pathname);
+
+    if (appGrant && req.method === 'GET') {
+      res.setHeader('cache-control', 'no-store');
+
+      const subject = userOf(req);
+      const [, name, state, path] = appGrant;
+
+      if ((await ownerOf(name)) === undefined) {
+        throw new HttpError(404, 'App not found');
+      }
+
+      await appProfile(subject, name, { fresh: true });
+
+      const claims = { use: 'grant' as const, app: name, subject, state: hashState(state), exp: now() + TOKEN_TTL_MS };
+      const token = signApp(options.internalSecret, claims);
+
+      return res
+        .writeHead(302, { location: `https://${name}.${options.appsDomain}${APP_AUTH_PREFIX}${token}/${path}` })
+        .end();
     }
 
     if (url.pathname === '/runtime/deployments' && req.method === 'GET') {
@@ -889,7 +1190,7 @@ export function createServer(
       }
 
       // A call that was under way when its sandbox was stopped for the user's other workspace: not a plain failure, or the page opens it again.
-      const failed = SANDBOX_ROUTE.exec(new URL(req.url ?? '/', 'http://runtime').pathname)?.[1];
+      const failed = SANDBOX_ROUTE.exec(requestUrl(req).pathname)?.[1];
 
       if (failed && manager.evicted(failed)) {
         return send(res, 409, { error: EVICTED, code: 'evicted' });
@@ -918,7 +1219,9 @@ export function createServer(
         return send(res, 413, { error: error.message, code: 'EFBIG' });
       }
 
-      console.error('[runtime]', req.method, req.url, error);
+      // Sign-in links carry a token.
+      const path = req.url?.replace(/\/__(rakit|bolt)_auth\/[^/?]+/, '/__$1_auth/…');
+      console.error('[runtime]', req.method, path, error);
       send(res, 500, { error: 'Internal error' });
     });
   });
@@ -1051,6 +1354,7 @@ export function createServer(
   const refuseUpgrade = (socket: Duplex, error: unknown) => {
     const status = error instanceof HttpError ? error.status : 502;
     socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nConnection: close\r\n\r\n`);
+    socket.resume(); // Unread input would keep the socket from closing.
   };
 
   async function upgradeSandbox(req: http.IncomingMessage, socket: Duplex, head: Buffer, url: URL) {
@@ -1104,20 +1408,18 @@ export function createServer(
   }
 
   server.on('upgrade', (req, socket, head) => {
-    const url = new URL(req.url ?? '/', 'http://runtime');
+    socket.on('error', ignore); // `close` follows and ends the rest.
 
     try {
+      const url = requestUrl(req);
       assertProxied(req, url);
 
       const app = appHost(req.headers.host);
 
       if (app) {
-        deployOf()
-          .connect(app)
-          .then((upstream) => tunnelUpgrade(req, socket, head, upstream, appHeaders(req)))
-          .catch((error) =>
-            refuseUpgrade(socket, error.message?.startsWith('no app') ? new HttpError(404, 'No such app') : error),
-          );
+        upgradeApp(req, socket, head, url, app).catch((error) =>
+          refuseUpgrade(socket, error.message?.startsWith('no app') ? new HttpError(404, 'No such app') : error),
+        );
         return;
       }
 

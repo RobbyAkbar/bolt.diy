@@ -21,8 +21,16 @@ today; where there is a gap it says so.
 2. **Client headers are removed first.** On every host Caddy deletes client-sent `X-Auth-*`, `X-Runtime-*` and
    `X-Rakit-*` headers before anything else runs, and answers 404 for `/api/internal/*`.
 3. **Identity comes from one place.** The `X-Auth-*` headers the app trusts are set only by Caddy, copied from the answer
-   of oauth2-proxy (`forward_auth`) after the user signed in with the IdP. Previews and deployed apps do not use the
-   single sign-on; they get no identity headers, and the runtime checks its own preview tokens.
+   of oauth2-proxy (`forward_auth`) after the user signed in with the IdP. Previews get no identity headers; the
+   runtime checks its own preview tokens (signed with `RUNTIME_PROXY_SECRET`).
+   **Deployed apps** open only for signed-in, active RakIT users, and every such user may open every app. A page
+   navigation without an app session goes to `https://<app host>/access/app/...`, behind the single sign-on, and comes
+   back with a one-minute link, bound to the browser that started it, that sets the app session; any other request
+   without a session gets 401. The runtime removes client-sent `X-Auth-*`, `X-Runtime-*` and `X-Rakit-*` headers and
+   its own cookies, then sets `X-Auth-User`, `X-Auth-Name`, `X-Auth-Email` (when known) and `X-Auth-Groups` (`admin`
+   for the app's owner, `user` for everyone else). It refuses writes and WebSockets from any other origin and
+   rechecks open sockets every 60 seconds. An app's pages can be framed only by the app itself, unless the app sends
+   its own `X-Frame-Options` or `frame-ancestors`. App tokens are signed with `RAKIT_INTERNAL_SECRET`.
 4. **The runtime is called through Caddy with a shared secret** (`RUNTIME_PROXY_SECRET`, held by Caddy and the runtime
    only, not by the app), and the app calls the runtime with `RAKIT_INTERNAL_SECRET`.
 5. **Two socket guards.** The runtime never mounts a Docker socket. It talks to the sandbox daemon and the deploy daemon
@@ -37,7 +45,9 @@ today; where there is a gap it says so.
    `RAKIT_EGRESS_ALLOW`; the public internet follows `RAKIT_EGRESS_INTERNET`. Invalid configuration closes all egress.
    See [NETWORK.md](NETWORK.md).
 8. **Session cookie.** `__Host-rakit_session`, secure, HTTP-only, SameSite lax, no cookie domain. The `__Host-` prefix
-   stops a sibling subdomain (a preview running user code) from planting a session cookie for the app.
+   stops a sibling subdomain (a preview running user code) from planting a session cookie for the app. Each deployed
+   app host has its own session cookie, `__Host-rakit_app` (12 hours; secure, HTTP-only, SameSite lax), which the app
+   itself never receives.
 
 ## Secrets at rest
 
@@ -90,3 +100,7 @@ These are accepted or open. They are listed so you can decide.
     and emails are identities, so use an IdP that verifies emails and directory attributes that users cannot edit.
 11. **Changing the identity source orphans user data** (see [INSTALL.md](INSTALL.md)). It is not an attack, but it is
     easy to do by accident.
+12. **Signing out of RakIT does not end app sessions.** A deployed app stays open in that browser until its own cookie
+    expires. Disabling a user blocks new requests and closes open WebSockets within about a minute; a response already
+    streaming (for example server-sent events) continues until it ends. The cookie lasts at most 12 hours; the
+    limit applies to new requests, and open connections are not closed when it expires.

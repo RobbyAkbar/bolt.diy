@@ -33,6 +33,7 @@ export default [
     ],
   },
   { file: 'routes/well-known.chrome-devtools.ts', path: '/.well-known/appspecific/com.chrome.devtools.json' },
+  { file: 'routes/access.app.$name.$state.$path.ts', path: '/access/app/:name/:state/:path' },
   { file: 'routes/webcontainer.connect.$id.tsx', path: '/webcontainer/connect/:id' },
   { file: 'routes/webcontainer.preview.$id.tsx', path: '/webcontainer/preview/:id' },
   { file: 'routes/api.admin.egress.ts', path: '/api/admin/egress' },

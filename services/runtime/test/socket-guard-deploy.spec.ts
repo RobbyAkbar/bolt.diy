@@ -112,6 +112,7 @@ describe('socket guard, deploy mode', () => {
     ['POST', '/networks/bolt-app-todo/connect', { Container: 'bolt-apps-edge' }, 'pass'],
     ['POST', '/networks/bolt-app-todo/disconnect', { Container: 'bolt-apps-edge', Force: true }, 'pass'],
     ['POST', '/networks/abc/connect', { Container: 'bolt-app-todo-1' }, 'deny'],
+    ['GET', '/networks/bolt-app-todo', undefined, 'pass'],
     ['DELETE', '/networks/bolt-app-todo', undefined, 'pass'],
     ['POST', '/containers/abc/rename?name=bolt-app-todo.3000', undefined, 'pass'],
     ['POST', '/containers/abc/rename?name=evil', undefined, 'deny'],

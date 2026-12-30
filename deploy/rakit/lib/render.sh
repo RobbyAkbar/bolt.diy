@@ -210,6 +210,9 @@ rakit_render() (
     _kv OAUTH2_PROXY_COOKIE_SECURE true
     _kv OAUTH2_PROXY_COOKIE_HTTPONLY true
     _kv OAUTH2_PROXY_COOKIE_SAMESITE lax
+    # One CSRF cookie per sign-in, so two tabs can sign in at once; the limit keeps the Cookie header small.
+    _kv OAUTH2_PROXY_COOKIE_CSRF_PER_REQUEST true
+    _kv OAUTH2_PROXY_COOKIE_CSRF_PER_REQUEST_LIMIT 20
     # CA files alone replace oauth2-proxy's system trust store (a public IdP or ACME certificate would then fail).
     if [ -n "$cafiles" ]; then
       _kv OAUTH2_PROXY_PROVIDER_CA_FILES "$cafiles"

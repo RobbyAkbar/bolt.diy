@@ -1,7 +1,9 @@
 import nodeHttp from 'node:http';
 import net, { type AddressInfo } from 'node:net';
+import { Duplex } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket, { WebSocketServer } from 'ws';
+import { decodeReturn, encodeReturn, signApp } from '../src/app-access.js';
 import type { Grant } from '../src/authorize.js';
 import { CapacityError } from '../src/manager.js';
 import type { SandboxOps } from '../src/sandbox-ops.js';
@@ -35,6 +37,28 @@ function fakeSession() {
     resize: vi.fn(async () => undefined),
     kill: vi.fn(async () => undefined),
   };
+}
+
+const LARGE = 20 * 1024 * 1024;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** A bare client that has sent the start of a request. */
+function rawClient(base: string, start: string, headers: Record<string, string>, body = '') {
+  const [hostname, port] = base.split(':');
+  const client = net.connect(Number(port), hostname);
+  const lines = Object.entries({ 'x-runtime-proxy-secret': SECRET, ...headers }).map(([name, v]) => `${name}: ${v}`);
+  client.on('error', () => undefined);
+  client.write(`${start} HTTP/1.1\r\n${lines.join('\r\n')}\r\n\r\n${body}`);
+
+  return client;
+}
+
+/** Hangs up `ms` after sending the start of a request. */
+async function hangUp(base: string, start: string, headers: Record<string, string>, ms: number, body?: string) {
+  const client = rawClient(base, start, headers, body);
+  await sleep(ms);
+  client.destroy();
 }
 
 describe('runtime server', () => {
@@ -103,6 +127,11 @@ describe('runtime server', () => {
       if (req.url === '/page') {
         res.setHeader('content-type', 'text/html; charset=utf-8');
         return res.end(`<!doctype html><html><HEAD><title>t</title></HEAD>${req.headers['accept-encoding']}</html>`);
+      }
+
+      if (req.url === '/die') {
+        res.writeHead(200, { 'content-length': 10 }).write('part');
+        return setTimeout(() => res.destroy(), 20);
       }
 
       const framing = new URL(req.url!, 'http://app').searchParams;
@@ -1110,6 +1139,135 @@ describe('runtime server', () => {
       socket.close();
     });
 
+    describe('sockets on a raw server', () => {
+      let raw: net.Server;
+      let received: string;
+      let answer: string;
+
+      beforeEach(async () => {
+        received = '';
+        raw = net.createServer((s) => {
+          s.on('error', () => undefined);
+          s.on('data', (d) => {
+            const first = !received;
+            received += d;
+            s.write(first ? answer : `echo ${d}`);
+          });
+        });
+        await new Promise<void>((r) => raw.listen(0, '127.0.0.1', r));
+        provider.connect.mockImplementation(async () => net.connect((raw.address() as AddressInfo).port, '127.0.0.1'));
+      });
+
+      afterEach(async () => {
+        provider.connect.mockImplementation(async () => net.connect(targetPort, '127.0.0.1'));
+        await new Promise((r) => raw.close(r));
+      });
+
+      /** Writes an upgrade with `early` right behind it; resolves with everything received at the close. */
+      const upgrade = async (
+        early: string,
+        onData: (client: net.Socket, all: string) => void,
+        protocol = 'websocket',
+      ) => {
+        const [hostname, port] = base.split(':');
+
+        const headers = [
+          `Host: ${host}`,
+          `X-Runtime-Proxy-Secret: ${SECRET}`,
+          `Cookie: ${await cookie()}`,
+          'Connection: Upgrade',
+          `Upgrade: ${protocol}`,
+          'Sec-WebSocket-Protocol: vite-hmr',
+        ];
+
+        const client = net.connect(Number(port), hostname);
+
+        let all = '';
+        client.on('error', () => undefined);
+        client.on('data', (d) => onData(client, (all += d)));
+        client.write(`GET /hmr HTTP/1.1\r\n${headers.join('\r\n')}\r\n\r\n${early}`);
+
+        return new Promise<string>((r) => client.on('close', () => r(all)));
+      };
+
+      it('ends the connection on any answer other than a 101', async () => {
+        answer = 'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nno';
+
+        expect(await upgrade('early', (client) => client.write('later'))).toBe(
+          'HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n',
+        );
+        expect(received).toMatch(/^GET \/hmr HTTP\/1\.1\r\n/);
+        expect(received.split('\r\n\r\n')[1]).toBe('');
+      });
+
+      it('passes on what either side sent together with its handshake, and the subprotocol', async () => {
+        answer =
+          'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n' +
+          'Sec-WebSocket-Protocol: vite-hmr\r\nSet-Cookie: hmr=1; Domain=bolt.microo.dev\r\n\r\nfirst';
+
+        const all = await upgrade(
+          'early',
+          (client, soFar) => soFar.endsWith('echo early') && client.destroy(),
+          'WebSocket',
+        );
+
+        const [head, data] = all.split('\r\n\r\n');
+
+        expect(head).toMatch(/^HTTP\/1\.1 101 Switching Protocols\r\n/);
+        expect(head).toMatch(/\r\nsec-websocket-protocol: vite-hmr/i);
+        expect(head).toMatch(/\r\nset-cookie: hmr=1(\r\n|$)/i);
+        expect(data).toBe('firstecho early');
+        expect(received).toMatch(/\r\nsec-websocket-protocol: vite-hmr\r\n/i);
+        expect(received).not.toContain('bolt_preview');
+      });
+
+      it('answers 502 when the server closes instead of answering', async () => {
+        // Closes without an end or an error first, as an exec stream can.
+        provider.connect.mockImplementation(async (): Promise<any> => {
+          const stream = new Duplex({ read: () => undefined, write: () => void stream.destroy() });
+
+          return stream;
+        });
+
+        expect(await upgrade('', () => undefined)).toMatch(/^HTTP\/1\.1 502 /);
+      });
+
+      it('answers 502 to a handshake answer that is not HTTP', async () => {
+        answer = 'garbage\r\n\r\n';
+
+        expect(await upgrade('', () => undefined)).toMatch(/^HTTP\/1\.1 502 /);
+      });
+
+      it('gives up on a handshake after 10 seconds, also when the client has left', async () => {
+        const closed: Promise<unknown>[] = [];
+        raw.removeAllListeners('connection');
+        raw.on('connection', (s) => closed.push(new Promise((r) => s.resume().on('error', r).on('close', r))));
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+        try {
+          const waiting = upgrade('', () => undefined);
+          const headers = { host, cookie: await cookie(), connection: 'Upgrade', upgrade: 'websocket' };
+          const left = rawClient(base, 'GET /hmr', headers);
+
+          while (closed.length < 2) {
+            await new Promise((r) => setImmediate(r));
+          }
+
+          left.destroy();
+          vi.advanceTimersByTime(10_000);
+          expect(await waiting).toMatch(/^HTTP\/1\.1 504 /);
+          await Promise.all(closed);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it('refuses an upgrade to anything but a WebSocket', async () => {
+        expect(await upgrade('', () => undefined, 'h2c')).toMatch(/^HTTP\/1\.1 400 /);
+        expect(received).toBe('');
+      });
+    });
+
     it('refuses missing, expired or mismatched credentials without connecting', async () => {
       expect((await preview('/x')).status).toBe(401);
       expect((await preview(`/__bolt_auth/${token({ exp: Date.now() - 1 })}`)).status).toBe(401);
@@ -1179,6 +1337,29 @@ describe('runtime server', () => {
       expect(await (await preview('/x', { cookie: c, 'accept-encoding': 'gzip' })).text()).toContain('hello /x');
     });
 
+    it('keeps answering after clients that hang up early', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const headers = { host, cookie: await cookie() };
+
+      for (let i = 0; i < 8; i++) {
+        await hangUp(base, 'POST /x', { ...headers, 'content-length': '500' }, 15, 'part');
+      }
+
+      expect((await preview('/x', headers)).status).toBe(200);
+      authorize.mockImplementation(async (q) => sleep(40).then(() => grantOf(q)));
+      await Promise.all(Array.from({ length: 8 }, () => hangUp(base, 'GET /x', headers, 15)));
+      await sleep(60);
+
+      expect((await preview('/x', headers)).status).toBe(200);
+      expect(log).not.toHaveBeenCalled();
+      log.mockRestore();
+    });
+
+    it('ends the connection when the server dies in the middle of a response', async () => {
+      const client = rawClient(base, 'GET /die', { host, cookie: await cookie() });
+      await new Promise((r) => client.resume().on('close', r));
+    });
+
     it('answers 502 when the sandbox port is not reachable', async () => {
       provider.connect.mockRejectedValueOnce(new Error('no such port'));
 
@@ -1202,6 +1383,7 @@ describe('deploy routes and app hosts', () => {
     ]),
     remove: vi.fn(async () => undefined),
     exists: vi.fn(async (name: string) => name === 'todo'),
+    ownerOf: vi.fn(async (name: string): Promise<string | undefined> => (name === 'todo' ? 'robby' : undefined)),
     connect: vi.fn(async (name: string) => {
       if (name !== 'todo') {
         throw new Error(`no app ${name}`);
@@ -1216,15 +1398,86 @@ describe('deploy routes and app hosts', () => {
     touch: vi.fn(),
     assign: vi.fn(),
   };
-  const authorize = vi.fn(grantOf as (q: any, need?: any) => Promise<Grant>);
+
+  // Every known user may open every app.
+  const PROFILES: Record<string, NonNullable<Grant['profile']>> = {
+    robby: { name: 'Robby', email: 'robby@example.com' },
+    vera: { name: 'José', email: null },
+  };
+  const appGrantOf = async (query: { subject?: string; app?: string }): Promise<Grant> => {
+    const profile = PROFILES[query.subject ?? ''];
+
+    return query.app === undefined ? grantOf(query) : profile ? { ...R, profile } : NONE;
+  };
+
+  const authorize = vi.fn(appGrantOf as (q: any, need?: any, opts?: any) => Promise<Grant>);
+
+  /** Every request that reached the app, sockets included. */
+  let seen: nodeHttp.IncomingMessage[];
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    authorize.mockImplementation(appGrantOf);
+    seen = [];
     app = nodeHttp.createServer((req, res) => {
-      res.setHeader('set-cookie', 'sid=1; Domain=microo.dev; Path=/');
+      seen.push(req);
+
+      if (req.url === '/upload') {
+        return req.resume().on('end', () => res.end());
+      }
+
+      if (req.url === '/die') {
+        res.writeHead(200, { 'content-length': 10 }).write('part');
+        return setTimeout(() => res.destroy(), 20);
+      }
+
+      if (req.url === '/large') {
+        return res.end(Buffer.alloc(LARGE));
+      }
+
+      if (req.url!.startsWith('/framing')) {
+        const query = new URL(req.url!, 'http://app').searchParams;
+        res.statusCode = Number(query.get('status') ?? 200);
+
+        for (const [name, key] of [
+          ['content-security-policy', 'csp'],
+          ['x-frame-options', 'xfo'],
+        ]) {
+          if (query.has(key)) {
+            res.setHeader(name, query.get(key)!);
+          }
+        }
+
+        return res.end();
+      }
+
+      res.setHeader('set-cookie', [
+        '__Host-rakit_app=x; Path=/',
+        '__Host-rakit_app_state=x; Path=/',
+        'sid=1; Domain=microo.dev; Path=/',
+        'spaced=1;Path=/ ; Domain\t = microo.dev',
+      ]);
       res.end(
         `app host=${req.headers.host} fwd=${req.headers['x-forwarded-host']} secret=${req.headers['x-runtime-proxy-secret'] ?? ''}`,
       );
+    });
+
+    const sockets = new WebSocketServer({ noServer: true });
+    sockets.on('headers', (headers) =>
+      headers.push('Set-Cookie: ws=1; Domain=microo.dev', 'Set-Cookie: __Host-rakit_app=x'),
+    );
+    sockets.on('connection', (s) => s.on('message', (m) => s.send(`echo ${m}`)));
+    app.on('upgrade', (req, socket, head) => {
+      seen.push(req);
+
+      // An ordinary answer instead of a 101.
+      if (req.url === '/refuse') {
+        socket.on('end', () => socket.end());
+
+        return socket.resume().write('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nno');
+      }
+
+      return sockets.handleUpgrade(req, socket, head, (ws) => sockets.emit('connection', ws));
     });
     await new Promise<void>((r) => app.listen(0, '127.0.0.1', r));
     server = createServer(manager as any, () => ({}) as any, {} as any, undefined, {
@@ -1235,6 +1488,7 @@ describe('deploy routes and app hosts', () => {
       authorize,
       appsDomain: 'apps.microo.dev',
       deploy,
+      recheckMs: 20,
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     base = `127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -1329,17 +1583,470 @@ describe('deploy routes and app hosts', () => {
     ).toBe(403);
   });
 
-  it('proxies a public app host with its real Host and without the proxy secret or parent-domain cookies', async () => {
-    const res = await call('/', { headers: { host: 'todo.apps.microo.dev' } });
+  const HOST = 'todo.apps.microo.dev';
+  const STATE = '0123456789abcdef'.repeat(2);
+
+  const sessionFor = (subject: string, name = 'todo') =>
+    `__Host-rakit_app=${signApp(INTERNAL, { use: 'session', app: name, subject, exp: Date.now() + 60_000 })}`;
+  const visit = (path: string, headers: Record<string, string> = {}, method = 'GET') =>
+    call(path, { method, headers: { host: HOST, ...headers } });
+
+  const as = (subject: string, headers: Record<string, string> = {}) => ({ cookie: sessionFor(subject), ...headers });
+  const grantPath = (state = STATE, path = encodeReturn('/')) => `/runtime/app-grant/todo/${state}/${path}`;
+
+  /** Starts a sign-in like a browser: the redirect to RakIT and the state cookie. */
+  const start = async (path: string, cookie = '') => {
+    const res = await visit(path, { accept: 'text/html', cookie });
+
+    return { location: res.headers.location!, cookie: res.headers['set-cookie']![0].split(';')[0] };
+  };
+
+  /** What RakIT does with it: checks the user and hands the browser to the runtime, which sends it to the app. */
+  const grant = async (location: string, user = 'robby') => {
+    const res = await call(new URL(location).pathname.replace('/access/app/', '/runtime/app-grant/'), {
+      headers: { 'x-auth-user': user },
+    });
+    expect(res.status).toBe(302);
+    expect(res.headers['cache-control']).toBe('no-store');
+
+    return new URL(res.headers.location!);
+  };
+
+  it('proxies an app host with its real Host and without the proxy secret or parent-domain cookies', async () => {
+    const res = await visit('/', as('robby'));
 
     expect(res.status).toBe(200);
     expect(res.body).toBe('app host=todo.apps.microo.dev fwd=todo.apps.microo.dev secret=');
-    expect(res.headers['set-cookie']).toEqual(['sid=1; Path=/']);
+    expect(res.headers['set-cookie']).toEqual(['sid=1; Path=/', 'spaced=1;Path=/']);
+    expect(res.headers['cache-control']).toBeUndefined();
     expect(deploy.connect).toHaveBeenCalledWith('todo');
   });
 
+  it('sends a page visit without a session to RakIT and refuses other requests', async () => {
+    const page = await visit('/a?b=1', { 'sec-fetch-mode': 'navigate' });
+    expect(page.status).toBe(302);
+    expect(page.headers['cache-control']).toBe('no-store');
+
+    const [, state, path] = /^https:\/\/bolt\.microo\.dev\/access\/app\/todo\/([0-9a-f]{32})\/([\w-]+)$/.exec(
+      page.headers.location!,
+    )!;
+    expect(decodeReturn(path)).toBe('/a?b=1');
+    expect(page.headers['set-cookie']).toEqual([
+      `__Host-rakit_app_state=${state}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600`,
+    ]);
+
+    // A state that this service cannot have issued is replaced.
+    const forged = await start('/', '__Host-rakit_app_state=x');
+    expect(forged.cookie).toMatch(/^__Host-rakit_app_state=[0-9a-f]{32}$/);
+
+    for (const cookie of ['', sessionFor('robby', 'other'), '__Host-rakit_app=x']) {
+      const res = await visit('/api', { cookie });
+      expect(res.status).toBe(401);
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(JSON.parse(res.body)).toHaveProperty('error');
+    }
+
+    expect(seen).toHaveLength(0);
+  });
+
+  it('signs a visitor in and returns to the page they asked for', async () => {
+    const { location, cookie } = await start('/a?b=1&c=2');
+    const auth = await grant(location);
+    expect(auth.origin).toBe(`https://${HOST}`);
+    expect(authorize).toHaveBeenLastCalledWith({ subject: 'robby', app: 'todo' }, 'read', { fresh: true });
+
+    const back = await visit(auth.pathname, { cookie });
+    expect(back.status).toBe(302);
+    expect(back.headers.location).toBe('/a?b=1&c=2');
+    expect(back.headers['cache-control']).toBe('no-store');
+    expect(back.headers['set-cookie']).toEqual([
+      expect.stringMatching(/^__Host-rakit_app=[\w.-]+; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=43200$/),
+    ]);
+
+    const session = back.headers['set-cookie']![0].split(';')[0];
+    expect((await visit('/a?b=1&c=2', { cookie: session })).status).toBe(200);
+    expect(seen.map((r) => r.url)).toEqual(['/a?b=1&c=2']);
+
+    // The link opened again without its state is fine while the session is valid.
+    const again = await visit(auth.pathname, { cookie: session });
+    expect([again.status, again.headers.location]).toEqual([302, '/a?b=1&c=2']);
+    expect(again.headers['set-cookie']).toBeUndefined();
+  });
+
+  it('refuses a sign-in that this browser did not start', async () => {
+    const auth = await grant((await start('/')).location);
+    const session = signApp(INTERNAL, { use: 'session', app: 'todo', subject: 'robby', exp: Date.now() + 60_000 });
+    const stateless = signApp(INTERNAL, { use: 'grant', app: 'todo', subject: 'robby', exp: Date.now() + 60_000 });
+
+    const proxySigned = signApp(SECRET, {
+      use: 'grant',
+      app: 'todo',
+      subject: 'robby',
+      state: STATE,
+      exp: Date.now() + 60_000,
+    });
+
+    for (const [path, cookie] of [
+      [`/__rakit_auth/${proxySigned}/Lw`, `__Host-rakit_app_state=${STATE}`],
+      [auth.pathname, '__Host-rakit_app_state=x'],
+      [auth.pathname, ''],
+      [`/__rakit_auth/${session}/Lw`, `__Host-rakit_app_state=${STATE}`],
+      [`/__rakit_auth/${stateless}/Lw`, ''],
+      ['/__rakit_auth/', ''],
+      ['/__rakit_auth/../x', ''],
+    ]) {
+      const res = await visit(path, { cookie, accept: 'text/html' });
+      expect(res.status).toBe(401);
+      expect(res.headers['content-type']).toMatch(/^text\/html/);
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(res.headers['set-cookie']).toBeUndefined();
+      expect(res.body).toContain('<a href="/">Open the app again</a>');
+    }
+
+    // Not even a signed-in browser gets this path through to the app.
+    expect((await visit('/__rakit_auth/../x', as('robby'))).status).toBe(302);
+    expect(seen).toHaveLength(0);
+  });
+
+  it('refuses a session signed with the proxy secret', async () => {
+    const claims = { use: 'session' as const, app: 'todo', subject: 'robby', exp: Date.now() + 60_000 };
+
+    expect((await visit('/', { cookie: `__Host-rakit_app=${signApp(SECRET, claims)}` })).status).toBe(401);
+    expect(seen).toHaveLength(0);
+  });
+
+  it('finishes sign-ins started at the same time in one browser', async () => {
+    const one = await start('/one');
+    const two = await start('/two');
+    expect(one.cookie).not.toBe(two.cookie);
+
+    // The browser keeps the cookie that came last; the other tab starts again with it, without a session.
+    const first = await visit((await grant(one.location)).pathname, { cookie: two.cookie });
+    expect([first.status, first.headers.location]).toEqual([302, '/one']);
+    expect(first.headers['set-cookie']).toBeUndefined();
+
+    for (const flow of [await start('/one', two.cookie), two]) {
+      const back = await visit((await grant(flow.location)).pathname, { cookie: two.cookie });
+      expect(back.status).toBe(302);
+      expect(back.headers['set-cookie']).toHaveLength(1);
+    }
+  });
+
+  it('keeps the state out of the sign-in link', async () => {
+    const { location } = await start('/');
+    const state = location.split('/').at(-2)!;
+    const [payload] = (await grant(location)).pathname.split('/')[2].split('.');
+
+    expect(state).toMatch(/^[0-9a-f]{32}$/);
+    expect(Buffer.from(payload, 'base64url').toString()).not.toContain(state);
+  });
+
+  it('accepts a write without an origin only when the browser calls it same-origin', async () => {
+    const post = async (site?: string) =>
+      (await visit('/', as('robby', { origin: 'null', ...(site ? { 'sec-fetch-site': site } : {}) }), 'POST')).status;
+
+    expect(await post('same-origin')).toBe(200);
+    expect(await post('same-site')).toBe(403);
+    expect(await post('cross-site')).toBe(403);
+    expect(await post('none')).toBe(403);
+    expect(await post()).toBe(403);
+    expect((await visit('/', as('robby', { origin: ORIGIN, 'sec-fetch-site': 'same-origin' }), 'POST')).status).toBe(
+      403,
+    );
+  });
+
+  it.each([
+    ['', "frame-ancestors 'self'"],
+    ['csp=img-src *', "img-src *, frame-ancestors 'self'"],
+    ["csp=img-src *; Frame-Ancestors 'none'", "img-src *; Frame-Ancestors 'none'"],
+    ["csp=img-src *, frame-ancestors 'none'", "img-src *, frame-ancestors 'none'"],
+    ['csp=report-uri /frame-ancestors', "report-uri /frame-ancestors, frame-ancestors 'self'"],
+    ['xfo=DENY', undefined],
+    ['status=304', undefined],
+  ])('limits framing to the app itself unless the app decides: %s', async (query, policy) => {
+    const res = await visit(`/framing?${encodeURI(query)}`, as('robby'));
+
+    expect(res.headers['content-security-policy']).toBe(policy);
+  });
+
+  it('ends the connection when the app dies in the middle of a response', async () => {
+    const client = rawClient(base, 'GET /die', { host: HOST, ...as('robby') });
+    await new Promise((r) => client.resume().on('close', r));
+  });
+
+  it('delivers a large response whole to a slow reader', async () => {
+    const client = rawClient(base, 'GET /large', { host: HOST, ...as('robby'), connection: 'close' });
+
+    let size = 0;
+    client.pause();
+    client.on('data', (d) => (size += d.length));
+    await sleep(100);
+    client.resume();
+    await new Promise((r) => client.on('close', r));
+    expect(size).toBeGreaterThan(LARGE);
+  });
+
+  it('finishes two sign-ins that were started one after the other', async () => {
+    const one = await start('/one');
+    const two = await start('/two', one.cookie);
+    expect(two.cookie).toBe(one.cookie);
+
+    for (const [flow, path] of [
+      [one, '/one'],
+      [two, '/two'],
+    ] as const) {
+      const back = await visit((await grant(flow.location)).pathname, { cookie: two.cookie });
+      expect([back.status, back.headers.location]).toEqual([302, path]);
+      expect(back.headers['set-cookie']).toHaveLength(1);
+    }
+  });
+
+  it('tells the app who the visitor is, whatever the client claims', async () => {
+    const forged = {
+      'X-AUTH-USER': 'admin',
+      'x-auth-groups': 'admin',
+      'x-auth-email': 'admin@example.com',
+      'x-auth-roles': 'admin',
+      x_auth_user: 'admin',
+      'X_Auth-Groups': 'admin',
+      'x.auth.user': 'admin',
+      X_Runtime_Proxy_Secret: 'x',
+      'x-runtime-foo': 'x',
+      X_Rakit_Internal: 'x',
+      'x-rakit-foo': 'x',
+      'x-other': 'kept',
+    };
+    await visit('/', as('vera', forged));
+    await visit('/', as('robby', forged));
+
+    const identity = (req: nodeHttp.IncomingMessage) =>
+      Object.fromEntries(Object.entries(req.headers).filter(([name]) => /^x.(auth|runtime|rakit|other)/.test(name)));
+    expect(identity(seen[0])).toEqual({
+      'x-auth-user': 'vera',
+      'x-auth-name': Buffer.from('José').toString('latin1'),
+      'x-auth-groups': 'user',
+      'x-other': 'kept',
+    });
+    expect(identity(seen[1])).toEqual({
+      'x-auth-user': 'robby',
+      'x-auth-name': 'Robby',
+      'x-auth-email': 'robby@example.com',
+      'x-auth-groups': 'admin',
+      'x-other': 'kept',
+    });
+  });
+
+  it('keeps the RakIT cookies from the app and passes its own on', async () => {
+    const cookie = `${sessionFor('robby')}; sid=1; __Host-rakit_app_state=${STATE}; theme=dark`;
+    await visit('/', { cookie });
+    await visit('/', as('robby'));
+
+    expect(seen[0].headers.cookie).toBe('sid=1; theme=dark');
+    expect(seen[1].headers).not.toHaveProperty('cookie');
+  });
+
+  it('refuses writes from another origin', async () => {
+    for (const origin of ['https://lain.apps.microo.dev', ORIGIN, 'null', `http://${HOST}`]) {
+      const res = await visit('/', as('robby', { origin }), 'POST');
+      expect(res.status).toBe(403);
+      expect(res.headers['cache-control']).toBe('no-store');
+    }
+
+    expect(seen).toHaveLength(0);
+    expect((await visit('/', as('robby', { origin: `https://${HOST}` }), 'POST')).status).toBe(200);
+    expect((await visit('/', as('robby'), 'POST')).status).toBe(200);
+    expect((await visit('/', as('robby', { origin: ORIGIN }))).status).toBe(200);
+  });
+
+  it.each([
+    ['a denial', NONE, 403, 'You do not have access to this app'],
+    ['no answer', UNAVAILABLE, 503, expect.any(String)],
+    ['a grant without a profile', R, 503, expect.any(String)],
+  ])('answers %s itself, on the app and on the grant', async (_name, answer, status, error) => {
+    authorize.mockResolvedValue(answer);
+
+    for (const res of [
+      await visit('/', as('robby')),
+      await call(grantPath(), { headers: { 'x-auth-user': 'robby' } }),
+    ]) {
+      expect(res.status).toBe(status);
+      expect(JSON.parse(res.body)).toEqual({ error });
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(res.headers.location).toBeUndefined();
+    }
+
+    expect(seen).toHaveLength(0);
+  });
+
+  it('keeps answering after clients that hang up early', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const headers = { host: HOST, ...as('robby') };
+
+    for (const path of ['/', '/upload']) {
+      for (let i = 0; i < 8; i++) {
+        await hangUp(base, `POST ${path}`, { ...headers, 'content-length': '500' }, 15, 'part');
+      }
+
+      expect((await visit('/', headers)).status).toBe(200);
+    }
+
+    authorize.mockImplementation(async (q) => sleep(40).then(() => appGrantOf(q)));
+    await Promise.all(Array.from({ length: 8 }, () => hangUp(base, 'GET /', headers, 15)));
+    await sleep(60);
+    expect((await visit('/', headers)).status).toBe(200);
+
+    // A complete exchange leaves its connection for the next one.
+    deploy.connect.mockClear();
+    expect((await visit('/', headers)).status).toBe(200);
+    expect((await visit('/upload', headers, 'POST')).status).toBe(200);
+    expect(deploy.connect).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it.each(['//', '//[', '/\\'])('answers 400 to the request target %s', async (target) => {
+    const headers = { host: HOST, ...as('robby') };
+
+    for (const extra of [undefined, { connection: 'Upgrade', upgrade: 'websocket' }]) {
+      const client = rawClient(base, `GET ${target}`, { ...headers, ...extra });
+      expect(String(await new Promise((r) => client.on('data', r)))).toMatch(/^HTTP\/1\.1 400 /);
+      client.destroy();
+    }
+  });
+
+  it('knows a user with a non-ASCII name by the same subject as RakIT', async () => {
+    const bytes = Buffer.from('José').toString('latin1');
+    authorize.mockResolvedValue({ ...R, profile: PROFILES.vera });
+
+    const { location, cookie } = await start('/');
+    const auth = await grant(location, bytes);
+    expect(authorize).toHaveBeenLastCalledWith({ subject: 'José', app: 'todo' }, 'read', { fresh: true });
+
+    const session = (await visit(auth.pathname, { cookie })).headers['set-cookie']![0].split(';')[0];
+    await visit('/', { cookie: session });
+    expect(seen[0].headers['x-auth-user']).toBe(bytes);
+
+    // Not UTF-8: no user can be told from it.
+    expect((await call(grantPath(), { headers: { 'x-auth-user': 'José' } })).status).toBe(401);
+  });
+
+  it('grants only to a signed-in user, for an existing app and a well-formed link', async () => {
+    const user = { 'x-auth-user': 'robby' };
+
+    expect((await call(grantPath())).status).toBe(401);
+    expect((await call(grantPath().replace('todo', 'nope'), { headers: user })).status).toBe(404);
+    expect((await call(grantPath('x'), { headers: user })).status).toBe(404);
+    expect((await call(grantPath(STATE, 'a.b'), { headers: user })).status).toBe(404);
+  });
+
+  it('looks an app up once in 5 seconds, and again after a deploy or removal', async () => {
+    await visit('/', as('robby'));
+    await visit('/', as('robby'));
+    expect(deploy.ownerOf).toHaveBeenCalledTimes(1);
+
+    await call('/runtime/deployments/todo', { method: 'DELETE', headers: bolt });
+    deploy.ownerOf.mockResolvedValueOnce(undefined);
+    expect((await visit('/', as('robby'))).status).toBe(404);
+
+    await call('/runtime/sandboxes/sb1/deploy', { method: 'POST', headers: bolt, body: '{"name":"todo"}' });
+    expect((await visit('/', as('robby'))).status).toBe(200);
+  });
+
+  it('forgets a failed lookup and never logs a sign-in token', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { location, cookie } = await start('/');
+    const auth = await grant(location);
+    await call('/runtime/deployments/todo', { method: 'DELETE', headers: bolt });
+    deploy.ownerOf.mockRejectedValueOnce(new Error('docker is away'));
+
+    expect((await visit(auth.pathname, { cookie })).status).toBe(500);
+    expect(log).toHaveBeenCalled();
+    expect(JSON.stringify(log.mock.calls)).not.toContain(auth.pathname.split('/')[2]);
+    log.mockRestore();
+    expect((await visit(auth.pathname, { cookie })).status).toBe(302);
+  });
+
+  describe('sockets', () => {
+    const open = (headers: Record<string, string> = {}, path = '/ws') =>
+      new WebSocket(`ws://${base}${path}`, { headers: { 'x-runtime-proxy-secret': SECRET, host: HOST, ...headers } });
+    const refused = (ws: WebSocket) =>
+      new Promise((resolve) => {
+        ws.on('error', () => undefined);
+        ws.on('unexpected-response', (_req, res) => resolve(res.statusCode));
+        ws.on('open', () => resolve('open'));
+      });
+
+    it('opens one for a signed-in visitor, with the name as UTF-8 bytes', async () => {
+      const ws = open(as('vera', { origin: `https://${HOST}`, x_auth_user: 'admin' }));
+      const upgraded = new Promise<nodeHttp.IncomingMessage>((r) => ws.on('upgrade', r));
+      const reply = new Promise((r) => ws.on('message', (m) => r(m.toString())));
+      ws.on('open', () => ws.send('hi'));
+
+      expect(await reply).toBe('echo hi');
+      expect((await upgraded).headers['set-cookie']).toEqual(['ws=1']);
+      expect(Buffer.from(String(seen[0].headers['x-auth-name']), 'latin1').toString('utf8')).toBe('José');
+      expect(seen[0].headers['x-auth-user']).toBe('vera');
+      expect(seen[0].headers).not.toHaveProperty('x_auth_user');
+      expect(seen[0].headers).not.toHaveProperty('x-runtime-proxy-secret');
+      expect(seen[0].headers).not.toHaveProperty('cookie');
+      ws.close();
+    });
+
+    it('refuses with a real status', async () => {
+      expect(await refused(open({ ...as('robby'), host: 'nope.apps.microo.dev' }))).toBe(404);
+      expect(await refused(open())).toBe(401);
+      expect(await refused(open(as('robby', { origin: 'https://lain.apps.microo.dev' })))).toBe(403);
+      expect(await refused(open(as('robby', { origin: 'null', 'sec-fetch-site': 'same-origin' })))).toBe(403);
+      expect(await refused(open(as('erik')))).toBe(403);
+      expect(await refused(open(as('robby'), '/__rakit_auth/x/Lw'))).toBe(404);
+      authorize.mockResolvedValueOnce(UNAVAILABLE);
+      expect(await refused(open(as('robby')))).toBe(503);
+      expect(seen).toHaveLength(0);
+    });
+
+    it('hangs up once access is gone', async () => {
+      const ws = open(as('robby'));
+      const closed = new Promise((r) => ws.on('close', r));
+      await new Promise((r) => ws.on('open', r));
+      authorize.mockResolvedValue(NONE);
+      await closed;
+      expect(authorize).toHaveBeenLastCalledWith({ subject: 'robby', app: 'todo' }, 'read', { fresh: true });
+    });
+
+    /** Writes an upgrade, then more input once an answer comes; resolves with everything received at the close. */
+    const rawUpgrade = (path: string, upgrade: string) =>
+      new Promise<string>((resolve) => {
+        const [hostname, port] = base.split(':');
+        const raw = net.connect(Number(port), hostname);
+
+        let out = '';
+        raw.on('data', (d) => {
+          out += d;
+          raw.write(`GET /later HTTP/1.1\r\nHost: ${HOST}\r\n\r\n`);
+        });
+        raw.on('error', () => undefined);
+        raw.on('close', () => resolve(out));
+        raw.write(
+          `GET ${path} HTTP/1.1\r\nHost: ${HOST}\r\nX-Runtime-Proxy-Secret: ${SECRET}\r\nCookie: ${sessionFor('vera')}\r\n` +
+            `Connection: Upgrade\r\nUpgrade: ${upgrade}\r\n\r\n`,
+        );
+      });
+
+    it('ends the connection on any answer other than a 101', async () => {
+      expect(await rawUpgrade('/refuse', 'websocket')).toBe('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n');
+      expect(seen.map((r) => r.url)).toEqual(['/refuse']);
+    });
+
+    it('refuses an upgrade to anything but a WebSocket', async () => {
+      expect(await rawUpgrade('/ws', 'h2c')).toMatch(/^HTTP\/1\.1 400 /);
+      expect(seen).toHaveLength(0);
+    });
+  });
+
   it('404s unknown app hosts and answers the TLS hook only for existing apps', async () => {
-    expect((await call('/', { headers: { host: 'nope.apps.microo.dev' } })).status).toBe(404);
+    const unknown = await call('/', { headers: { host: 'nope.apps.microo.dev', 'sec-fetch-mode': 'navigate' } });
+    expect(unknown.status).toBe(404);
+    expect(unknown.headers['cache-control']).toBe('no-store');
     expect((await call('/runtime/tls-ask?domain=todo.apps.microo.dev')).status).toBe(200);
     expect((await call('/runtime/tls-ask?domain=nope.apps.microo.dev')).status).toBe(404);
     expect((await call('/runtime/tls-ask?domain=todo.evil.dev')).status).toBe(404);

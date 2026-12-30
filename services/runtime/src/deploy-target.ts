@@ -110,7 +110,7 @@ const ACTIVE = /^\/bolt-app-([a-z0-9-]+)\.(\d+)$/;
 const isNotFound = (error: any) => error?.statusCode === 404;
 const tail = (text: string) => text.split('\n').filter(Boolean).slice(-LOG_LINES).join('\n');
 
-/** Builds project images and runs them as public apps on a (rootless) Docker daemon reached via `docker`. */
+/** Builds project images and runs them as apps on a (rootless) Docker daemon reached via `docker`. */
 export class DeployTarget {
   #docker: Docker;
   #portTimeoutMs: number;
@@ -191,9 +191,11 @@ export class DeployTarget {
 
     await this.#joinEdge(base(name));
 
+    let subnet: string;
     let dbEnv: Record<string, string> = {};
 
     try {
+      subnet = await this.#ipv4Subnet(base(name));
       dbEnv = spec.database ? await this.#ensureDatabase(name, spec.database) : {};
     } catch (error) {
       await this.#docker
@@ -204,7 +206,15 @@ export class DeployTarget {
     }
 
     // bolt's own variables (proxy included) win over the project's .env.
-    const env = { ...spec.env, ...this.#env, DATA_DIR: '/data', ...dbEnv };
+    const env = {
+      ...spec.env,
+      ...this.#env,
+      DATA_DIR: '/data',
+
+      // Requests reach the app from this network: .NET apps take the identity headers only from it.
+      ReverseProxy__KnownNetworks__0: subnet,
+      ...dbEnv,
+    };
 
     const candidate = await this.#docker.createContainer({
       name: `${base(name)}-${createdAt}`,
@@ -481,6 +491,20 @@ export class DeployTarget {
     }
 
     return ip;
+  }
+
+  async #ipv4Subnet(network: string) {
+    const info = await this.#docker.getNetwork(network).inspect();
+
+    const subnet = (info.IPAM?.Config as { Subnet?: string }[] | undefined)?.find(
+      (c) => c.Subnet && !c.Subnet.includes(':'),
+    )?.Subnet;
+
+    if (!subnet) {
+      throw new DeployError(`The network ${network} has no IPv4 subnet`, '');
+    }
+
+    return subnet;
   }
 
   async #joinEdge(network: string) {

@@ -19,13 +19,17 @@ export function parsePreviewHost(host: string | undefined, domain: string): { id
 
 const mac = (secret: string, payload: string) => createHmac('sha256', secret).update(payload).digest('base64url');
 
-export function signToken(secret: string, claims: PreviewClaims): string {
+export function signToken<T extends { exp: number } = PreviewClaims>(secret: string, claims: T): string {
   const payload = Buffer.from(JSON.stringify(claims)).toString('base64url');
 
   return `${payload}.${mac(secret, payload)}`;
 }
 
-export function verifyToken(secret: string, token: string, now: number): PreviewClaims | undefined {
+export function verifyToken<T extends { exp: number } = PreviewClaims>(
+  secret: string,
+  token: string,
+  now: number,
+): T | undefined {
   const [payload, signature, extra] = token.split('.');
 
   if (!payload || !signature || extra !== undefined) {
@@ -40,7 +44,7 @@ export function verifyToken(secret: string, token: string, now: number): Preview
   }
 
   try {
-    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as PreviewClaims;
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as T;
 
     return typeof claims.exp === 'number' && claims.exp > now ? claims : undefined;
   } catch {

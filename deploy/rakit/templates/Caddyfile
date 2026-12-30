@@ -79,8 +79,9 @@
 	}
 }
 
-# Previews (p-<id>-<port>.<app host>) and deployed apps: unchanged, no SSO (the runtime checks its own
-# preview token); only the client headers are stripped and the runtime secret is added.
+# Previews (p-<id>-<port>.<app host>) and deployed apps: Caddy does not ask oauth2-proxy here. The runtime checks
+# its own preview tokens and app sessions (deployed apps open for signed-in RakIT users only) and sets the identity
+# headers for apps; Caddy only strips the client's headers and adds the runtime secret.
 *.{$RAKIT_DOMAIN}, *.{$RUNTIME_APPS_DOMAIN} {
 	# @TLS_WILDCARD@
 	route {
