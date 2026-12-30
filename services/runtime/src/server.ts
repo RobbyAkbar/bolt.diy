@@ -118,6 +118,7 @@ const APP_STATE = /^[0-9a-f]{32}$/;
 const APP_GRANT_ROUTE = /^\/runtime\/app-grant\/([a-z0-9-]{3,40})\/([0-9a-f]{32})\/([\w-]{1,4096})$/;
 const OWNER_TTL_MS = 5_000;
 const MAX_OWNERS = 1_000;
+const HANDSHAKE_MS = 10_000;
 
 const SIGN_IN_FAILED =
   '<!doctype html><html lang="en"><title>Sign-in expired</title><p>This sign-in link is no longer valid.</p>' +
@@ -164,6 +165,14 @@ class HttpError extends Error {
     readonly code?: string,
   ) {
     super(message);
+  }
+}
+
+function requestUrl(req: http.IncomingMessage) {
+  try {
+    return new URL(req.url ?? '/', 'http://runtime');
+  } catch {
+    throw new HttpError(400, 'Invalid request target');
   }
 }
 
@@ -487,9 +496,11 @@ export function createServer(
     return headers;
   };
 
-  // Previews share the site with the app host; an app must not plant cookies on it.
-  const withoutCookieDomain = (setCookie: string[] | undefined) =>
-    setCookie?.map((cookie) => cookie.replace(/;\s*domain\s*=[^;]*/gi, ''));
+  // Previews share the site with the app host; an app must not plant cookies on it, nor set the ones of this service.
+  const upstreamCookies = (setCookie: string[] | undefined) =>
+    setCookie
+      ?.filter((cookie) => !/^\s*__Host-rakit_app(_state)?\s*=/i.test(cookie))
+      .map((cookie) => cookie.replace(/;\s*domain\s*=[^;]*/gi, ''));
 
   // Frameworks forbid framing by default, but the preview is a frame in the RakIT page. An app that restricts framing
   // stays restricted: to itself and that page, since other previews and deployed apps are same-site and get the cookie.
@@ -505,6 +516,18 @@ export function createServer(
     }
 
     delete headers['x-frame-options'];
+  };
+
+  /** Sends the request on. An upstream connection is freed when the exchange ends, complete or not. */
+  const forward = (req: http.IncomingMessage, res: http.ServerResponse, proxied: http.ClientRequest) => {
+    res.on('close', () => {
+      if (!res.writableFinished || !proxied.writableFinished) {
+        req.unpipe(proxied);
+        req.resume();
+        proxied.destroy();
+      }
+    });
+    req.pipe(proxied);
   };
 
   async function handlePreview(
@@ -562,6 +585,11 @@ export function createServer(
       upstreamHeaders['accept-encoding'] = 'identity';
     }
 
+    // The client left while access was checked.
+    if (res.destroyed) {
+      return;
+    }
+
     const proxied = http.request({
       method: req.method,
       path: req.url,
@@ -572,7 +600,7 @@ export function createServer(
       const headers: http.IncomingHttpHeaders = { ...response.headers, ...PREVIEW_HEADERS };
       allowFraming(headers);
 
-      const setCookie = withoutCookieDomain(response.headers['set-cookie']);
+      const setCookie = upstreamCookies(response.headers['set-cookie']);
 
       if (setCookie) {
         headers['set-cookie'] = setCookie;
@@ -607,6 +635,10 @@ export function createServer(
       });
     });
     proxied.on('error', (error) => {
+      if (res.destroyed) {
+        return;
+      }
+
       console.error('[runtime] preview', `${target.id}:${target.port}`, error.message);
 
       if (!res.headersSent) {
@@ -615,7 +647,7 @@ export function createServer(
         res.destroy();
       }
     });
-    req.pipe(proxied);
+    forward(req, res, proxied);
   }
 
   async function handleApp(req: http.IncomingMessage, res: http.ServerResponse, url: URL, name: string) {
@@ -663,6 +695,12 @@ export function createServer(
     }
 
     const forwarded = await admitToApp(req, name, owner, session.subject);
+
+    // The client left while access was checked.
+    if (res.destroyed) {
+      return;
+    }
+
     const proxied = http.request({
       method: req.method,
       path: req.url,
@@ -674,7 +712,7 @@ export function createServer(
       res.removeHeader('cache-control');
 
       // Apps share the apps domain's parent with bolt; they must not set cookies for the parent domain.
-      const setCookie = withoutCookieDomain(response.headers['set-cookie']);
+      const setCookie = upstreamCookies(response.headers['set-cookie']);
 
       if (setCookie) {
         headers['set-cookie'] = setCookie;
@@ -684,6 +722,10 @@ export function createServer(
       response.pipe(res);
     });
     proxied.on('error', (error) => {
+      if (res.destroyed) {
+        return;
+      }
+
       if (res.headersSent) {
         return res.destroy();
       }
@@ -695,7 +737,7 @@ export function createServer(
       console.error('[runtime] app', name, error.message);
       res.writeHead(502, { 'content-type': 'text/plain' }).end(`${name} is not answering`);
     });
-    req.pipe(proxied);
+    forward(req, res, proxied);
   }
 
   /** The sign-in path belongs to this service, before and after URL normalization. */
@@ -749,26 +791,32 @@ export function createServer(
     }
 
     socket.on('close', () => upstream.destroy());
-    upstream.on('close', () => socket.end());
 
     // Tunnel only after a 101: any other answer ends the connection.
+    let deadline: NodeJS.Timeout | undefined;
     const accepted = await new Promise<{ headers: http.IncomingHttpHeaders; rest: Buffer }>((resolve, reject) => {
+      deadline = setTimeout(() => reject(new HttpError(504, 'The socket was not answered')), HANDSHAKE_MS);
       http
         .request({ method: 'GET', path: req.url, headers: forwarded, createConnection: () => asSocket(upstream) })
-        .on('upgrade', (response, _stream, rest) => resolve({ headers: response.headers, rest }))
+        .on('upgrade', (response, _stream, rest) => {
+          upstream.on('close', () => socket.end());
+          resolve({ headers: response.headers, rest });
+        })
         .on('response', (response) => reject(new HttpError(response.statusCode ?? 502, 'The socket was refused')))
         .on('error', reject)
         .end();
-    }).catch((error) => {
-      refuseUpgrade(socket, error);
-      upstream.destroy();
-    });
+    })
+      .catch((error) => {
+        refuseUpgrade(socket, error);
+        upstream.destroy();
+      })
+      .finally(() => clearTimeout(deadline));
 
     if (!accepted || socket.destroyed) {
       return;
     }
 
-    const setCookie = withoutCookieDomain(accepted.headers['set-cookie']);
+    const setCookie = upstreamCookies(accepted.headers['set-cookie']);
 
     const headers = Object.entries({ ...accepted.headers, ...(setCookie ? { 'set-cookie': setCookie } : {}) }).flatMap(
       ([name, value]) => (Array.isArray(value) ? value : [value]).map((v) => `${name}: ${v}`),
@@ -821,9 +869,10 @@ export function createServer(
 
   // Identity comes only from Caddy's X-Auth-User; the service must never be reachable without Caddy in front.
   const userOf = (req: http.IncomingMessage) => {
-    const user = req.headers['x-auth-user'];
+    // Node gives one character per byte; RakIT knows its users by the UTF-8 text.
+    const user = Buffer.from(String(req.headers['x-auth-user'] ?? ''), 'latin1').toString('utf8');
 
-    if (typeof user !== 'string' || !user) {
+    if (!user || user.includes('\ufffd')) {
       throw new HttpError(401, 'Not authenticated');
     }
 
@@ -943,7 +992,7 @@ export function createServer(
   }
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
-    const url = new URL(req.url ?? '/', 'http://runtime');
+    const url = requestUrl(req);
 
     // App-to-runtime channel: its own secret instead of Caddy's headers; Caddy answers 404 for it from outside.
     if (url.pathname.startsWith('/runtime/internal/')) {
@@ -1116,7 +1165,7 @@ export function createServer(
       }
 
       // A call that was under way when its sandbox was stopped for the user's other workspace: not a plain failure, or the page opens it again.
-      const failed = SANDBOX_ROUTE.exec(new URL(req.url ?? '/', 'http://runtime').pathname)?.[1];
+      const failed = SANDBOX_ROUTE.exec(requestUrl(req).pathname)?.[1];
 
       if (failed && manager.evicted(failed)) {
         return send(res, 409, { error: EVICTED, code: 'evicted' });
@@ -1336,9 +1385,8 @@ export function createServer(
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', ignore); // `close` follows and ends the rest.
 
-    const url = new URL(req.url ?? '/', 'http://runtime');
-
     try {
+      const url = requestUrl(req);
       assertProxied(req, url);
 
       const app = appHost(req.headers.host);

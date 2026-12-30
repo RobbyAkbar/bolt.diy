@@ -1,5 +1,6 @@
 import nodeHttp from 'node:http';
 import net, { type AddressInfo } from 'node:net';
+import { Duplex } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket, { WebSocketServer } from 'ws';
 import { decodeReturn, encodeReturn, signApp } from '../src/app-access.js';
@@ -36,6 +37,26 @@ function fakeSession() {
     resize: vi.fn(async () => undefined),
     kill: vi.fn(async () => undefined),
   };
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** A bare client that has sent the start of a request. */
+function rawClient(base: string, start: string, headers: Record<string, string>, body = '') {
+  const [hostname, port] = base.split(':');
+  const client = net.connect(Number(port), hostname);
+  const lines = Object.entries({ 'x-runtime-proxy-secret': SECRET, ...headers }).map(([name, v]) => `${name}: ${v}`);
+  client.on('error', () => undefined);
+  client.write(`${start} HTTP/1.1\r\n${lines.join('\r\n')}\r\n\r\n${body}`);
+
+  return client;
+}
+
+/** Hangs up `ms` after sending the start of a request. */
+async function hangUp(base: string, start: string, headers: Record<string, string>, ms: number, body?: string) {
+  const client = rawClient(base, start, headers, body);
+  await sleep(ms);
+  client.destroy();
 }
 
 describe('runtime server', () => {
@@ -1193,6 +1214,47 @@ describe('runtime server', () => {
         expect(received).not.toContain('bolt_preview');
       });
 
+      it('answers 502 when the server closes instead of answering', async () => {
+        // Closes without an end or an error first, as an exec stream can.
+        provider.connect.mockImplementation(async (): Promise<any> => {
+          const stream = new Duplex({ read: () => undefined, write: () => void stream.destroy() });
+
+          return stream;
+        });
+
+        expect(await upgrade('', () => undefined)).toMatch(/^HTTP\/1\.1 502 /);
+      });
+
+      it('answers 502 to a handshake answer that is not HTTP', async () => {
+        answer = 'garbage\r\n\r\n';
+
+        expect(await upgrade('', () => undefined)).toMatch(/^HTTP\/1\.1 502 /);
+      });
+
+      it('gives up on a handshake after 10 seconds, also when the client has left', async () => {
+        const closed: Promise<unknown>[] = [];
+        raw.removeAllListeners('connection');
+        raw.on('connection', (s) => closed.push(new Promise((r) => s.resume().on('error', r).on('close', r))));
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+        try {
+          const waiting = upgrade('', () => undefined);
+          const headers = { host, cookie: await cookie(), connection: 'Upgrade', upgrade: 'websocket' };
+          const left = rawClient(base, 'GET /hmr', headers);
+
+          while (closed.length < 2) {
+            await new Promise((r) => setImmediate(r));
+          }
+
+          left.destroy();
+          vi.advanceTimersByTime(10_000);
+          expect(await waiting).toMatch(/^HTTP\/1\.1 504 /);
+          await Promise.all(closed);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
       it('refuses an upgrade to anything but a WebSocket', async () => {
         expect(await upgrade('', () => undefined, 'h2c')).toMatch(/^HTTP\/1\.1 400 /);
         expect(received).toBe('');
@@ -1268,6 +1330,24 @@ describe('runtime server', () => {
       expect(await (await preview('/x', { cookie: c, 'accept-encoding': 'gzip' })).text()).toContain('hello /x');
     });
 
+    it('keeps answering after clients that hang up early', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const headers = { host, cookie: await cookie() };
+
+      for (let i = 0; i < 8; i++) {
+        await hangUp(base, 'POST /x', { ...headers, 'content-length': '500' }, 15, 'part');
+      }
+
+      expect((await preview('/x', headers)).status).toBe(200);
+      authorize.mockImplementation(async (q) => sleep(40).then(() => grantOf(q)));
+      await Promise.all(Array.from({ length: 8 }, () => hangUp(base, 'GET /x', headers, 15)));
+      await sleep(60);
+
+      expect((await preview('/x', headers)).status).toBe(200);
+      expect(log).not.toHaveBeenCalled();
+      log.mockRestore();
+    });
+
     it('answers 502 when the sandbox port is not reachable', async () => {
       provider.connect.mockRejectedValueOnce(new Error('no such port'));
 
@@ -1329,14 +1409,26 @@ describe('deploy routes and app hosts', () => {
     seen = [];
     app = nodeHttp.createServer((req, res) => {
       seen.push(req);
-      res.setHeader('set-cookie', ['sid=1; Domain=microo.dev; Path=/', 'spaced=1;Path=/ ; Domain\t = microo.dev']);
+
+      if (req.url === '/upload') {
+        return req.resume().on('end', () => res.end());
+      }
+
+      res.setHeader('set-cookie', [
+        '__Host-rakit_app=x; Path=/',
+        '__Host-rakit_app_state=x; Path=/',
+        'sid=1; Domain=microo.dev; Path=/',
+        'spaced=1;Path=/ ; Domain\t = microo.dev',
+      ]);
       res.end(
         `app host=${req.headers.host} fwd=${req.headers['x-forwarded-host']} secret=${req.headers['x-runtime-proxy-secret'] ?? ''}`,
       );
     });
 
     const sockets = new WebSocketServer({ noServer: true });
-    sockets.on('headers', (headers) => headers.push('Set-Cookie: ws=1; Domain=microo.dev'));
+    sockets.on('headers', (headers) =>
+      headers.push('Set-Cookie: ws=1; Domain=microo.dev', 'Set-Cookie: __Host-rakit_app=x'),
+    );
     sockets.on('connection', (s) => s.on('message', (m) => s.send(`echo ${m}`)));
     app.on('upgrade', (req, socket, head) => {
       seen.push(req);
@@ -1676,6 +1768,58 @@ describe('deploy routes and app hosts', () => {
     }
 
     expect(seen).toHaveLength(0);
+  });
+
+  it('keeps answering after clients that hang up early', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const headers = { host: HOST, ...as('robby') };
+
+    for (const path of ['/', '/upload']) {
+      for (let i = 0; i < 8; i++) {
+        await hangUp(base, `POST ${path}`, { ...headers, 'content-length': '500' }, 15, 'part');
+      }
+
+      expect((await visit('/', headers)).status).toBe(200);
+    }
+
+    authorize.mockImplementation(async (q) => sleep(40).then(() => appGrantOf(q)));
+    await Promise.all(Array.from({ length: 8 }, () => hangUp(base, 'GET /', headers, 15)));
+    await sleep(60);
+    expect((await visit('/', headers)).status).toBe(200);
+
+    // A complete exchange leaves its connection for the next one.
+    deploy.connect.mockClear();
+    expect((await visit('/', headers)).status).toBe(200);
+    expect((await visit('/upload', headers, 'POST')).status).toBe(200);
+    expect(deploy.connect).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it.each(['//', '//[', '/\\'])('answers 400 to the request target %s', async (target) => {
+    const headers = { host: HOST, ...as('robby') };
+
+    for (const extra of [undefined, { connection: 'Upgrade', upgrade: 'websocket' }]) {
+      const client = rawClient(base, `GET ${target}`, { ...headers, ...extra });
+      expect(String(await new Promise((r) => client.on('data', r)))).toMatch(/^HTTP\/1\.1 400 /);
+      client.destroy();
+    }
+  });
+
+  it('knows a user with a non-ASCII name by the same subject as RakIT', async () => {
+    const bytes = Buffer.from('José').toString('latin1');
+    authorize.mockResolvedValue({ ...R, profile: PROFILES.vera });
+
+    const { location, cookie } = await start('/');
+    const auth = await grant(location, bytes);
+    expect(authorize).toHaveBeenLastCalledWith({ subject: 'José', app: 'todo' }, 'read', { fresh: true });
+
+    const session = (await visit(auth.pathname, { cookie })).headers['set-cookie']![0].split(';')[0];
+    await visit('/', { cookie: session });
+    expect(seen[0].headers['x-auth-user']).toBe(bytes);
+
+    // Not UTF-8: no user can be told from it.
+    expect((await call(grantPath(), { headers: { 'x-auth-user': 'José' } })).status).toBe(401);
   });
 
   it('grants only to a signed-in user, for an existing app and a well-formed link', async () => {
